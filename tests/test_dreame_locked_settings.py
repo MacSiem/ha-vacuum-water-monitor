@@ -7,10 +7,10 @@ from test_dreame_observed_settings import fixture
 
 
 def sample(status='charging', vacuum='docked', area=0, route='standard', remop='off',
-           reclean='off', genius='off', mode='unavailable', wetness='16'):
+           reclean='off', genius='off', mode='unavailable', wetness='16', cleaning_mode='mopping'):
     values = {'sensor.robot_state': _S(status),
               'sensor.robot_area': _S(str(area), {'unit_of_measurement': 'm²'}),
-              'select.robot_mode': _S('mopping'), 'select.robot_humidity': _S('medium'),
+              'select.robot_mode': _S(cleaning_mode), 'select.robot_humidity': _S('medium'),
               'number.robot_wetness': _S(wetness, {'min': 1, 'max': 32}),
               'select.robot_route': _S(route), 'select.robot_remop': _S(remop),
               'select.robot_reclean': _S(reclean), 'switch.robot_smart': _S('off'),
@@ -29,6 +29,52 @@ def step(dev, state, ts, **kw):
 
 
 class LockedSettings(unittest.TestCase):
+    def test_task_locked_cleaning_mode_keeps_verified_balance(self):
+        dev = device()
+        state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
+        state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning',
+                     cleaning_mode='unavailable')
+        state = step(dev, state, 10_120_000, status='cleaning', vacuum='cleaning', area=2,
+                     cleaning_mode='unavailable')
+        self.assertFalse(state.get('accounting_incomplete', False))
+        self.assertEqual(state['used_ml'], 20)
+        self.assertEqual(state['last_consumption_context']['settings']['cleaning_mode'], 'mopping')
+
+    def test_locked_selected_mop_mode_does_not_override_dry_phase(self):
+        dev = device()
+        state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
+        state = step(dev, state, 10_060_000, status='vacuuming', vacuum='cleaning', cleaning_mode='unavailable')
+        state = step(dev, state, 10_120_000, status='vacuuming', vacuum='cleaning', area=2, cleaning_mode='unavailable')
+        self.assertEqual(state['used_ml'], 0)
+
+    def test_mode_cache_rejects_missing_stale_restart_and_new_task(self):
+        dev = device()
+        for reason in ('unknown', 'stale', 'restart', 'new_task'):
+            with self.subTest(reason=reason):
+                state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
+                now = 10_060_000
+                if reason == 'unknown':
+                    state = step(dev, state, now, status='cleaning', vacuum='cleaning', cleaning_mode='unknown')
+                elif reason == 'stale':
+                    state = step(dev, state, 10_240_000, status='cleaning', vacuum='cleaning', cleaning_mode='unavailable')
+                elif reason == 'new_task':
+                    state = step(dev, state, now, status='cleaning', vacuum='cleaning', cleaning_mode='unavailable')
+                    state = step(dev, state, now + 60_000, status='completed', cleaning_mode='unavailable')
+                    state = step(dev, state, now + 120_000, status='cleaning', vacuum='cleaning', cleaning_mode='unavailable')
+                else:
+                    with patch.object(tick, '_DREAME_PROCESS_EPOCH', 'restart'):
+                        state = step(dev, state, now, status='cleaning', vacuum='cleaning', cleaning_mode='unavailable')
+                self.assertIsNone(state['last_consumption_context']['settings']['cleaning_mode'])
+
+    def test_mode_unlock_disagreement_discards_unverified_sample(self):
+        dev = device()
+        state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
+        state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning', cleaning_mode='unavailable')
+        state['dreame_pending_nominal_sample'] = {'result': 'must not be used'}
+        state = step(dev, state, 10_120_000, status='charging', cleaning_mode='vacuuming')
+        self.assertNotIn('dreame_pending_nominal_sample', state)
+        self.assertEqual(state['last_consumption_context']['settings']['cleaning_mode'], 'vacuuming')
+
     def test_seed_lock_small_area_and_recovery(self):
         dev = device()
         state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)

@@ -605,40 +605,9 @@ def _tick_device_pass(
     )
     if water_box_detached is not None:
         water_box_attached = not water_box_detached
-    mop_active = _is_mop_active(
-        cleaning_mode,
-        mop_mode,
-        mop_attached,
-        water_box_attached,
-        mop_intensity=mop_intensity,
-        intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
-        require_evidence=bool(device.get("mop_evidence_required")),
-        attachment_is_evidence=device.get("mop_attachment_is_evidence") is not False,
-    )
-    if tapovac and curr_status != "cleaning":
-        # A retained mode/counter cannot turn mapping or docking into mopping.
-        mop_active = False
-    observed_distance_wet = bool(_is_cleaning(None, curr_status, None)
-        and _is_mop_active(cleaning_mode, mop_mode, None, None, mop_intensity=mop_intensity,
-            intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
-            require_evidence=True, attachment_is_evidence=False) and mop_active)
     cleaning_active = _binary_active(
         _state_value(hass, device.get("cleaning_active_sensor"))
     )
-    # Ecovacs work_mode is a selected plan and its stats are aggregate. In a
-    # vacuum-then-mop plan neither the pad nor the water setting identifies
-    # which phase is currently running. A false mop_active here means unknown,
-    # not proof that the whole interval is dry.
-    ecovacs_sequential_unknown = bool(
-        device.get("integration_adapter") == "ecovacs" and cleaning_mode
-        and any(part in cleaning_mode.split("_") for part in ("then", "after"))
-        and _is_cleaning(vac_state, curr_status, cleaning_active)
-        and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
-        and mop_attached is not False and water_box_attached is not False)
-    if ecovacs_sequential_unknown:
-        state.update(accounting_incomplete=True, session_accounting_valid=False,
-                     session_exposure_complete=False, session_water_broken=True)
-        _record_accounting(state, "unknown", None, None, "sequential_phase_unobserved")
     # Only a continuously observed docked interval is safe for ignoring a
     # missing optional setting in the water balance. In particular, a dock
     # can wash while the vacuum entity still says "docked" or "charging".
@@ -668,6 +637,194 @@ def _tick_device_pass(
         # an unfamiliar enum cannot prove that the station is not washing.
         and (not device.get("dock_status_sensor") or (previous_dock_status == "idle" and curr_dock_status == "idle"))
     )
+    # Rates calibrated for one setting must not charge the interval spanning
+    # a change to another mode/route/wash configuration. Only observed canonical
+    # settings enter this fingerprint; area/time counters are exposures, not settings.
+    live_settings = {"cleaning_mode": cleaning_mode, "mop_mode": mop_mode,
+                     "water_level": mop_intensity}
+    for role in ("route_entity", "passes_entity", "wash_mode_entity",
+                 "wash_frequency_entity", "wash_temperature_entity",
+                 "wash_area_threshold_entity", "wash_time_threshold_entity",
+                 "adaptive_mode_entity", "detergent_mode_entity",
+                 "task_scope_entity", "suction_level_entity", "carpet_policy_entity"):
+        if device.get(role):
+            live_settings[role] = _normalized_signal(_state_value(hass, device[role]))
+    # Capture every bound setting together, once per tick. A numeric control's
+    # range/unit are provenance; it is not itself a volumetric measurement.
+    observed_settings = {}
+    # These Dreame controls are deliberately unavailable while a task is
+    # started (upstream PROPERTY_AVAILABILITY). Cache only actual readings,
+    # tied to the complete binding and vacuum; a missing entity is not a lock.
+    locked_roles = {"context_cleaning_route_entity", "context_auto_rewashing_entity",
+                    "context_auto_recleaning_entity", "context_cleangenius_entity",
+                    "context_cleangenius_mode_entity", "wash_frequency_entity", "cleaning_mode_entity"}
+    dreame = device.get("integration_adapter") == "dreame_vacuum"
+    vacuum_registry_id = None
+    if dreame:
+        try:
+            from homeassistant.helpers import entity_registry as er
+            vacuum_entry = er.async_get(hass).async_get(vacuum_entity)
+            vacuum_registry_id = getattr(vacuum_entry, "id", None)
+        except (ImportError, AttributeError, KeyError, TypeError):
+            pass
+    scope = (_digest({"epoch": _DREAME_PROCESS_EPOCH, "vacuum": vacuum_entity, "vacuum_registry_id": vacuum_registry_id,
+                      "identity": device.get("measurement_identity"),
+                      "bindings": {r: device.get(r) for r in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, "cleaning_mode_entity")}})
+             if dreame else None)
+    cache = state.get("dreame_locked_settings") or {}
+    scope_failed = bool(dreame and cache and cache.get("scope") != scope
+                        and (cache.get("pending") or state.get("dreame_pending_nominal_sample")
+                             or (state.get("nominal_time_learning") or {}).get("cycle")))
+    if not dreame or cache.get("scope") != scope:
+        cache = {"scope": scope, "values": {}}
+    cached_values = cache.setdefault("values", {})
+    cache_times = cache.setdefault("times", {})
+    active_task = _is_cleaning(vac_state, curr_status, cleaning_active)
+    end_states = {"docked", "charging", "completed", "charging_complete", "charging_completed"}
+    lock_failed = scope_failed
+    if dreame and cache.get("started_ts"):
+        if curr_status in end_states and not active_task:
+            cache.setdefault("ended_ts", now_ts)
+        elif active_task and cache.get("ended_ts"):
+            # A second task cannot inherit the first task's locked controls.
+            lock_failed = bool(cache.get("pending"))
+            cache = {"scope": scope, "values": {}, "times": {}}
+            cached_values, cache_times = cache["values"], cache["times"]
+        if cache.get("ended_ts") and now_ts - cache["ended_ts"] > 120_000:
+            lock_failed = bool(cache.get("pending"))
+            cache = {"scope": scope, "values": {}, "times": {}}
+            cached_values, cache_times = cache["values"], cache["times"]
+    if dreame and active_task:
+        cache.setdefault("started_ts", now_ts)
+    lock_states = _ACTIVE_CLEANING_STATES | MOP_WASH_STATES | {
+        "clean_add_water", "returning", "returning_home", "returning_to_drain",
+        "docking", *end_states}
+    locked_active = bool(dreame and cache.get("started_ts") and curr_status in lock_states
+                         and 0 <= now_ts - cache["started_ts"] <= 12 * 3600 * 1000)
+    used_locked_value = False
+    locked_cleaning_mode = False
+    pending = cache.setdefault("pending", {})
+    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, "cleaning_mode_entity"):
+        if role == "cleaning_mode_entity" and not dreame:
+            continue
+        entity_id = device.get(role)
+        if not entity_id:
+            continue
+        obj = hass.states.get(entity_id)
+        attrs = getattr(obj, "attributes", {}) or {} if obj is not None else {}
+        value = _normalized_signal(getattr(obj, "state", None)) if obj is not None else None
+        def safe_number(key):
+            n = attrs.get(key)
+            return n if type(n) in (int, float) and math.isfinite(n) else None
+        key = role.removeprefix("context_").removesuffix("_entity")
+        registry_id = None
+        try:
+            from homeassistant.helpers import entity_registry as er
+            entry = er.async_get(hass).async_get(entity_id)
+            registry_id = getattr(entry, "id", None) if entry is not None else None
+        except (ImportError, AttributeError, KeyError, TypeError):
+            pass  # Standalone consumers lack the HA registry; never assume a rename.
+        identity = "registry:" + registry_id if isinstance(registry_id, str) and registry_id else "entity:" + entity_id
+        item = {"value": value, "unit": attrs.get("unit_of_measurement"),
+                                  "min": safe_number("min"), "max": safe_number("max"),
+                                  "source": hashlib.sha256(identity.encode()).hexdigest()[:16],
+                                  "source_registry_id": registry_id, "source_entity": entity_id}
+        if dreame and role in locked_roles:
+            previous = cached_values.get(key)
+            if value is not None:
+                expected = pending.get(key)
+                if expected is not None:
+                    if expected != item:
+                        lock_failed = True
+                    pending.pop(key, None)
+                cached_values[key] = deepcopy(item)
+                cache_times[key] = now_ts
+            elif (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
+                  and locked_active and isinstance(previous, dict)
+                  and previous.get("source") == item["source"]
+                  and 0 <= now_ts - cache_times.get(key, 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
+                item = deepcopy(previous)
+                used_locked_value = True
+                if role == "cleaning_mode_entity":
+                    locked_cleaning_mode = True
+                pending.setdefault(key, deepcopy(previous))
+                cache_times[key] = now_ts
+            elif not (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable" and settled_dock):
+                # No carry-forward after a missing/unknown entity or unlocked
+                # unavailable control; require a fresh observation next time.
+                if key in pending:
+                    lock_failed = True
+                    pending.pop(key, None)
+                cached_values.pop(key, None)
+                cache_times.pop(key, None)
+        if role == "cleaning_mode_entity":
+            cleaning_mode = item["value"]
+        else:
+            observed_settings[key] = item
+    live_settings["cleaning_mode"] = cleaning_mode
+    # Cleangenius mode is inapplicable when Cleangenius is explicitly off.
+    mode = observed_settings.get("cleangenius_mode")
+    genius = observed_settings.get("cleangenius")
+    mode_obj = hass.states.get(device.get("context_cleangenius_mode_entity")) if mode else None
+    if (dreame and mode and genius and genius["value"] == "off"
+            and mode_obj is not None and str(mode_obj.state).lower() == "unavailable"):
+        mode["value"] = "not_applicable"
+    # The same bound wash/route control can also appear in the legacy context.
+    for role in tuple(live_settings):
+        if not role.endswith("_entity") or not device.get(role):
+            continue
+        for item in observed_settings.values():
+            if item["source_entity"] == device[role]:
+                live_settings[role] = item["value"]
+                break
+    if dreame:
+        if lock_failed:
+            state["dreame_lock_failed_reset"] = state.get("last_reset_ts") or 0
+            state.pop("dreame_pending_nominal_sample", None)
+            if state.get("nominal_time_learning"):
+                state["nominal_time_learning"] = nominal_time_learning.invalidate(
+                    state["nominal_time_learning"], "dreame_lock_unverified")
+        if used_locked_value:
+            state["dreame_lock_unverified_reset"] = state.get("last_reset_ts") or 0
+        elif settled_dock:
+            cache.pop("started_ts", None)
+        state["dreame_locked_settings"] = cache
+    else:
+        state.pop("dreame_locked_settings", None)
+    mop_active = _is_mop_active(
+        cleaning_mode,
+        mop_mode,
+        mop_attached,
+        water_box_attached,
+        mop_intensity=mop_intensity,
+        intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
+        require_evidence=bool(device.get("mop_evidence_required")),
+        attachment_is_evidence=device.get("mop_attachment_is_evidence") is not False,
+    )
+    if locked_cleaning_mode and curr_status in {"sweeping", "vacuuming"}:
+        # A selected task mode cannot override an explicit dry current phase.
+        mop_active = False
+    if tapovac and curr_status != "cleaning":
+        # A retained mode/counter cannot turn mapping or docking into mopping.
+        mop_active = False
+    observed_distance_wet = bool(_is_cleaning(None, curr_status, None)
+        and _is_mop_active(cleaning_mode, mop_mode, None, None, mop_intensity=mop_intensity,
+            intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
+            require_evidence=True, attachment_is_evidence=False) and mop_active)
+    # Ecovacs work_mode is a selected plan and its stats are aggregate. In a
+    # vacuum-then-mop plan neither the pad nor the water setting identifies
+    # which phase is currently running. A false mop_active here means unknown,
+    # not proof that the whole interval is dry.
+    ecovacs_sequential_unknown = bool(
+        device.get("integration_adapter") == "ecovacs" and cleaning_mode
+        and any(part in cleaning_mode.split("_") for part in ("then", "after"))
+        and _is_cleaning(vac_state, curr_status, cleaning_active)
+        and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
+        and mop_attached is not False and water_box_attached is not False)
+    if ecovacs_sequential_unknown:
+        state.update(accounting_incomplete=True, session_accounting_valid=False,
+                     session_exposure_complete=False, session_water_broken=True)
+        _record_accounting(state, "unknown", None, None, "sequential_phase_unobserved")
     curr_duration_seconds = _duration_seconds(
         hass, device.get("duration_sensor")
     )
@@ -807,151 +964,6 @@ def _tick_device_pass(
     if curr_area is not None or not (device.get("area_sensor") or device.get("area_attribute")):
         state["last_rate_settings"] = rate_settings
 
-    # Rates calibrated for one setting must not charge the interval spanning
-    # a change to another mode/route/wash configuration. Only observed canonical
-    # settings enter this fingerprint; area/time counters are exposures, not settings.
-    live_settings = {"cleaning_mode": cleaning_mode, "mop_mode": mop_mode,
-                     "water_level": mop_intensity}
-    for role in ("route_entity", "passes_entity", "wash_mode_entity",
-                 "wash_frequency_entity", "wash_temperature_entity",
-                 "wash_area_threshold_entity", "wash_time_threshold_entity",
-                 "adaptive_mode_entity", "detergent_mode_entity",
-                 "task_scope_entity", "suction_level_entity", "carpet_policy_entity"):
-        if device.get(role):
-            live_settings[role] = _normalized_signal(_state_value(hass, device[role]))
-    # Capture every bound setting together, once per tick. A numeric control's
-    # range/unit are provenance; it is not itself a volumetric measurement.
-    observed_settings = {}
-    # These Dreame controls are deliberately unavailable while a task is
-    # started (upstream PROPERTY_AVAILABILITY). Cache only actual readings,
-    # tied to the complete binding and vacuum; a missing entity is not a lock.
-    locked_roles = {"context_cleaning_route_entity", "context_auto_rewashing_entity",
-                    "context_auto_recleaning_entity", "context_cleangenius_entity",
-                    "context_cleangenius_mode_entity", "wash_frequency_entity"}
-    dreame = device.get("integration_adapter") == "dreame_vacuum"
-    vacuum_registry_id = None
-    if dreame:
-        try:
-            from homeassistant.helpers import entity_registry as er
-            vacuum_entry = er.async_get(hass).async_get(vacuum_entity)
-            vacuum_registry_id = getattr(vacuum_entry, "id", None)
-        except (ImportError, AttributeError, KeyError, TypeError):
-            pass
-    scope = (_digest({"epoch": _DREAME_PROCESS_EPOCH, "vacuum": vacuum_entity, "vacuum_registry_id": vacuum_registry_id,
-                      "identity": device.get("measurement_identity"),
-                      "bindings": {r: device.get(r) for r in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES)}})
-             if dreame else None)
-    cache = state.get("dreame_locked_settings") or {}
-    scope_failed = bool(dreame and cache and cache.get("scope") != scope
-                        and (cache.get("pending") or state.get("dreame_pending_nominal_sample")
-                             or (state.get("nominal_time_learning") or {}).get("cycle")))
-    if not dreame or cache.get("scope") != scope:
-        cache = {"scope": scope, "values": {}}
-    cached_values = cache.setdefault("values", {})
-    cache_times = cache.setdefault("times", {})
-    active_task = _is_cleaning(vac_state, curr_status, cleaning_active)
-    end_states = {"docked", "charging", "completed", "charging_complete", "charging_completed"}
-    lock_failed = scope_failed
-    if dreame and cache.get("started_ts"):
-        if curr_status in end_states and not active_task:
-            cache.setdefault("ended_ts", now_ts)
-        elif active_task and cache.get("ended_ts"):
-            # A second task cannot inherit the first task's locked controls.
-            lock_failed = bool(cache.get("pending"))
-            cache = {"scope": scope, "values": {}, "times": {}}
-            cached_values, cache_times = cache["values"], cache["times"]
-        if cache.get("ended_ts") and now_ts - cache["ended_ts"] > 120_000:
-            lock_failed = bool(cache.get("pending"))
-            cache = {"scope": scope, "values": {}, "times": {}}
-            cached_values, cache_times = cache["values"], cache["times"]
-    if dreame and active_task:
-        cache.setdefault("started_ts", now_ts)
-    lock_states = _ACTIVE_CLEANING_STATES | MOP_WASH_STATES | {
-        "clean_add_water", "returning", "returning_home", "returning_to_drain",
-        "docking", *end_states}
-    locked_active = bool(dreame and cache.get("started_ts") and curr_status in lock_states
-                         and 0 <= now_ts - cache["started_ts"] <= 12 * 3600 * 1000)
-    used_locked_value = False
-    pending = cache.setdefault("pending", {})
-    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES):
-        entity_id = device.get(role)
-        if not entity_id:
-            continue
-        obj = hass.states.get(entity_id)
-        attrs = getattr(obj, "attributes", {}) or {} if obj is not None else {}
-        value = _normalized_signal(getattr(obj, "state", None)) if obj is not None else None
-        def safe_number(key):
-            n = attrs.get(key)
-            return n if type(n) in (int, float) and math.isfinite(n) else None
-        key = role.removeprefix("context_").removesuffix("_entity")
-        registry_id = None
-        try:
-            from homeassistant.helpers import entity_registry as er
-            entry = er.async_get(hass).async_get(entity_id)
-            registry_id = getattr(entry, "id", None) if entry is not None else None
-        except (ImportError, AttributeError, KeyError, TypeError):
-            pass  # Standalone consumers lack the HA registry; never assume a rename.
-        identity = "registry:" + registry_id if isinstance(registry_id, str) and registry_id else "entity:" + entity_id
-        item = {"value": value, "unit": attrs.get("unit_of_measurement"),
-                                  "min": safe_number("min"), "max": safe_number("max"),
-                                  "source": hashlib.sha256(identity.encode()).hexdigest()[:16],
-                                  "source_registry_id": registry_id, "source_entity": entity_id}
-        if dreame and role in locked_roles:
-            previous = cached_values.get(key)
-            if value is not None:
-                expected = pending.get(key)
-                if expected is not None:
-                    if expected != item:
-                        lock_failed = True
-                    pending.pop(key, None)
-                cached_values[key] = deepcopy(item)
-                cache_times[key] = now_ts
-            elif (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
-                  and locked_active and isinstance(previous, dict)
-                  and previous.get("source") == item["source"]
-                  and 0 <= now_ts - cache_times.get(key, 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
-                item = deepcopy(previous)
-                used_locked_value = True
-                pending.setdefault(key, deepcopy(previous))
-                cache_times[key] = now_ts
-            elif not (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable" and settled_dock):
-                # No carry-forward after a missing/unknown entity or unlocked
-                # unavailable control; require a fresh observation next time.
-                if key in pending:
-                    lock_failed = True
-                    pending.pop(key, None)
-                cached_values.pop(key, None)
-                cache_times.pop(key, None)
-        observed_settings[key] = item
-    # Cleangenius mode is inapplicable when Cleangenius is explicitly off.
-    mode = observed_settings.get("cleangenius_mode")
-    genius = observed_settings.get("cleangenius")
-    mode_obj = hass.states.get(device.get("context_cleangenius_mode_entity")) if mode else None
-    if (dreame and mode and genius and genius["value"] == "off"
-            and mode_obj is not None and str(mode_obj.state).lower() == "unavailable"):
-        mode["value"] = "not_applicable"
-    # The same bound wash/route control can also appear in the legacy context.
-    for role in tuple(live_settings):
-        if not role.endswith("_entity") or not device.get(role):
-            continue
-        for item in observed_settings.values():
-            if item["source_entity"] == device[role]:
-                live_settings[role] = item["value"]
-                break
-    if dreame:
-        if lock_failed:
-            state["dreame_lock_failed_reset"] = state.get("last_reset_ts") or 0
-            state.pop("dreame_pending_nominal_sample", None)
-            if state.get("nominal_time_learning"):
-                state["nominal_time_learning"] = nominal_time_learning.invalidate(
-                    state["nominal_time_learning"], "dreame_lock_unverified")
-        if used_locked_value:
-            state["dreame_lock_unverified_reset"] = state.get("last_reset_ts") or 0
-        elif settled_dock:
-            cache.pop("started_ts", None)
-        state["dreame_locked_settings"] = cache
-    else:
-        state.pop("dreame_locked_settings", None)
     # Registry loss must not silently erase a previously observed axis and
     # requalify the tank under a less-specific context. Keep its slot unknown.
     previous_keys = set(state.get("observed_setting_keys") or [])
@@ -1032,11 +1044,12 @@ def _tick_device_pass(
                                   ("water_level", "mop_intensity_entity"),
                                   ("cleaning_mode", "cleaning_mode_entity")):
                 if device.get(role):
-                    settings_context[setting] = _normalized_signal(_state_value(hass, device[role]))
+                    settings_context[setting] = (cleaning_mode if setting == "cleaning_mode" else
+                                                 _normalized_signal(_state_value(hass, device[role])))
             if device.get("mop_intensity_attribute"):
                 settings_context["water_level"] = mop_intensity
             for setting in CONSUMPTION_SETTINGS:
-                if device.get(setting + "_entity"):
+                if setting != "cleaning_mode" and device.get(setting + "_entity"):
                     role = setting + "_entity"
                     settings_context[setting] = live_settings.get(role, _normalized_signal(_state_value(hass, device[role])))
         # Dreame exposes frequency type and numeric thresholds separately.
