@@ -130,6 +130,14 @@
     "mop_signal_unbound": {
       "title": "{name}: no signal shows when it mops",
       "description": "The integration of {name} does not tell when the robot mops (mop attached, mop mode or water level), so water use cannot be estimated yet. Open the Vacuum Water Monitor card, go to Settings > Signal mapping and choose the entity that shows mopping."
+    },
+    "panel_path_taken": {
+      "title": "Vacuum Water Monitor panel was not added to the sidebar",
+      "description": "Another panel already uses the sidebar address /{url_path}, so the built-in Vacuum Water Monitor panel was not added. Water tracking, entities and the card work normally. To get the built-in panel back, remove or rename the other panel (for example a panel_custom entry in configuration.yaml) and restart Home Assistant."
+    },
+    "duplicate_panel": {
+      "title": "Vacuum Water Monitor appears twice in the sidebar",
+      "description": "The integration adds its own sidebar panel at /{url_path}. A second panel that loads Vacuum Water Monitor was also found: {panels}. It usually comes from an older manual panel_custom entry in configuration.yaml. Remove that entry and restart Home Assistant to keep a single sidebar item. Nothing else needs to change."
     }
   }
 }

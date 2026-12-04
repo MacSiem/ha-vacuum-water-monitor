@@ -130,6 +130,14 @@
     "mop_signal_unbound": {
       "title": "{name}: brak sygnału, kiedy robot mopuje",
       "description": "Integracja robota {name} nie mówi, kiedy robot mopuje (mop założony, tryb mopowania albo poziom wody), więc nie da się jeszcze oszacować zużycia wody. Otwórz kartę Vacuum Water Monitor, przejdź do Ustawienia > Mapowanie sygnałów i wybierz encję, która pokazuje mopowanie."
+    },
+    "panel_path_taken": {
+      "title": "Panel Vacuum Water Monitor nie został dodany do menu bocznego",
+      "description": "Adres /{url_path} w menu bocznym zajmuje już inny panel, więc wbudowany panel Vacuum Water Monitor nie został dodany. Śledzenie wody, encje i karta działają normalnie. Aby przywrócić wbudowany panel, usuń lub zmień nazwę tamtego panelu (na przykład wpisu panel_custom w configuration.yaml) i uruchom ponownie Home Assistant."
+    },
+    "duplicate_panel": {
+      "title": "Vacuum Water Monitor jest dwa razy w menu bocznym",
+      "description": "Integracja dodaje własny panel w menu bocznym pod adresem /{url_path}. Znaleziono też drugi panel, który ładuje Vacuum Water Monitor: {panels}. Zwykle to starszy ręczny wpis panel_custom w configuration.yaml. Usuń ten wpis i uruchom ponownie Home Assistant, aby w menu została jedna pozycja. Nic więcej nie trzeba zmieniać."
     }
   }
 }

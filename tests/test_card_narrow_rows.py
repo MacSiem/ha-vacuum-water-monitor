@@ -15,11 +15,24 @@ class NarrowRows(unittest.TestCase):
         self.assertIn(".card .row.row-long { flex-direction:column;", self.source)
 
     def test_value_keeps_a_minimum_width_and_wraps_by_word(self):
-        override = self.source.rindex(".card .row-val { flex:1 1 9rem; overflow-wrap:break-word; }")
-        # The override must come after the earlier rules that let values shrink to one character.
-        self.assertGreater(override, self.source.rindex(".card :where(.row-label,.row-val,.device-name,.session-stat) { white-space:normal; overflow-wrap:anywhere; }"))
-        self.assertGreater(self.source.rindex(".card :where(p,span,label,td,th,div,a) { overflow-wrap:break-word; }"),
-                           self.source.rindex(".card :where(p,span,label,td,th,div,a) { min-width:0; overflow-wrap:anywhere; }"))
+        self.assertIn(".card .row-val { flex:1 1 9rem; overflow-wrap:break-word; }", self.source)
+        self.assertIn(".card :where(p,span,label,td,th,div,a) { min-width:0; overflow-wrap:break-word; }", self.source)
+        self.assertIn(".card :where(.row-label,.row-val,.device-name,.session-stat) { white-space:normal; overflow-wrap:break-word; }", self.source)
+
+    def test_prose_never_breaks_inside_words(self):
+        # overflow-wrap:anywhere lowers the min-content width, so flex/grid/table cells
+        # could collapse to one character per line on phones. Only code-like text keeps it.
+        allowed = (".card :where(code,pre,.entity-id,.diagnostics-value) { overflow-wrap:anywhere; }",
+                   ".diagnostics-value { min-width:0; overflow-wrap:anywhere;",
+                   "white-space:pre-wrap;overflow-wrap:anywhere;user-select:all")
+        rest = self.source
+        for rule in allowed:
+            self.assertIn(rule, rest)
+            rest = rest.replace(rule, "")
+        self.assertNotRegex(rest, r"overflow-wrap:\s*anywhere")
+
+    def test_badges_stay_on_one_line(self):
+        self.assertIn(".card :where(.badge,.status-badge,.tag,.chip) { white-space:nowrap; flex:0 0 auto; max-width:100%; }", self.source)
 
     def test_root_copy_matches_bundled_card(self):
         self.assertEqual((ROOT / "ha-vacuum-water-monitor.js").read_bytes(), CARD.read_bytes())

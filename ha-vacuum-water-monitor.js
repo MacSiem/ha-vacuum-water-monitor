@@ -129,7 +129,7 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
     const coverage = typeof measured === 'number' && Number.isFinite(measured) && typeof expected === 'number' && Number.isFinite(expected)
       ? `${numbers.format(measured)}/${numbers.format(expected)} ${unit}` : '';
     const pl = String(language).startsWith('pl');
-    return `<div class="energy-period-v4" style="overflow-wrap:anywhere"><p data-energy-period-summary>${[source, label, local, coverage, timeZone].filter(Boolean).map(escape).join(' · ')}</p><details data-energy-period-details data-energy-period-key="${escape(start + '|' + end)}"><summary style="min-height:44px;box-sizing:border-box;padding:12px 0;display:list-item;list-style-position:inside;cursor:pointer">${pl ? 'Źródło i szczegóły czasu' : 'Source and time details'}</summary><p>${escape(details)}</p>${sourceTimeZone && sourceTimeZone !== timeZone ? `<p>${escape(pl ? 'Strefa pomiarów i granic okresu' : 'Measurement calendar time zone')}: ${escape(sourceTimeZone)}</p>` : ''}<p>UTC: ${escape(start)} — ${escape(end)}</p></details></div>`;
+    return `<div class="energy-period-v4" style="overflow-wrap:break-word"><p data-energy-period-summary>${[source, label, local, coverage, timeZone].filter(Boolean).map(escape).join(' · ')}</p><details data-energy-period-details data-energy-period-key="${escape(start + '|' + end)}"><summary style="min-height:44px;box-sizing:border-box;padding:12px 0;display:list-item;list-style-position:inside;cursor:pointer">${pl ? 'Źródło i szczegóły czasu' : 'Source and time details'}</summary><p>${escape(details)}</p>${sourceTimeZone && sourceTimeZone !== timeZone ? `<p>${escape(pl ? 'Strefa pomiarów i granic okresu' : 'Measurement calendar time zone')}: ${escape(sourceTimeZone)}</p>` : ''}<p>UTC: ${escape(start)} — ${escape(end)}</p></details></div>`;
   };
   const capturePeriods = (root, previous, current) => {
     if (!previous || ['epoch','connection','user'].some(key => previous[key] !== current[key])) return [];
@@ -13052,7 +13052,7 @@ const HA_VACUUM_WATER_MONITOR_BENTO_CSS = `
   border-radius: var(--bento-radius-pill) !important;
   margin-bottom: 0 !important;
   transition: all var(--bento-trans) !important;
-  white-space: normal !important; overflow-wrap: anywhere; flex: 1 1 auto !important; text-align: center !important; min-height: 40px !important;
+  white-space: normal !important; overflow-wrap: break-word; flex: 1 1 auto !important; text-align: center !important; min-height: 40px !important;
   letter-spacing: -0.005em !important;
 }
 .tab:hover, .tab-btn:hover, .tab-button:hover, .dtab:hover {
@@ -13301,7 +13301,7 @@ pre {
 .warn-domain  { color: var(--bento-warning); }
 .log-msg {
   color: var(--bento-text-secondary); flex-basis: 100%;
-  word-break: break-word; overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   white-space: pre-wrap; min-width: 0; line-height: 1.55;
 }
 
@@ -13404,7 +13404,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     this._capacityEdit = null;
   }
 
-  set hass(hass) {
+  // Theme luminance: getComputedStyle only on connect and when HA themes change,
+  // never on ordinary state updates (5.14.2).
+  _syncTheme(hass) {
     try {
       var _bg = (getComputedStyle(this).getPropertyValue('--card-background-color') || getComputedStyle(this).getPropertyValue('--primary-background-color') || '').trim();
       var _d = false;
@@ -13416,6 +13418,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
       } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
       this.classList.toggle('bento-dark', _d);
     } catch (e) {}
+    vwmApplyTheme(this);
+  }
+
+  set hass(hass) {
+    if (hass && (!this._themeSynced || hass.themes !== this._themeRef || hass.selectedTheme !== this._selectedThemeRef)) {
+      this._themeRef = hass.themes; this._selectedThemeRef = hass.selectedTheme;
+      this._themeSynced = !!this.isConnected;
+      this._syncTheme(hass);
+    }
     if (hass?.locale?.language || hass?.language) this._lang = (hass.locale?.language || hass.language).startsWith('pl') ? 'pl' : 'en';
     const previous = this._hass?.user, next = hass?.user;
     if (previous && (previous.id !== next?.id || previous.is_admin !== next?.is_admin || next?.is_active === false)) {
@@ -13424,7 +13435,6 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     this._hass = hass;
     if (!hass) return;
-    vwmApplyTheme(this);
     this._syncPreviewMode();
     this._ensureServerState();
 
@@ -17442,7 +17452,7 @@ target:
 :host(.bento-dark) .intro-banner .intro-dismiss:hover { background: #27272f; color: #fafaf9; }
 
 
-        .water-alert { border:1px solid var(--error-color,#ef4444); background:rgba(239,68,68,.06); padding:14px; border-radius:12px; overflow-wrap:anywhere; }
+        .water-alert { border:1px solid var(--error-color,#ef4444); background:rgba(239,68,68,.06); padding:14px; border-radius:12px; overflow-wrap:break-word; }
         .water-alert ul { padding-left:20px; } .water-alert li { margin:8px 0; } .water-alert small { color:var(--secondary-text-color,#64748b); }
         .water-alert button { min-height:44px; color:inherit; background:var(--bento-card); border:1px solid var(--bento-border); border-radius:8px; padding:8px 12px; }
         * { box-sizing: border-box; }
@@ -17506,12 +17516,12 @@ target:
         .tab-active { background: rgba(59,130,246,0.12); color: var(--bento-text); }
         /* Content */
         :host { container-type: inline-size; min-width: 0; }
-        .card { overflow-wrap: anywhere; }
-        .card-title, .device-name { min-width: 0; overflow-wrap: anywhere; }
+        .card { overflow-wrap: break-word; }
+        .card-title, .device-name { min-width: 0; overflow-wrap: break-word; }
         .device-header { flex-wrap: wrap; gap: 6px; }
-        .dtab { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+        .dtab { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; }
         .tab-nav { flex-wrap: wrap; }
-        .tab-btn { flex-basis: 54px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+        .tab-btn { flex-basis: 54px; min-width: 0; white-space: normal; overflow-wrap: break-word; }
         .tab-content { }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
         .device-body { display: flex; align-items: center; gap: 16px; }
@@ -17519,7 +17529,7 @@ target:
         .details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
         .row { display: flex; justify-content: space-between; align-items: center; gap:12px; min-height:30px; padding:4px 0; font-size: 12px; }
         .row-label { color: var(--bento-text-secondary); min-width:0; line-height:1.4; }
-        .row-val { font-weight: 600; color: var(--bento-text); flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:right; }
+        .row-val { font-weight: 600; color: var(--bento-text); flex:1 1 8rem; min-width:0; white-space:normal; overflow-wrap:break-word; text-align:right; }
         @container (max-width: 360px) {
           .device-body { flex-direction: column; align-items: stretch; }
           .gauge-wrap { align-self: center; }
@@ -17683,10 +17693,10 @@ target:
 .confidence-switch button[aria-pressed="true"] { border-color:var(--bento-primary); }
 .tank-chart-row { display:grid; grid-template-columns:70px minmax(30px,1fr); gap:6px; margin:12px 0; font-size:12px; } .tank-chart-row > span:last-child { grid-column:1/-1; }
 .tank-chart-track { background:var(--bento-bg); border-radius:4px; height:14px; } .tank-chart-track i { display:block; height:100%; border-radius:4px; }
-#vwm-confidence table { width:100%; table-layout:fixed; font-size:12px; border-collapse:collapse; } #vwm-confidence th, #vwm-confidence td { padding:8px 4px; text-align:left; overflow-wrap:anywhere; border-bottom:1px solid var(--bento-border); }
+#vwm-confidence table { width:100%; table-layout:fixed; font-size:12px; border-collapse:collapse; } #vwm-confidence th, #vwm-confidence td { padding:8px 4px; text-align:left; overflow-wrap:break-word; border-bottom:1px solid var(--bento-border); }
 .settings-toc { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
 .settings-toc a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border-radius:8px; border:1px solid var(--bento-border); color:var(--bento-primary); }
-[id^="vwm-settings-"] { scroll-margin:12px; min-width:0; overflow-wrap:anywhere; margin-bottom:24px; }
+[id^="vwm-settings-"] { scroll-margin:12px; min-width:0; overflow-wrap:break-word; margin-bottom:24px; }
 [id^="vwm-settings-"] h3 { font-size:16px; margin:12px 0; }
 input, select, textarea { max-width:100%; min-width:0; }
 @container (max-width:520px) { .diagnostics-grid { grid-template-columns:minmax(0,1fr); gap:3px; } .diagnostics-value { margin-bottom:7px; } #vwm-custom-form, #vwm-custom-modes { grid-template-columns:1fr !important; } [id^="vwm-settings-"] [style*="grid-template-columns"] { grid-template-columns:1fr !important; } }
@@ -17708,7 +17718,8 @@ input, select, textarea { max-width:100%; min-width:0; }
 .card :where(p,span,label,li,td,th,button,input,select,textarea,summary,small,div,a) { font-size:14px !important; }
 .card :where(.diagnostics-label,.diagnostics-value,.session-time,.session-date,small,.chip,.status-badge) { font-size:12px !important; }
 .card :where(.device-name,.supply-main,h3) { font-size:18px !important; }
-.card :where(p,span,label,td,th,div,a) { min-width:0; overflow-wrap:anywhere; }
+.card :where(p,span,label,td,th,div,a) { min-width:0; overflow-wrap:break-word; }
+.card :where(code,pre,.entity-id,.diagnostics-value) { overflow-wrap:anywhere; }
  .card :where(button,input,select,textarea,summary) { min-height:44px; box-sizing:border-box; }
 .card button { min-width:44px; }
 :host,.card,.card :where(button,input,select,textarea) { font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui)) !important; }
@@ -17717,7 +17728,8 @@ input, select, textarea { max-width:100%; min-width:0; }
 .card .refill-btn, .card #vwm-signal-save, .card #vwm-custom-save, .card .vwm-setup-btn.primary { color:#fff !important; background:#1d4ed8 !important; }
 .card .refill-btn:hover, .card #vwm-signal-save:hover, .card #vwm-custom-save:hover, .card .vwm-setup-btn.primary:hover { background:#1e40af !important; }
 .card .refill-btn:disabled { opacity:1; background:#475569 !important; color:#fff !important; }
-.card :where(.row-label,.row-val,.device-name,.session-stat) { white-space:normal; overflow-wrap:anywhere; }
+.card :where(.row-label,.row-val,.device-name,.session-stat) { white-space:normal; overflow-wrap:break-word; }
+.card :where(.badge,.status-badge,.tag,.chip) { white-space:nowrap; flex:0 0 auto; max-width:100%; }
 .card .device-name { overflow:visible; text-overflow:clip; }
 .card .row { gap:8px; align-items:flex-start; }
 .card .maint-add-btn { color:var(--primary-text-color,#1c1c1c); background:var(--card-background-color,#fff); }
@@ -18369,6 +18381,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       node=node.parentElement || root?.host || null;
     }
     this._pickerPreview = picker;
+    if (this._hass) { this._themeSynced = true; this._syncTheme(this._hass); }
     this._syncPreviewMode();
     this._lastHtml = '';
     this._render({preserveDraft:true});

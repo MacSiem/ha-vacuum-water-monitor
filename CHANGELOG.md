@@ -1,7 +1,11 @@
 # Changelog
 
-## 5.14.2 (2026-12-04)
+## 5.14.2 (Unreleased)
 
+- Fix text breaking into one letter per line on phones: card text now wraps only between words; entity IDs and code samples can still break anywhere, and status badges stay on one line.
+- The integration always loads even when a manual sidebar panel already uses the address /vacuum-water-monitor; Repairs explains how to get the built-in panel back.
+- Repairs points out a second, manually added Vacuum Water Monitor sidebar entry (usually an old panel_custom entry in configuration.yaml), so the sidebar keeps one item.
+- The card reads theme colours only when the Home Assistant theme changes, not on every state update.
 - Keep card label and value rows readable on narrow screens: long values such as the last tank event wrap below their label instead of shrinking to a one-character column, and the gauge stacks above the details when the card is narrower than 520 px. History summary tiles and water-mode tags no longer split words on narrow screens.
 
 ## 5.14.1 (2026-11-25)
