@@ -56,6 +56,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _CARD_URL_PATH = f"/{DOMAIN}/ha-vacuum-water-monitor.js"
 _PANEL_URL_PATH = "vacuum-water-monitor"
+_ISSUE_PANEL_PATH_TAKEN = "panel_path_taken"
+_ISSUE_DUPLICATE_PANEL = "duplicate_panel"
 _CARD_FILENAME = "ha-vacuum-water-monitor.js"
 _CARD_PACKAGE_DIR = "www"
 
@@ -229,6 +231,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if bucket.pop("_standalone_panel_registered", False):
         from homeassistant.components import frontend
         frontend.async_remove_panel(hass, _PANEL_URL_PATH)
+    if cancel_panel_check := bucket.pop("_panel_check_scheduled", None):
+        cancel_panel_check()
     listener = bucket.pop("_registry_listener", None)
     if listener:
         stop, tasks = listener
@@ -349,8 +353,23 @@ async def _async_register_standalone_panel(hass: HomeAssistant) -> None:
     from homeassistant.components import panel_custom
     from homeassistant.setup import async_setup_component
 
+    from homeassistant.components import frontend
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.helpers.start import async_at_started
+
     bucket = hass.data.setdefault(DOMAIN, {})
     if bucket.get("_standalone_panel_registered"):
+        return
+    if _PANEL_URL_PATH in (hass.data.get(frontend.DATA_PANELS) or {}):
+        # Another panel already uses our address. Registering over it raises
+        # ValueError and would stop the whole integration from loading.
+        _LOGGER.warning("Sidebar address /%s is already used by another panel; "
+                        "the Vacuum Water Monitor panel is not added", _PANEL_URL_PATH)
+        ir.async_create_issue(
+            hass, DOMAIN, _ISSUE_PANEL_PATH_TAKEN, is_fixable=False, is_persistent=False,
+            severity=ir.IssueSeverity.WARNING, translation_key=_ISSUE_PANEL_PATH_TAKEN,
+            translation_placeholders={"url_path": _PANEL_URL_PATH},
+        )
         return
     if not await async_setup_component(hass, "panel_custom", {}):
         _LOGGER.error("Could not set up the standalone panel")
@@ -361,6 +380,47 @@ async def _async_register_standalone_panel(hass: HomeAssistant) -> None:
         module_url=f"/{DOMAIN}/vwm-panel.js", require_admin=False,
     )
     bucket["_standalone_panel_registered"] = True
+    ir.async_delete_issue(hass, DOMAIN, _ISSUE_PANEL_PATH_TAKEN)
+    if not bucket.get("_panel_check_scheduled"):
+        # YAML panels can load after this integration, so look once HA has started.
+        bucket["_panel_check_scheduled"] = async_at_started(hass, _async_check_foreign_panels)
+
+
+def _foreign_vwm_panels(hass: HomeAssistant) -> list[str]:
+    """Sidebar panels, other than ours, that load a Vacuum Water Monitor script."""
+    from homeassistant.components import frontend
+
+    found: list[str] = []
+    for url_path, panel in (hass.data.get(frontend.DATA_PANELS) or {}).items():
+        custom = (getattr(panel, "config", None) or {}).get("_panel_custom") or {}
+        if not isinstance(custom, dict):
+            continue
+        if url_path == _PANEL_URL_PATH and custom.get("name") == "vwm-standalone-panel":
+            continue
+        sources = " ".join(str(custom.get(key) or "") for key in ("module_url", "js_url"))
+        if custom.get("name") in ("ha-vacuum-water-monitor", "vwm-standalone-panel") or f"/{DOMAIN}/" in sources:
+            found.append(str(url_path))
+    return sorted(found)
+
+
+@callback
+def _async_check_foreign_panels(hass: HomeAssistant) -> None:
+    """Point out a manual panel that duplicates the built-in sidebar entry."""
+    from homeassistant.helpers import issue_registry as ir
+
+    if not (hass.data.get(DOMAIN) or {}).get("_standalone_panel_registered"):
+        ir.async_delete_issue(hass, DOMAIN, _ISSUE_DUPLICATE_PANEL)
+        return
+    foreign = _foreign_vwm_panels(hass)
+    if not foreign:
+        ir.async_delete_issue(hass, DOMAIN, _ISSUE_DUPLICATE_PANEL)
+        return
+    ir.async_create_issue(
+        hass, DOMAIN, _ISSUE_DUPLICATE_PANEL, is_fixable=False, is_persistent=False,
+        severity=ir.IssueSeverity.WARNING, translation_key=_ISSUE_DUPLICATE_PANEL,
+        translation_placeholders={"panels": ", ".join(f"/{path}" for path in foreign),
+                                  "url_path": _PANEL_URL_PATH},
+    )
 
 
 async def _async_notify_first_setup(hass: HomeAssistant, storage: VacuumWaterStorage) -> None:
