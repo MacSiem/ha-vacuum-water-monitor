@@ -25,6 +25,10 @@
 - Learn separate estimates for floor mopping and mop washes from compatible measured water use and a completed-wash counter. Keep measurements local and keep unavailable or unverified values explicit, including on Ecovacs T90.
 - Consolidate refreshes when multiple robot entities are registered together.
 
+## 5.14.2 (2026-12-04)
+
+- Keep card label and value rows readable on narrow screens: long values such as the last tank event wrap below their label instead of shrinking to a one-character column, and the gauge stacks above the details when the card is narrower than 520 px. History summary tiles and water-mode tags no longer split words on narrow screens.
+
 ## 5.14.1 (2026-11-25)
 
 - Recognize TapoVac mop-washing status and count a separately established wash dose once for the dock clean-water reservoir; unknown doses remain unknown. A wash status does not establish completion or measured volume.

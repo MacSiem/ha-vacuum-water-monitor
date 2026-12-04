@@ -15345,7 +15345,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
           ? this._waterText('full confirmed by automation') : this._waterText('full confirmed by user');
       const refillSource = [sourceLabel, confirmedLabel, this._refillEvidence((data.refillHistory || [])[0])].filter(Boolean).map(text => ` \u00B7 ${text}`).join('');
       const refillLabel = automaticEvent ? this._waterText('Last tank event') : L.lastRefill;
-      extraRows += `<div class="row"><span class="row-label">\uD83D\uDD04 ${refillLabel}</span><span class="row-val">${_esc(this._formatReset(data.lastReset) + refillSource)}</span></div>`;
+      extraRows += `<div class="row row-long"><span class="row-label">\uD83D\uDD04 ${refillLabel}</span><span class="row-val">${_esc(this._formatReset(data.lastReset) + refillSource)}</span></div>`;
     }
     if (data.charge !== null && data.charge !== undefined) {
       extraRows += this._buildBatteryBar(data.charge);
@@ -16742,7 +16742,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const cellSt = 'padding:6px 8px;font-size:11px;border-bottom:1px solid var(--vwm-border,#e5e7eb);vertical-align:top';
     const headSt = cellSt + ';font-weight:700;color:var(--vwm-text-secondary,#6b7280);background:var(--vwm-surface,#f3f4f6);position:sticky;top:0;z-index:1';
     const numSt = 'text-align:center;font-weight:600';
-    const tagSt = 'display:inline-block;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:600;margin:1px 2px';
+    const tagSt = 'display:inline-block;flex-shrink:0;white-space:nowrap;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:600;margin:1px 2px';
 
     const levelColor = (val) => {
       if (val <= 6) return 'background:rgba(34,197,94,0.15);color:#16a34a';
@@ -17833,6 +17833,18 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
   .vwm-compact-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
   .card .vwm-compact-actions button{width:100%;padding:8px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+/* 5.14.2: narrow-width readability of label/value rows */
+.card .row { flex-wrap:wrap; }
+.card .row-label { flex:0 1 auto; }
+.card .row-val { flex:1 1 9rem; overflow-wrap:break-word; }
+.card .row.row-long { flex-direction:column; align-items:stretch; gap:2px; }
+.card .row.row-long > .row-label, .card .row.row-long > .row-val { flex:0 0 auto; text-align:left; }
+.card :where(p,span,label,td,th,div,a) { overflow-wrap:break-word; }
+.card :where(.row-label,.row-val,.device-name,.session-stat) { overflow-wrap:break-word; }
+.card .stats-grid { grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); }
+.card .stat-box .stat-label { overflow-wrap:normal; word-break:normal; hyphens:auto; }
+@container (max-width:520px){.device-body{flex-direction:column;align-items:stretch}.gauge-wrap{align-self:center}.details{width:100%}}
+@container (max-width:360px){.card .row-label,.card .row-val{flex-basis:100%;text-align:left}}
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
