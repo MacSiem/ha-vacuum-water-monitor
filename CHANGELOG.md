@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.15.0-beta.5 (Unreleased)
+## 5.15.0-beta.5 (2026-12-05)
 
 - Dreame: keep a confirmed tank balance when a task starts with a mop pre-wash or water top-up at the station while the robot still reports docked, and when the station status updates before the robot state. The settings read just before the run carry the task; stale settings, a restart during the run or a real data gap still pause the estimate (#32).
 - Dreame: keep the selected cleaning mode while it is locked during a task, so mopping is counted with the mode read before the run instead of being skipped (#32).
