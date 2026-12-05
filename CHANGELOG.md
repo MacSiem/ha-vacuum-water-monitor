@@ -1,5 +1,38 @@
 # Changelog
 
+## 5.15.0-beta.5 (2026-12-05)
+
+- Dreame: keep a confirmed tank balance when a task starts with a mop pre-wash or water top-up at the station while the robot still reports docked, and when the station status updates before the robot state. The settings read just before the run carry the task; stale settings, a restart during the run or a real data gap still pause the estimate (#32).
+- Dreame: keep the selected cleaning mode while it is locked during a task, so mopping is counted with the mode read before the run instead of being skipped (#32).
+- Card text wraps only between words on phones, long row values move below their label, status badges stay on one line, and the gauge stacks above the details on narrow cards.
+- The integration always loads even when a manual sidebar panel already uses /vacuum-water-monitor; Repairs explains how to restore the built-in panel and points out a duplicate manual sidebar entry.
+- The card reads theme colours only when the Home Assistant theme changes.
+
+## 5.15.0-beta.4 (2026-11-26)
+
+- Handle Dreame controls locked during cleaning using task-scoped evidence, and reject stale or unverified settings when learning or bridging area gaps.
+- Treat an Ecovacs sequential mopping phase as unobserved when its state cannot be established, keeping uncertainty explicit.
+
+## 5.15.0-beta.3 (2026-11-25)
+
+- Preserve a confirmed tank balance when an optional setting is unavailable during an observed, settled dock interval; continue to flag uncertain water use and identify missing settings in interruption diagnostics (#32).
+- Use the automatically discovered Dreame clean-water tank status to show low water or a missing tank without changing the water balance or recording a refill (#32).
+- Show detected bindings in the Automatic option, and distinguish tank status, measured volume and estimates in the water card.
+- Record the Dreame X50 Ultra's rotary mop pads in the model catalog. Consumption rates still require calibration evidence.
+
+## 5.15.0-beta.2 (2026-11-25)
+
+- Match Matter devices that expose a robot's identity across separate device entries to the corresponding vacuum profile.
+- Explain when sparse telemetry limits water estimates and which measurements can improve them.
+- Make duplicate-device suggestions more precise for Dreame X50 Ultra (#32).
+
+## 5.15.0-beta.1 (2026-11-25)
+
+- Recognize the Dreame X50 Ultra identifiers reported by Dreame Cloud and Matter. Existing settings and history are preserved when refreshing a detected profile.
+- Show mop washing on the water card, including the French Roborock status. Preserve the water balance across a brief loss of the area reading when the counter resumes with continuous values and unchanged settings.
+- Learn separate estimates for floor mopping and mop washes from compatible measured water use and a completed-wash counter. Keep measurements local and keep unavailable or unverified values explicit, including on Ecovacs T90.
+- Consolidate refreshes when multiple robot entities are registered together.
+
 ## 5.14.2 (2026-12-05)
 
 - Fix text breaking into one letter per line on phones: card text now wraps only between words; entity IDs and code samples can still break anywhere, and status badges stay on one line.
