@@ -682,8 +682,14 @@ def _tick_device_pass(
     active_task = _is_cleaning(vac_state, curr_status, cleaning_active)
     end_states = {"docked", "charging", "completed", "charging_complete", "charging_completed"}
     lock_failed = scope_failed
+    # A task can begin with a station phase (mop pre-wash, adding water) while
+    # the vacuum entity still reports docked. Such a phase starts the lock only
+    # right after a settled dock observation; the cached readings must still be
+    # fresh and must match when the controls unlock.
+    prerun_phase = bool(curr_status in MOP_WASH_STATES or curr_status == "clean_add_water"
+                        or curr_dock_status in DOCK_WASH_STATES)
     if dreame and cache.get("started_ts"):
-        if curr_status in end_states and not active_task:
+        if curr_status in end_states and not active_task and not prerun_phase:
             cache.setdefault("ended_ts", now_ts)
         elif active_task and cache.get("ended_ts"):
             # A second task cannot inherit the first task's locked controls.
@@ -694,7 +700,9 @@ def _tick_device_pass(
             lock_failed = bool(cache.get("pending"))
             cache = {"scope": scope, "values": {}, "times": {}}
             cached_values, cache_times = cache["values"], cache["times"]
-    if dreame and active_task:
+    settled_ts = _positive_number(cache.get("settled_ts"))
+    if dreame and (active_task or (prerun_phase and settled_ts is not None
+                                   and 0 <= now_ts - settled_ts <= MAX_ACTIVE_INTERVAL_SECONDS * 1000)):
         cache.setdefault("started_ts", now_ts)
     lock_states = _ACTIVE_CLEANING_STATES | MOP_WASH_STATES | {
         "clean_add_water", "returning", "returning_home", "returning_to_drain",
@@ -788,6 +796,7 @@ def _tick_device_pass(
             state["dreame_lock_unverified_reset"] = state.get("last_reset_ts") or 0
         elif settled_dock:
             cache.pop("started_ts", None)
+            cache["settled_ts"] = now_ts
         state["dreame_locked_settings"] = cache
     else:
         state.pop("dreame_locked_settings", None)
