@@ -1,6 +1,6 @@
 # Vacuum Water Monitor
 
-![Preview](banner.png)
+![Vacuum Water Monitor — water tank level card](banner.png)
 
 Track how much water is left in your robot vacuum's mop water tank — and get refill
 reminders — without any extra hardware. The integration estimates water usage from what

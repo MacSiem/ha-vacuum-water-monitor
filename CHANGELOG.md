@@ -33,7 +33,7 @@
 - Learn separate estimates for floor mopping and mop washes from compatible measured water use and a completed-wash counter. Keep measurements local and keep unavailable or unverified values explicit, including on Ecovacs T90.
 - Consolidate refreshes when multiple robot entities are registered together.
 
-## 5.14.2 (Unreleased)
+## 5.14.2 (2026-12-05)
 
 - Fix text breaking into one letter per line on phones: card text now wraps only between words; entity IDs and code samples can still break anywhere, and status badges stay on one line.
 - The integration always loads even when a manual sidebar panel already uses the address /vacuum-water-monitor; Repairs explains how to get the built-in panel back.
