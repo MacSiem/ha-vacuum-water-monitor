@@ -179,7 +179,17 @@ const supportDismissed = () => { try { return localStorage.getItem(SUPPORT_DISMI
 const ownDonateFooter = (lang = "en") => `<section class="donate-section" data-source="own-card"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer">${lang === "pl" ? "Opcjonalne wsparcie HA Tools" : "Optional support for HA Tools"}</a><button type="button" class="support-dismiss" aria-label="${lang === "pl" ? "Ukryj odnośnik wsparcia" : "Dismiss support link"}">×</button></section>`;
 
 const VWM_DOMAIN = 'ha_vacuum_water_monitor';
+// The integration can be downloaded from the HACS catalog. Only then does the
+// card on its own tell administrators about it (note in the full card and one
+// Home Assistant notification per minor version).
+const INTEGRATION_AVAILABLE = true;
+// Admin note in the card on its own; closing it hides it until the next minor version.
+const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-closed';
+const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
+const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
+let vwmIntegrationNoticePending = null;
 const VWM_VERSION = '5.14.3';
+const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
 // Mirrors estimation.py: deterministic uncertainty per estimate basis.
@@ -13641,6 +13651,88 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return {columns:12, rows:'auto', min_rows:2, min_columns:6};
   }
 
+  // Card on its own (no integration): read-only list of the robots Home
+  // Assistant reports; nothing is written and no integration request is sent.
+  _cardOnlyHtml(full) {
+    const pl = this._lang === 'pl';
+    const line = `<div class="empty-state" role="status">${pl?'Dane Vacuum Water Monitor pochodzą z integracji Vacuum Water Monitor, której nie ma w tym Home Assistant.':'Vacuum Water Monitor data comes from the Vacuum Water Monitor integration, which is not set up in this Home Assistant.'}</div>`;
+    if (!full) return line;
+    const states = this._hass?.states || {};
+    const configured = (Array.isArray(this._config?.devices) ? this._config.devices : [this._config])
+      .map(device => device?.vacuum_entity).filter(id => typeof id === 'string' && id.startsWith('vacuum.'));
+    const ids = configured.length ? configured : Object.keys(states).filter(id => id.startsWith('vacuum.')).sort();
+    const rows = ids.filter(id => states[id]).map(id => {
+      const st = states[id], battery = st.attributes?.battery_level;
+      let label = st.state;
+      try { label = this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state; } catch (_) { label = st.state; }
+      return `<div class="row" data-vwm-card-only-robot><span class="row-label">${_esc(st.attributes?.friendly_name || id)}</span><span class="row-val">${_esc(label)}${Number.isFinite(Number(battery)) && battery !== null && battery !== '' ? ` · ${_esc(String(Math.round(Number(battery))))}%` : ''}</span></div>`;
+    }).join('');
+    return line + (rows ? `<div class="details" data-vwm-card-only>${rows}</div>` : '');
+  }
+
+  // One Home Assistant notification per minor version, from an administrator's
+  // session only, and only if it is not already there.
+  _notifyIntegrationAvailable() {
+    if (!INTEGRATION_AVAILABLE || this.preview || !this._backendMissing || this._hass?.user?.is_admin !== true) return;
+    const minor = vwmMinorVersion();
+    try { if (localStorage.getItem(VWM_INTEGRATION_NOTICE_KEY) === minor) return; } catch (_) { /* no storage: the existing-notification check still applies */ }
+    if (vwmIntegrationNoticePending) return;
+    const hass = this._hass, pl = this._lang === 'pl';
+    vwmIntegrationNoticePending = (async () => {
+      try {
+        const existing = await hass.callWS({type: 'persistent_notification/get'}).catch(() => null);
+        if (!Array.isArray(existing) || !existing.some(item => item?.notification_id === VWM_INTEGRATION_NOTIFICATION_ID)) {
+          const href = `https://github.com/MacSiem/ha-vacuum-water-monitor#${pl ? 'przej%C5%9Bcie-na-integracj%C4%99' : 'move-to-the-integration'}`;
+          await hass.callService('persistent_notification', 'create', {
+            notification_id: VWM_INTEGRATION_NOTIFICATION_ID,
+            title: 'Vacuum Water Monitor',
+            message: pl
+              ? `Integracja Vacuum Water Monitor jest dostępna w HACS. Tylko ona daje bilans wody, historię, prognozy, encje i panel boczny; dalszy rozwój i wsparcie są w integracji. [Przejście na integrację](${href})`
+              : `The Vacuum Water Monitor integration is available in HACS. Only the integration provides the water balance, history, forecasts, entities and the sidebar panel; further development and support continue there. [Move to the integration](${href})`,
+          });
+        }
+        try { localStorage.setItem(VWM_INTEGRATION_NOTICE_KEY, minor); } catch (_) { /* checked against the notification next time */ }
+      } catch (err) {
+        console.debug('[ha-vacuum-water-monitor] integration notice not created:', err);
+      } finally {
+        vwmIntegrationNoticePending = null;
+      }
+    })();
+  }
+
+  _integrationInfoVisible(cfg) {
+    if (!INTEGRATION_AVAILABLE || this.preview || !this._backendMissing || this._hass?.user?.is_admin !== true) return false;
+    if (cfg.compact && !this._compactExpanded) return false;
+    let closed = this._integrationInfoClosed;
+    if (!closed) { try { closed = localStorage.getItem(VWM_INTEGRATION_INFO_KEY); } catch (_) { closed = null; } }
+    return closed !== vwmMinorVersion();
+  }
+
+  _integrationInfoHtml() {
+    const pl = this._lang === 'pl';
+    const features = pl ? [
+      'bilans wody w zbiorniku i śledzenie dolewek dla każdego robota',
+      'historia sesji, prognoza i uczenie zużycia dla modelu',
+      'encje Home Assistant, akcja „mark_refilled” i blueprint przypomnienia o dolaniu',
+      'naprawy, które prowadzą przez konfigurację, oraz panel boczny',
+      'reguły dostępu dla domowników',
+    ] : [
+      'tank water balance and refill tracking for each robot',
+      'session history, forecasts and per-model consumption learning',
+      'Home Assistant entities, the mark_refilled action and the refill reminder blueprint',
+      'Repairs that guide the setup, and the sidebar panel',
+      'access rules for household members',
+    ];
+    const href = `https://github.com/MacSiem/ha-vacuum-water-monitor#${pl ? 'przej%C5%9Bcie-na-integracj%C4%99' : 'move-to-the-integration'}`;
+    return `<aside class="vwm-integration-info" data-vwm-integration-info role="note" style="position:relative;margin:0 0 12px;padding:12px 40px 12px 14px;border:1px solid var(--divider-color,#d0d7de);border-radius:12px;background:var(--secondary-background-color,transparent);color:var(--primary-text-color);font-size:13px;line-height:1.5">
+      <button type="button" data-vwm-integration-info-close aria-label="${pl?'Zamknij':'Close'}" style="position:absolute;top:4px;right:4px;min-width:36px;min-height:36px;border:0;background:none;color:var(--secondary-text-color);font-size:18px;cursor:pointer">×</button>
+      <div><strong>${pl?'Vacuum Water Monitor działa najlepiej z integracją':'Vacuum Water Monitor works best with its integration'}</strong></div>
+      <div>${pl?'Tylko integracja daje:':'Only the integration provides:'}</div>
+      <ul style="margin:4px 0;padding-left:20px">${features.map(item => `<li>${_esc(item)}</li>`).join('')}</ul>
+      <div>${pl?'Dalszy rozwój i wsparcie są w integracji; sama karta dostaje tylko poprawki.':'Further development and support continue in the integration; the card on its own gets fixes only.'} <a href="${href}" target="_blank" rel="noopener noreferrer">${pl?'Przejście na integrację':'Move to the integration'}</a></div>
+    </aside>`;
+  }
+
   // Home Assistant calls the hass setter on every state change in the house.
   // Once loaded, the card follows Store changes through events; a full reload
   // (get_state, list_vacuums) happens at most every 5 minutes or on setConfig.
@@ -13656,7 +13748,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       this._lastHtml = '';
       this._render({preserveDraft:true});
     }
-    if (backendMissing) return null;
+    if (backendMissing) { this._notifyIntegrationAvailable(); return null; }
     if (this._serverLoadPromise) {
       if (force) this._serverRefreshPending = true;
       return this._serverLoadPromise;
@@ -17415,7 +17507,8 @@ target:
       : cfg.compact && !this._compactExpanded
         ? `<div class="vwm-compact vwm-skeleton ${this._variant()==='tile'?'vwm-tile':''}" role="status" aria-label="${this._lang==='pl'?'Ładowanie danych':'Loading data'}"><span class="vwm-icon" aria-hidden="true"></span><span class="vwm-skeleton-lines" aria-hidden="true"><i></i><i></i></span></div>`
         : `<div role="status">${this._lang==='pl'?'Ładowanie danych…':'Loading data…'}</div>`;
-    if (!this.preview && this._backendMissing) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Dane Vacuum Water Monitor pochodzą z integracji Vacuum Water Monitor, której nie ma w tym Home Assistant.':'Vacuum Water Monitor data comes from the Vacuum Water Monitor integration, which is not set up in this Home Assistant.'}</div>`;
+    const cardOnly = !this.preview && !!this._backendMissing;
+    if (cardOnly) tabContent = this._cardOnlyHtml(!(cfg.compact && !this._compactExpanded));
     if (this._viewVacuum && this._serverReady) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Wybrany robot nie jest dostępny.':'The selected robot is unavailable.'}</div>`;
     if (this._accessDenied) tabContent = `<div role="alert">${this._lang === 'pl' ? 'Brak dostępu. Skontaktuj się z administratorem.' : 'Access denied. Contact an administrator.'}</div>`;
     const deviceTabsHtml = this._buildDeviceTabs(devices);
@@ -17812,12 +17905,13 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       <ha-card><div class="card">
         <div class="card-title">${_esc(this._config.title)}${cfg.compact && this._compactExpanded ? `<button type="button" id="vwm-collapse">${this._lang === 'pl' ? 'Zwiń kartę' : 'Collapse card'}</button>` : ''}</div>
         ${this._bindingRefreshState ? `<div data-vwm-refresh-status role="status">${this._bindingRefreshState === 'failed' ? this._bindingRefreshMessage() : (this._lang === 'pl' ? 'Powiązania odświeżono.' : 'Bindings refreshed.')} ${this._bindingRefreshState === 'failed' ? `<button type="button" data-vwm-refresh-retry>${this._lang === 'pl' ? 'Odśwież ponownie' : 'Retry refresh'}</button>` : ''}</div>` : ''}
-        ${cfg.show_help !== false && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
-        ${this._activeTab !== 'settings' && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
-        ${cfg.compact && !this._compactExpanded && !blockedConfiguredRobot && !(this._serverState?.registry_identity_conflicts || []).length ? '' : this._duplicateNoticeHtml()}
-        ${cfg.compact && !this._compactExpanded ? '' : deviceTabsHtml}
-        ${cfg.compact && !this._compactExpanded ? '' : deviceHeader}
-        ${cfg.compact && !this._compactExpanded ? '' : tabNav}
+        ${this._integrationInfoVisible(cfg) ? this._integrationInfoHtml() : ''}
+        ${cfg.show_help !== false && !cardOnly && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
+        ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
+        ${cardOnly || (cfg.compact && !this._compactExpanded && !blockedConfiguredRobot && !(this._serverState?.registry_identity_conflicts || []).length) ? '' : this._duplicateNoticeHtml()}
+        ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceTabsHtml}
+        ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceHeader}
+        ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : tabNav}
         <div id="vwm-tab-panel" ${cfg.compact && !this._compactExpanded ? 'role="region" aria-label="'+(this._lang==='pl'?'Woda':'Water')+'"' : 'role="tabpanel" aria-labelledby="vwm-tab-'+this._activeTab+'"'}>${tabContent}</div>
 
         ${this._hass?.user?.is_admin && this._config.show_support !== false && !supportDismissed() && !(cfg.compact && !this._compactExpanded) ? ownDonateFooter(this._lang) : ''}
@@ -17916,6 +18010,11 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     sr.querySelector('#vwm-expand')?.addEventListener('click', openTarget);
     sr.querySelector('[data-r6-details]')?.addEventListener('click', () => {
       this._compactExpanded=true; this._render({preserveDraft:true}); sr.querySelector('.tab-btn[aria-selected="true"]')?.focus();
+    });
+    sr.querySelector('[data-vwm-integration-info-close]')?.addEventListener('click', () => {
+      try { localStorage.setItem(VWM_INTEGRATION_INFO_KEY, vwmMinorVersion()); } catch (_) { /* hidden for this page only */ }
+      this._integrationInfoClosed = vwmMinorVersion();
+      this._lastHtml = ''; this._render({preserveDraft:true});
     });
     sr.querySelector('#vwm-collapse')?.addEventListener('click', () => {
       this._compactExpanded = false; this._render({preserveDraft:true}); sr.querySelector('#vwm-expand')?.focus();
