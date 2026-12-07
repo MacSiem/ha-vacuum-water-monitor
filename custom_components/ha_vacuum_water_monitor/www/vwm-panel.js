@@ -1,6 +1,30 @@
-// Standalone VWM entry point; the existing card is loaded only when the panel opens.
-import './ha-vacuum-water-monitor.js';
+// Standalone VWM entry point; the card is loaded only when the panel opens.
+// The integration passes the URL the dashboards load (its own copy or a newer
+// Dashboard download), so the panel and the cards share one module.
 'use strict';
+const VWM_CARD_TAG = 'ha-vacuum-water-monitor';
+const VWM_OWN_CARD = '/ha_vacuum_water_monitor/ha-vacuum-water-monitor.js';
+const VWM_CARD_PATHS = [VWM_OWN_CARD,
+  '/hacsfiles/ha-vacuum-water-monitor/ha-vacuum-water-monitor.js',
+  '/local/community/ha-vacuum-water-monitor/ha-vacuum-water-monitor.js'];
+let vwmCardLoading = null;
+function vwmLoadCard(cardUrl) {
+  if (customElements.get(VWM_CARD_TAG)) return Promise.resolve();
+  if (vwmCardLoading) return vwmCardLoading;
+  const urls = [];
+  try {
+    const url = cardUrl ? new URL(cardUrl, location.href) : null;
+    if (url && url.origin === location.origin && VWM_CARD_PATHS.includes(url.pathname)) urls.push(url.href);
+  } catch (_) { /* an unusable URL falls back to the bundled copy */ }
+  urls.push(new URL(VWM_OWN_CARD, location.href).href);
+  vwmCardLoading = (async () => {
+    for (const url of [...new Set(urls)]) {
+      if (customElements.get(VWM_CARD_TAG)) return;
+      try { await import(url); } catch (err) { console.warn('[ha-vacuum-water-monitor] card module did not load:', url, err); }
+    }
+  })().finally(() => { vwmCardLoading = null; });
+  return vwmCardLoading;
+}
 
 // One wire fence for the card-owned host and settings editor. A public timeout
 // is uncertainty, never permission to dispatch another raw operation.
@@ -571,7 +595,19 @@ ha-dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(10
 
 class VwmStandalonePanel extends HTMLElement {
   constructor(){super();this.attachShadow({mode:'open'});}
+  set panel(value){this._panelConfig=value?.config||{};}
   set hass(value){
+    if(!customElements.get(VWM_CARD_TAG)){
+      this._hass=value;
+      if(!this._cardWait&&!this._cardFailed)this._cardWait=vwmLoadCard(this._panelConfig?.card_url).then(()=>{
+        this._cardWait=null;
+        if(customElements.get(VWM_CARD_TAG)){if(this._hass)this.hass=this._hass;return;}
+        this._cardFailed=true;
+        const pl=String(this._hass?.locale?.language||this._hass?.language||'en').startsWith('pl');
+        this.shadowRoot.textContent=pl?'Nie udało się wczytać karty. Odśwież stronę.':'Could not load the card. Reload the page.';
+      });
+      return;
+    }
     const key=JSON.stringify([value?.user?.id,value?.user?.is_admin,value?.user?.is_active,value?.locale?.language||value?.language]);
     this._hass=value;
     if(this._panelKey!==key){this._placement?.destroy();this._placement=null;this._panelKey=key;this._render();}
@@ -631,7 +667,7 @@ class VwmStandalonePanel extends HTMLElement {
       }catch(_){if(current()&&generation===token)detail.textContent=t('Could not load the backup.','Nie udało się wczytać kopii.');}finally{if(current())preview.disabled=false;}};
     }catch(_){if(current())host.textContent=t('Could not load backups.','Nie udało się wczytać kopii.');}
   }
-  connectedCallback(){if(this._hass&&!this.shadowRoot.firstChild)this._render();}
+  connectedCallback(){if(this._hass&&customElements.get(VWM_CARD_TAG)&&!this.shadowRoot.firstChild)this._render();}
   disconnectedCallback(){this._placement?.sourceDisconnected();}
 }
 if(!customElements.get('vwm-standalone-panel'))customElements.define('vwm-standalone-panel',VwmStandalonePanel);
