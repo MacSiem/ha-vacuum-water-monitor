@@ -76,8 +76,14 @@ def _stored(hass_storage, *items):
                                                              for item_id, url in items]}}
 
 
+def _lovelace_resources(hass):
+    # LovelaceData object since 2025.2, a plain dict before.
+    lovelace = hass.data["lovelace"]
+    return lovelace["resources"] if isinstance(lovelace, dict) else lovelace.resources
+
+
 def _items(hass):
-    return [(item["id"], item["url"]) for item in hass.data["lovelace"].resources.async_items()]
+    return [(item["id"], item["url"]) for item in _lovelace_resources(hass).async_items()]
 
 
 def _card_issues(hass):
@@ -147,7 +153,7 @@ async def test_remove_and_update_of_the_download_without_restart(hass, config_di
     """T4/T5/T5a: the listener keeps exactly one resource while HACS removes or updates its entry."""
     _stored(hass_storage)
     await _setup(hass)
-    resources = hass.data["lovelace"].resources
+    resources = _lovelace_resources(hass)
     assert _items(hass) == [(_items(hass)[0][0], _own())]
     # Redownload of the same version: HACS adds its resource, one stays (tie: integration).
     _plugin(hass, VERSION)
@@ -220,7 +226,7 @@ async def test_yaml_with_listed_download_adds_no_module_until_its_file_goes(hass
     async_fire_time_changed(hass, dt_util.utcnow() + 2 * card.YAML_RECHECK_INTERVAL)
     await _settle(hass)
     assert _extra_modules(hass) == []
-    assert [item["url"] for item in hass.data["lovelace"].resources.async_items()] == [f"{COMMUNITY}?v=yaml"]
+    assert [item["url"] for item in _lovelace_resources(hass).async_items()] == [f"{COMMUNITY}?v=yaml"]
 
 
 async def test_yaml_without_a_listed_copy_uses_the_module(hass, config_dir):
