@@ -603,8 +603,10 @@ reservoir semantics and a measured remaining threshold.
 
 - **Installed earlier from HACS as a Dashboard (card only)?** Nothing changes. That entry keeps
   working and keeps getting updates as before. The card's data – tank balance, history,
-  forecasts and settings – comes from the integration; without it the card says so in one line
-  and sends no requests.
+  forecasts and settings – comes from the integration. Without it the card lists your robots as
+  Home Assistant reports them, says in one line where the data comes from and sends no requests;
+  administrators also see a short note, which can be closed, about
+  [moving to the integration](#move-to-the-integration).
 - **Adding the integration** next to that entry is optional and takes no clean-up. When both are
   installed, the card loads from exactly one of them – the newer copy, and the integration's
   copy when both have the same version – and switches by itself when either is updated or
@@ -616,18 +618,40 @@ reservoir semantics and a measured remaining threshold.
 - Removing or disabling the integration hands the card back to the Dashboard entry, if it is
   still installed.
 
-HACS keeps an installed entry in its category, so a Dashboard entry does not install the
-integration's files. Copy them from the source archive as described under *Installation*, or,
-only if you deliberately want the Dashboard entry itself to become an Integration entry: remove
-it in HACS, restart, download Vacuum Water Monitor as an Integration, restart again and add the
-integration. Your cards keep their configuration. Browser-only v4 tank counters are not
-imported; press **Refilled** once when the tank is full to set the baseline.
+Browser-only v4 tank counters are not imported; press **Refilled** once when the tank is full to
+set the baseline.
+
+### Move to the integration
+
+Further development and support continue in the integration; the card on its own gets fixes
+only. Only the integration provides the tank water balance and refill tracking for each robot,
+session history, forecasts and per-model consumption learning, Home Assistant entities, the
+`mark_refilled` action and the refill reminder blueprint, Repairs that guide the setup, the
+sidebar panel and access rules for household members.
+
+HACS keeps an installed entry in its category, so the Dashboard entry cannot download the
+integration itself:
+
+1. In HACS, open Vacuum Water Monitor and remove the **Dashboard** entry.
+2. Restart Home Assistant. HACS (or Marketplace) now lists Vacuum Water Monitor as an
+   **Integration**; download it there.
+3. Restart Home Assistant again and add **Vacuum Water Monitor** in Settings → Devices &
+   services → Add integration.
+4. Reload the browser.
+
+You do not copy files or edit resources: the integration adds the card to your dashboards by
+itself, and your cards keep their configuration. Between steps 1 and 3 the cards show an error
+("Custom element doesn't exist"). Without HACS, copy `custom_components/ha_vacuum_water_monitor`
+from the source archive as described under *Installation* instead of steps 1–2; the Dashboard
+entry can then stay.
 
 ### Przy aktualizacji nic nie trzeba robić
 
 - **Instalacja z HACS jako Dashboard (sama karta)?** Nic się nie zmienia. Ten wpis działa dalej
   i jak dotąd dostaje aktualizacje. Dane karty – stan zbiornika, historia, prognozy i ustawienia –
-  pochodzą z integracji; bez niej karta mówi o tym w jednej linii i nie wysyła żądań.
+  pochodzą z integracji. Bez niej karta pokazuje roboty tak, jak widzi je Home Assistant, mówi
+  w jednej linii, skąd pochodzą dane, i nie wysyła żądań; administrator widzi też krótką,
+  zamykaną informację o [przejściu na integrację](#przejście-na-integrację).
 - **Dodanie integracji** obok tego wpisu jest opcjonalne i nie wymaga sprzątania. Gdy
   zainstalowane są obie, karta ładuje się dokładnie z jednej – nowszej kopii, a przy tej samej
   wersji z kopii integracji – i przełącza się sama, gdy któraś zostanie zaktualizowana lub
@@ -639,12 +663,29 @@ imported; press **Refilled** once when the tank is full to set the baseline.
 - Usunięcie lub wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli nadal jest
   zainstalowany.
 
-HACS zostawia zainstalowany wpis w jego kategorii, więc wpis Dashboard nie instaluje plików
-integracji. Skopiuj je z archiwum źródeł jak w *Installation* albo – tylko jeśli świadomie chcesz
-zmienić sam wpis Dashboard na Integration – usuń go w HACS, uruchom HA ponownie, pobierz Vacuum
-Water Monitor jako Integration, uruchom ponownie i dodaj integrację. Karty zachowują
-konfigurację. Liczniki zbiornika z przeglądarki (v4) nie są importowane; gdy zbiornik jest pełny,
+Liczniki zbiornika z przeglądarki (v4) nie są importowane; gdy zbiornik jest pełny,
 naciśnij raz **Dolano**.
+
+### Przejście na integrację
+
+Dalszy rozwój i wsparcie są w integracji; sama karta dostaje tylko poprawki. Tylko integracja
+daje bilans wody w zbiorniku i śledzenie dolewek dla każdego robota, historię sesji, prognozy i
+uczenie zużycia dla modelu, encje Home Assistant, akcję `mark_refilled` i blueprint przypomnienia
+o dolaniu, naprawy prowadzące przez konfigurację, panel boczny oraz reguły dostępu dla domowników.
+
+HACS zostawia zainstalowany wpis w jego kategorii, więc wpis Dashboard nie pobierze integracji:
+
+1. W HACS otwórz Vacuum Water Monitor i usuń wpis **Dashboard**.
+2. Uruchom Home Assistant ponownie. HACS (lub Marketplace) pokazuje teraz Vacuum Water Monitor
+   jako **Integration**; pobierz go tam.
+3. Uruchom Home Assistant ponownie i dodaj **Vacuum Water Monitor** w Ustawienia → Urządzenia
+   oraz usługi → Dodaj integrację.
+4. Odśwież przeglądarkę.
+
+Nie kopiujesz plików i nie edytujesz zasobów: integracja sama dodaje kartę do dashboardów, a
+karty zachowują konfigurację. Między krokami 1 i 3 karty pokazują błąd („Custom element doesn't
+exist”). Bez HACS skopiuj `custom_components/ha_vacuum_water_monitor` z archiwum źródeł jak w
+*Installation* zamiast kroków 1–2; wpis Dashboard może wtedy zostać.
 
 ## User access
 

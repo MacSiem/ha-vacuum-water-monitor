@@ -6,8 +6,9 @@
 - YAML-managed resources are never edited; the integration adds the card as a frontend module only when the listed resources have no copy that can load.
 - Removing or disabling the integration hands the card resource back to the Dashboard download when it is still installed.
 - The sidebar panel loads the same card module as the dashboards.
-- Without the integration, the card shows one neutral line and sends no requests, instead of retrying and redrawing an error on every state update.
-- README: "Nothing to do when you update" replaces the manual upgrade steps from v4.
+- Without the integration, the card lists the robots as Home Assistant reports them, says in one line where its data comes from and sends no requests, instead of retrying and redrawing an error on every state update.
+- Without the integration, administrators see a short note in the full card about the features only the integration provides, with a link to "Move to the integration" in the README. It can be closed and stays closed until the next minor version; household members and the compact and tile variants never show it. Once per minor version, an administrator's session also adds one Home Assistant notification saying that the integration is available in HACS (not repeated while it is still there).
+- README: "Nothing to do when you update" and "Move to the integration" replace the manual upgrade steps from v4.
 
 ## 5.14.2 (2026-12-05)
 
