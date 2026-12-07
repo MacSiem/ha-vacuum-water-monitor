@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
-from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -41,7 +40,15 @@ from .const import (
     signal_vacuum_water_updated,
 )
 from .scheduler import EVENT_SAVE_DELAY_SECONDS, EventTicker
-from .frontend_resource import async_register_card_resource, card_resource_url
+from .frontend_resource import (
+    async_hand_back_card,
+    async_register_card,
+    async_unregister_card,
+    card_resource_url,
+    card_url as current_card_url,
+    track_panel,
+    untrack_panel,
+)
 from .robots import (
     ISSUE_SYNC_TICK_DELAY_SECONDS,
     async_clear_issues,
@@ -215,9 +222,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     bucket = hass.data.get(DOMAIN, {})
+    await async_unregister_card(hass)
+    if entry.disabled_by is not None:
+        # Disabled: hand the card back to the Dashboard download (if any), as on removal.
+        await _async_hand_back_card(hass)
     if bucket.pop("_standalone_panel_registered", False):
         from homeassistant.components import frontend
         frontend.async_remove_panel(hass, _PANEL_URL_PATH)
+        untrack_panel(hass)
     if cancel_panel_check := bucket.pop("_panel_check_scheduled", None):
         cancel_panel_check()
     listener = bucket.pop("_registry_listener", None)
@@ -234,6 +246,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, SERVICE_MARK_REFILLED)
     _LOGGER.debug("Vacuum Water Monitor unloaded (entry_id=%s)", entry.entry_id)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Hand the card back to the Dashboard download when the integration goes."""
+    await _async_hand_back_card(hass)
+
+
+async def _async_hand_back_card(hass: HomeAssistant) -> None:
+    try:
+        # With the Dashboard download on disk its resource takes over in place;
+        # otherwise the integration's resource goes, since its path is gone after a restart.
+        await async_hand_back_card(hass)
+    except Exception:  # noqa: BLE001 - removal must not fail on a resource error
+        _LOGGER.warning("Vacuum Water Monitor card resource could not be handed back", exc_info=True)
 
 
 async def _async_prune_ghost_devices(
@@ -303,11 +329,8 @@ class _LegacyPanelRedirect(HomeAssistantView):
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Register the bundled Lovelace card."""
+    """Serve the bundled card and settle which copy the dashboards load."""
     bucket = hass.data.setdefault(DOMAIN, {})
-    if bucket.get(DATA_FRONTEND_REGISTERED):
-        return
-
     card_dir = Path(__file__).parent / _CARD_PACKAGE_DIR
     card_path = card_dir / _CARD_FILENAME
     if not await hass.async_add_executor_job(card_path.is_file):
@@ -320,19 +343,20 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     if not bucket.get("_legacy_panel_redirect_registered"):
         hass.http.register_view(_LegacyPanelRedirect)
         bucket["_legacy_panel_redirect_registered"] = True
-    await hass.http.async_register_static_paths(
-        [
-            StaticPathConfig(_CARD_URL_PATH, str(card_path), cache_headers=False),
-            StaticPathConfig(f"/{DOMAIN}/vwm-panel.js", str(card_dir / "vwm-panel.js"), cache_headers=False),
-        ]
-    )
+    if not bucket.get(DATA_FRONTEND_REGISTERED):
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(_CARD_URL_PATH, str(card_path), cache_headers=False),
+                StaticPathConfig(f"/{DOMAIN}/vwm-panel.js", str(card_dir / "vwm-panel.js"), cache_headers=False),
+            ]
+        )
+        bucket[DATA_FRONTEND_REGISTERED] = True
     card_bytes = await hass.async_add_executor_job(card_path.read_bytes)
     card_url = card_resource_url(_CARD_URL_PATH, VERSION, card_bytes)
-    registration = await async_register_card_resource(hass, card_url, _CARD_FILENAME)
-    if registration == "extra_js_url":
-        add_extra_js_url(hass, card_url)
-    bucket[DATA_FRONTEND_REGISTERED] = True
-    _LOGGER.debug("Registered Lovelace card at %s via %s", _CARD_URL_PATH, registration)
+    # Exactly one copy loads: the newer of this one and a Dashboard (HACS
+    # plugin) download, followed again whenever the resources change.
+    registration = await async_register_card(hass, card_url, VERSION)
+    _LOGGER.debug("Card source for %s: %s", _CARD_URL_PATH, registration)
 
 
 async def _async_register_standalone_panel(hass: HomeAssistant) -> None:
@@ -365,8 +389,10 @@ async def _async_register_standalone_panel(hass: HomeAssistant) -> None:
         hass, frontend_url_path=_PANEL_URL_PATH, webcomponent_name="vwm-standalone-panel",
         sidebar_title="Vacuum Water Monitor", sidebar_icon="mdi:water-percent",
         module_url=f"/{DOMAIN}/vwm-panel.js", require_admin=False,
+        config={"card_url": current_card_url(hass)},
     )
     bucket["_standalone_panel_registered"] = True
+    track_panel(hass, _PANEL_URL_PATH)
     ir.async_delete_issue(hass, DOMAIN, _ISSUE_PANEL_PATH_TAKEN)
     if not bucket.get("_panel_check_scheduled"):
         # YAML panels can load after this integration, so look once HA has started.
