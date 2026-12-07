@@ -309,6 +309,16 @@ The previous [5.12.0 QA gallery](docs/screenshots/5.12/README.md) remains availa
 The integration registers the bundled Lovelace card automatically — you do not need to add
 a Lovelace resource manually.
 
+**New installation.** The steps above are the whole installation, whichever category HACS or
+Marketplace shows. Where an installation still lists Vacuum Water Monitor as a **Dashboard**
+(an entry added before 5.0), the download contains the card only; its data comes from the
+integration, see [Nothing to do when you update](#nothing-to-do-when-you-update).
+
+Without HACS or Marketplace, download the source archive of the latest
+[GitHub release](https://github.com/MacSiem/ha-vacuum-water-monitor/releases/latest), copy the
+folder `custom_components/ha_vacuum_water_monitor` to `/config/custom_components/`, restart
+Home Assistant and add the integration.
+
 ## Quick start
 
 Open **Vacuum Water Monitor** in the Home Assistant sidebar for the full tool without
@@ -589,19 +599,52 @@ whole-cycle calibration includes dock washes, so separate wash dosing is enabled
 with `calibration_scope: floor_only`. Low-water calibration also requires explicit
 reservoir semantics and a measured remaining threshold.
 
-## Upgrading from v4
+## Nothing to do when you update
 
-v4 was a HACS Lovelace plugin. v5 is a HACS integration.
+- **Installed earlier from HACS as a Dashboard (card only)?** Nothing changes. That entry keeps
+  working and keeps getting updates as before. The card's data – tank balance, history,
+  forecasts and settings – comes from the integration; without it the card says so in one line
+  and sends no requests.
+- **Adding the integration** next to that entry is optional and takes no clean-up. When both are
+  installed, the card loads from exactly one of them – the newer copy, and the integration's
+  copy when both have the same version – and switches by itself when either is updated or
+  removed. You do not edit resources, there is no repair to confirm, and your cards and their
+  configuration stay as they are. The sidebar panel loads the same copy as your dashboards.
+- **YAML-managed resources** are never edited. The integration adds the card as a frontend
+  module only when your resources do not list a copy that can load. To list the integration's
+  copy yourself, use `/ha_vacuum_water_monitor/ha-vacuum-water-monitor.js` with `type: module`.
+- Removing or disabling the integration hands the card back to the Dashboard entry, if it is
+  still installed.
 
-1. In HACS, remove the old frontend/plugin installation if it is still present.
-2. Remove any manual Lovelace resource pointing at
-   `/local/community/ha-vacuum-water-monitor/ha-vacuum-water-monitor.js`.
-3. Add this repository back to HACS as category **Integration**.
-4. Restart Home Assistant and add the integration from Devices & services.
-5. Keep the same Lovelace card YAML: `type: custom:ha-vacuum-water-monitor`.
+HACS keeps an installed entry in its category, so a Dashboard entry does not install the
+integration's files. Copy them from the source archive as described under *Installation*, or,
+only if you deliberately want the Dashboard entry itself to become an Integration entry: remove
+it in HACS, restart, download Vacuum Water Monitor as an Integration, restart again and add the
+integration. Your cards keep their configuration. Browser-only v4 tank counters are not
+imported; press **Refilled** once when the tank is full to set the baseline.
 
-Browser-only v4 tank counters are not automatically imported. After installing v5, press
-**Refilled** once when the tank is full to establish the server-side baseline.
+### Przy aktualizacji nic nie trzeba robić
+
+- **Instalacja z HACS jako Dashboard (sama karta)?** Nic się nie zmienia. Ten wpis działa dalej
+  i jak dotąd dostaje aktualizacje. Dane karty – stan zbiornika, historia, prognozy i ustawienia –
+  pochodzą z integracji; bez niej karta mówi o tym w jednej linii i nie wysyła żądań.
+- **Dodanie integracji** obok tego wpisu jest opcjonalne i nie wymaga sprzątania. Gdy
+  zainstalowane są obie, karta ładuje się dokładnie z jednej – nowszej kopii, a przy tej samej
+  wersji z kopii integracji – i przełącza się sama, gdy któraś zostanie zaktualizowana lub
+  usunięta. Nie edytujesz zasobów, nie ma naprawy do zatwierdzenia, a karty i ich konfiguracja
+  zostają bez zmian. Panel boczny ładuje tę samą kopię co dashboardy.
+- **Zasoby w YAML** nie są edytowane. Integracja dodaje kartę jako moduł frontendu tylko wtedy,
+  gdy zasoby nie wskazują kopii, która może się załadować. Kopię integracji możesz wpisać sam:
+  `/ha_vacuum_water_monitor/ha-vacuum-water-monitor.js` z `type: module`.
+- Usunięcie lub wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli nadal jest
+  zainstalowany.
+
+HACS zostawia zainstalowany wpis w jego kategorii, więc wpis Dashboard nie instaluje plików
+integracji. Skopiuj je z archiwum źródeł jak w *Installation* albo – tylko jeśli świadomie chcesz
+zmienić sam wpis Dashboard na Integration – usuń go w HACS, uruchom HA ponownie, pobierz Vacuum
+Water Monitor jako Integration, uruchom ponownie i dodaj integrację. Karty zachowują
+konfigurację. Liczniki zbiornika z przeglądarki (v4) nie są importowane; gdy zbiornik jest pełny,
+naciśnij raz **Dolano**.
 
 ## User access
 
