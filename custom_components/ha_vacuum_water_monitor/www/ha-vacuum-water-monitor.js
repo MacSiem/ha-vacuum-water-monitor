@@ -13646,6 +13646,17 @@ class HAVacuumWaterMonitor extends HTMLElement {
   // (get_state, list_vacuums) happens at most every 5 minutes or on setConfig.
   async _ensureServerState(force = false) {
     if (!this._hass || !this.isConnected) return null;
+    // Without the integration (card installed on its own) there is no data to
+    // read: say so once and stay quiet until Home Assistant loads it.
+    const components = this._hass.config?.components;
+    const backendMissing = !this.preview && Array.isArray(components) && !components.includes(VWM_DOMAIN);
+    if (backendMissing !== !!this._backendMissing) {
+      this._backendMissing = backendMissing;
+      this._serverLoadError = false;
+      this._lastHtml = '';
+      this._render({preserveDraft:true});
+    }
+    if (backendMissing) return null;
     if (this._serverLoadPromise) {
       if (force) this._serverRefreshPending = true;
       return this._serverLoadPromise;
@@ -17404,6 +17415,7 @@ target:
       : cfg.compact && !this._compactExpanded
         ? `<div class="vwm-compact vwm-skeleton ${this._variant()==='tile'?'vwm-tile':''}" role="status" aria-label="${this._lang==='pl'?'Ładowanie danych':'Loading data'}"><span class="vwm-icon" aria-hidden="true"></span><span class="vwm-skeleton-lines" aria-hidden="true"><i></i><i></i></span></div>`
         : `<div role="status">${this._lang==='pl'?'Ładowanie danych…':'Loading data…'}</div>`;
+    if (!this.preview && this._backendMissing) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Dane Vacuum Water Monitor pochodzą z integracji Vacuum Water Monitor, której nie ma w tym Home Assistant.':'Vacuum Water Monitor data comes from the Vacuum Water Monitor integration, which is not set up in this Home Assistant.'}</div>`;
     if (this._viewVacuum && this._serverReady) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Wybrany robot nie jest dostępny.':'The selected robot is unavailable.'}</div>`;
     if (this._accessDenied) tabContent = `<div role="alert">${this._lang === 'pl' ? 'Brak dostępu. Skontaktuj się z administratorem.' : 'Access denied. Contact an administrator.'}</div>`;
     const deviceTabsHtml = this._buildDeviceTabs(devices);
