@@ -8980,7 +8980,8 @@ const CALIBRATION_DATA = {
       "evidence": "labeled_estimate",
       "sources": [
         "https://valetudo.cloud/pages/general/supported-robots/",
-        "https://az.roborock.com/pages/robot-vacuum-cleaner-redirect-b"
+        "https://az.roborock.com/pages/robot-vacuum-cleaner-redirect-b",
+        "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
       ],
       "provenance": [
         {
@@ -8994,6 +8995,13 @@ const CALIBRATION_DATA = {
           "url": "https://az.roborock.com/pages/robot-vacuum-cleaner-redirect-b",
           "claim": "Owner verified robot_clean=297. Source region: Azerbaijan. AZ manufacturer exact named model. No electric/passive pump-speed assumption, battery/area conversion or water-flow coefficient. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+          "claim": "The tested-vacuum inventory associates roborock.vacuum.s5e with S5 Max, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
+          "last_verified": "2026-12-09",
           "retrieval_status": "read"
         }
       ],
@@ -9046,7 +9054,8 @@ const CALIBRATION_DATA = {
     "mop_wash_ml": 150,
     "source_urls": [
       "https://valetudo.cloud/pages/general/supported-robots/",
-      "https://az.roborock.com/pages/robot-vacuum-cleaner-redirect-b"
+      "https://az.roborock.com/pages/robot-vacuum-cleaner-redirect-b",
+      "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
     ],
     "data_quality": "capacity_verified",
     "notes": "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
@@ -9792,7 +9801,8 @@ const CALIBRATION_DATA = {
       "capability": "automatic_estimate",
       "evidence": "labeled_estimate",
       "sources": [
-        "https://global.roborock.com/pages/roborock-saros-10r"
+        "https://global.roborock.com/pages/roborock-saros-10r",
+        "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
       ],
       "provenance": [
         {
@@ -9800,6 +9810,13 @@ const CALIBRATION_DATA = {
           "url": "https://global.roborock.com/pages/roborock-saros-10r",
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+          "claim": "The tested-vacuum inventory associates roborock.vacuum.a144 with Saros 10R, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
+          "last_verified": "2026-12-09",
           "retrieval_status": "read"
         }
       ],
@@ -9851,7 +9868,8 @@ const CALIBRATION_DATA = {
     },
     "mop_wash_ml": 120,
     "source_urls": [
-      "https://global.roborock.com/pages/roborock-saros-10r"
+      "https://global.roborock.com/pages/roborock-saros-10r",
+      "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
     ],
     "data_quality": "researched",
     "notes": "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
