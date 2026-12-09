@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.14.4 (2026-12-09)
+
+- Recognize Roborock Saros 10R and S5 Max through the native Roborock integration and use their existing water profiles. (#40)
+
 ## 5.14.3 (2026-12-07)
 
 - Nothing to do when you update: when the card is also installed as a Dashboard (HACS plugin) download, exactly one copy loads – the newer one, and the integration's copy at the same version. It switches by itself when the download is updated, downloaded again or removed, without a repair or a restart. Only the integration's own path and the two exact download paths are changed; a copy at any other path is left alone.

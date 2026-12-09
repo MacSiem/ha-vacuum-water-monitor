@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "ha_vacuum_water_monitor"
-VERSION = "5.14.3"
+VERSION = "5.14.4"
 MANUFACTURER = "HA Tools"
 MODEL = "Vacuum Water Monitor"
 

@@ -1,4 +1,4 @@
-/* HA Vacuum Water Monitor v5.14.3 — HACS integration bundled card */
+/* HA Vacuum Water Monitor v5.14.4 — HACS integration bundled card */
 (function() {
 'use strict';
 
@@ -188,7 +188,7 @@ const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-close
 const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
 const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
 let vwmIntegrationNoticePending = null;
-const VWM_VERSION = '5.14.3';
+const VWM_VERSION = '5.14.4';
 const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
