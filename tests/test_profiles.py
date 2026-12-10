@@ -129,6 +129,27 @@ class ModelProfileTests(unittest.TestCase):
                 self.assertEqual(resolved["profile_key"], expected)
                 self.assertEqual(resolved["profile_source"], "model_id")
 
+    def test_native_roborock_identifiers_from_issue_40(self):
+        for model_id, profile_key in (
+            ("roborock.vacuum.a144", "roborock_saros_10r"),
+            ("roborock.vacuum.s5e", "roborock_s5_max"),
+        ):
+            for registry_field in ("model_id", "model"):
+                with self.subTest(model_id=model_id, registry_field=registry_field):
+                    resolved = profiles.resolve_profile({
+                        "manufacturer": "Beijing Roborock Technology Co., Ltd.",
+                        registry_field: model_id,
+                    })
+                    self.assertEqual(resolved["profile_key"], profile_key)
+                    self.assertEqual(resolved["profile_source"], registry_field)
+                    existing = profiles.resolve_profile({"profile_key": profile_key})
+                    for field in ("tracked_capacity_ml", "wash_volume_ml", "estimate_basis"):
+                        self.assertEqual(resolved[field], existing[field])
+            other_vendor = profiles.resolve_profile({
+                "manufacturer": "Dreame", "model_id": model_id,
+            })
+            self.assertIsNone(other_vendor["profile_key"])
+
     def test_unrecognised_manufacturer_never_widens_back_to_the_full_catalogue(self):
         """A stated vendor scopes the search even when it is unknown."""
         for manufacturer in ("Unrelated manufacturer", "ACME Robotics GmbH", "Generic"):

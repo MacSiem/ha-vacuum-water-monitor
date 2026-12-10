@@ -40,15 +40,15 @@ def _robot_states(hass: HomeAssistant, *, status="charging", vacuum="docked", ar
     hass.states.async_set("binary_sensor.robot_mop_attached", "on")
 
 
-async def _setup(hass: HomeAssistant):
+async def _setup(hass: HomeAssistant, *, model="roborock.vacuum.a97", model_id="a97"):
     roborock = MockConfigEntry(domain="roborock", title="Roborock")
     roborock.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=roborock.entry_id,
         identifiers={("roborock", "robot-1")},
         manufacturer="Roborock",
-        model="roborock.vacuum.a97",
-        model_id="a97",
+        model=model,
+        model_id=model_id,
         name="Robot",
     )
     entities = er.async_get(hass)
@@ -80,6 +80,26 @@ async def test_setup_discovers_the_roborock_and_registers_the_service(hass: Home
     assert hass.services.has_service(DOMAIN, "mark_refilled")
     ticker = hass.data[DOMAIN]["ticker"]
     assert {"sensor.robot_status", "sensor.robot_cleaning_area", "sensor.robot_dock_error", VACUUM} <= ticker.entities
+
+
+@pytest.mark.parametrize(
+    ("model_id", "profile_key"),
+    [
+        ("roborock.vacuum.a144", "roborock_saros_10r"),
+        ("roborock.vacuum.s5e", "roborock_s5_max"),
+    ],
+)
+async def test_native_roborock_models_are_identified_in_vacuum_list(
+    hass: HomeAssistant, hass_ws_client, model_id: str, profile_key: str,
+) -> None:
+    await _setup(hass, model=model_id, model_id=model_id)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/list_vacuums"})
+    response = await client.receive_json()
+    assert response["success"]
+    robot = next(item for item in response["result"]["vacuums"] if item["entity_id"] == VACUUM)
+    assert robot["integration_adapter"] == "roborock"
+    assert robot["profile_key"] == profile_key
 
 
 async def test_mark_refilled_service_resets_the_tank(hass: HomeAssistant) -> None:

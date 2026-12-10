@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
-  "dataset_version": "6.2.1",
-  "cutoff_date": "2026-11-25",
+  "dataset_version": "6.2.2",
+  "cutoff_date": "2026-12-09",
   "profiles": {
     "cecotec_conga_3290": {
       "identifiers": [
@@ -6071,11 +6071,14 @@
     },
     "roborock_s5_max": {
       "identifiers": [
-        "Roborock S5 Max"
+        "Roborock S5 Max",
+        "roborock.vacuum.s5e"
       ],
       "manufacturer": "Roborock",
       "model": "S5 Max",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.s5e"
+      ],
       "regional_skus": [
         {
           "region": "unknown",
@@ -6088,8 +6091,19 @@
           "equivalence_verified": false
         }
       ],
-      "observed_ha_identifiers": [],
+      "observed_ha_identifiers": [
+        {
+          "kind": "public_issue_report",
+          "values": [
+            "roborock.vacuum.s5e"
+          ],
+          "source": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/40",
+          "date": "2026-12-09",
+          "confidence": "medium"
+        }
+      ],
       "integration_adapters": [
+        "roborock",
         "valetudo"
       ],
       "available_signals": [],
@@ -6124,12 +6138,19 @@
           "claim": "Owner verified robot_clean=297. Source region: Azerbaijan. AZ manufacturer exact named model. No electric/passive pump-speed assumption, battery/area conversion or water-flow coefficient. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+          "claim": "The tested-vacuum inventory associates roborock.vacuum.s5e with S5 Max, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
+          "last_verified": "2026-12-09",
+          "retrieval_status": "read"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-09",
       "sample_count": 0,
       "unsupported_unknowns": [
-        "Exact HA model identifier and firmware signal presence unverified",
+        "Firmware-specific HA signal presence unverified",
         "Regional SKU equivalence unverified",
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
@@ -6725,11 +6746,14 @@
     },
     "roborock_saros_10r": {
       "identifiers": [
-        "Roborock Saros 10R"
+        "Roborock Saros 10R",
+        "roborock.vacuum.a144"
       ],
       "manufacturer": "Roborock",
       "model": "Saros 10R",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a144"
+      ],
       "regional_skus": [
         {
           "region": "global; manual and refill/drainage options",
@@ -6737,7 +6761,17 @@
           "equivalence_verified": false
         }
       ],
-      "observed_ha_identifiers": [],
+      "observed_ha_identifiers": [
+        {
+          "kind": "public_issue_report",
+          "values": [
+            "roborock.vacuum.a144"
+          ],
+          "source": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/40",
+          "date": "2026-12-09",
+          "confidence": "medium"
+        }
+      ],
       "integration_adapters": [
         "roborock",
         "xiaomi_miio"
@@ -6768,9 +6802,16 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+          "claim": "The tested-vacuum inventory associates roborock.vacuum.a144 with Saros 10R, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
+          "last_verified": "2026-12-09",
+          "retrieval_status": "read"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-09",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",

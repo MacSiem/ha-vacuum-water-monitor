@@ -816,13 +816,12 @@ async function smokeHistoryAccessibleNames(target) {
       window.onerror = (m) => { asyncErr = asyncErr || m; };
       let source = fs.readFileSync(t.file, 'utf8');
       if (t.tag === 'vwm-standalone-panel') {
-        // jsdom does not execute ES modules; load the one static dependency
-        // first, then evaluate the panel body. Native HA tests cover module loading.
-        const statement = "import './ha-vacuum-water-monitor.js';";
-        if (!source.includes(statement) || (source.match(/\bimport\s/g) || []).length !== 1)
+        // The panel has no static import: it loads the card module the
+        // integration passes (or its own copy) only when the element is not
+        // defined yet. Load the card first, as a dashboard would have.
+        if ((source.match(/\bimport\s/g) || []).length !== 0)
           throw new Error('unexpected standalone panel imports');
         window.eval(fs.readFileSync(path.join(path.dirname(t.file), 'ha-vacuum-water-monitor.js'), 'utf8'));
-        source = source.replace(statement, '');
       }
       window.eval(source);
       const el = window.document.createElement(t.tag);

@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.15.0-beta.6 (2026-12-10)
+
+- Includes everything from 5.14.3 and 5.14.4: the move from the card to the integration with nothing to do when you update, and native Roborock Saros 10R and S5 Max recognition (#40).
+
+## 5.14.4 (2026-12-09)
+
+- Recognize Roborock Saros 10R and S5 Max through the native Roborock integration and use their existing water profiles. (#40)
+
+## 5.14.3 (2026-12-07)
+
+- Nothing to do when you update: when the card is also installed as a Dashboard (HACS plugin) download, exactly one copy loads – the newer one, and the integration's copy at the same version. It switches by itself when the download is updated, downloaded again or removed, without a repair or a restart. Only the integration's own path and the two exact download paths are changed; a copy at any other path is left alone.
+- YAML-managed resources are never edited; the integration adds the card as a frontend module only when the listed resources have no copy that can load.
+- Removing or disabling the integration hands the card resource back to the Dashboard download when it is still installed.
+- The sidebar panel loads the same card module as the dashboards.
+- Without the integration, the card lists the robots as Home Assistant reports them, says in one line where its data comes from and sends no requests, instead of retrying and redrawing an error on every state update.
+- Without the integration, administrators see a short note in the full card about the features only the integration provides, with a link to "Move to the integration" in the README. It can be closed and stays closed until the next minor version; household members and the compact and tile variants never show it. Once per minor version, an administrator's session also adds one Home Assistant notification saying that the integration is available in HACS (not repeated while it is still there).
+- README: "Nothing to do when you update" and "Move to the integration" replace the manual upgrade steps from v4.
+
 ## 5.15.0-beta.5 (2026-12-05)
 
 - Dreame: keep a confirmed tank balance when a task starts with a mop pre-wash or water top-up at the station while the robot still reports docked, and when the station status updates before the robot state. The settings read just before the run carry the task; stale settings, a restart during the run or a real data gap still pause the estimate (#32).
