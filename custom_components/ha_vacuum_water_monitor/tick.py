@@ -687,7 +687,8 @@ def _tick_device_pass(
     # right after a settled dock observation; the cached readings must still be
     # fresh and must match when the controls unlock.
     prerun_phase = bool(curr_status in MOP_WASH_STATES or curr_status == "clean_add_water"
-                        or curr_dock_status in DOCK_WASH_STATES)
+                        or curr_dock_status in DOCK_WASH_STATES
+                        or curr_dock_status in {"adding_water", "clean_add_water"})
     if dreame and cache.get("started_ts"):
         if curr_status in end_states and not active_task and not prerun_phase:
             if cache.get("ended_ts") and not cache.get("pending"):
