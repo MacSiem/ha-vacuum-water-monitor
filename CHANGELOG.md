@@ -3,7 +3,7 @@
 ## 5.15.0-beta.6 (2026-12-10)
 
 - Dreame: keep a confirmed tank balance when a task starts while CleanGenius keeps wetness, route, customized cleaning and the wash settings unavailable at the dock. Settings that were already unavailable before the task no longer read as a data gap; they still pause the estimate when CleanGenius is off or when a setting drops out during the task (#32).
-- Dreame: settings hidden by CleanGenius stay recognised while the station dries or the area counter changes at the dock, and a task started soon after the previous one keeps the balance (found in the #32 replays).
+- Dreame: settings hidden by CleanGenius stay recognised while the station dries or the area counter changes at the dock, a task started soon after the previous one keeps the balance, and so does a task that begins with the station adding water (found in the #32 replays).
 - Keep a full tank known when a task starts within a minute of selecting Refilled at the dock; the area left over from the previous run no longer reads as water already used (found in the #32 replays).
 - Pre-release versions of the card are ordered correctly when the integration and a Dashboard download are both installed, and the download keeps its exact version in its address, so the browser loads the newer card.
 - Includes everything from 5.14.3 and 5.14.4: the move from the card to the integration with nothing to do when you update, and native Roborock Saros 10R and S5 Max recognition (#40).
