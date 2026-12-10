@@ -61,7 +61,10 @@ def _plugin(hass, version):
 
 
 def _shift(delta):
-    major, minor, patch_ = (int(part) for part in VERSION.split("."))
+    """A release newer (+1) or older (-1) than VERSION; a pre-release counts as older than its release."""
+    major, minor, patch_ = (int(part) for part in VERSION.split("-")[0].split("."))
+    if delta < 0 and patch_ == 0:
+        return f"{major}.{minor - 1}.9"
     return f"{major}.{minor}.{patch_ + delta}"
 
 

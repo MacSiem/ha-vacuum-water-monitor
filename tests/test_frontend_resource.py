@@ -193,13 +193,34 @@ class CardResourceUrlTests(unittest.TestCase):
     def test_plugin_header_versions_of_5x_and_4x_cards_are_read(self):
         h = Harness(self)
         h.plugin("5.15.0-beta.5")
-        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), (5, 15, 0))
+        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), "5.15.0-beta.5")
         h.plugin("x", header="/* HA Tools split — ha-vacuum-water-monitor v4.1.3 (2026-05-12) — single-tool standalone repo */")
-        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), (4, 1, 3))
+        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), "4.1.3")
         h.plugin("x", header="(function() {")
-        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), ())
+        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), "")
         h.plugin(None)
         self.assertIsNone(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)))
+
+
+class PreReleaseOrderTests(unittest.TestCase):
+    def test_pre_releases_order_before_their_release_and_keep_their_url(self):
+        h = Harness(self)
+        key = h.module._version_tuple
+        self.assertLess(key("5.15.0-beta.5"), key("5.15.0-beta.6"))
+        self.assertLess(key("5.15.0-beta.6"), key("5.15.0"))
+        self.assertLess(key("5.14.4"), key("5.15.0-beta.6"))
+        self.assertLess(key("5.15.0-beta.9"), key("5.15.0-beta.10"))
+        self.assertEqual(key("5.15.0"), key("5.15.0"))
+        state = h.module.CardSource()
+        state.version = "5.15.0-beta.6"
+        self.assertEqual(h.module._winner(state, "5.15.0-beta.5"), h.module.INTEGRATION)
+        self.assertEqual(h.module._winner(state, "5.15.0-beta.6"), h.module.INTEGRATION)
+        self.assertEqual(h.module._winner(state, "5.15.0"), h.module.PLUGIN)
+        self.assertEqual(h.module._winner(state, "5.14.4"), h.module.INTEGRATION)
+        h.hass.config.components = {"lovelace"}
+        self.assertEqual(h.module._plugin_url(h.hass, state, "5.15.0-beta.7"), COMMUNITY + "?v=5.15.0-beta.7")
+        h.plugin("x", header="/* HA Vacuum Water Monitor v5.15.0-beta.6 — HACS integration bundled card */")
+        self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), "5.15.0-beta.6")
 
 
 class ReconcileTests(unittest.IsolatedAsyncioTestCase):
@@ -257,11 +278,11 @@ class ReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.h.plugin("5.15.0-beta.5")
         self.h.res(("own", self.own))
         self.assertEqual(await self.start(), "plugin")
-        self.assertEqual(self.h.resources.items, [{"id": "own", "type": "module", "url": HACS + "?v=5.15.0"}])
+        self.assertEqual(self.h.resources.items, [{"id": "own", "type": "module", "url": HACS + "?v=5.15.0-beta.5"}])
         self.hass.config.components = {"lovelace"}
         self.h.res(("own", self.own))
         await self.m.async_reconcile_card(self.hass)
-        self.assertEqual(self.h.urls_now(), [COMMUNITY + "?v=5.15.0"], "Home Assistant's catalog serves /local/community")
+        self.assertEqual(self.h.urls_now(), [COMMUNITY + "?v=5.15.0-beta.5"], "Home Assistant's catalog serves /local/community")
 
     async def test_storage_prefers_the_resource_of_the_running_catalog(self):
         self.h.plugin("5.15.0")

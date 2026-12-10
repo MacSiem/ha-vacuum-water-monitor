@@ -40,7 +40,9 @@ RECONCILE_DELAY = 1.0
 YAML_RECHECK_INTERVAL = timedelta(seconds=15)
 # First line of the card: "/* HA Vacuum Water Monitor v5.14.3 — ..." (5.x) or
 # "/* HA Tools split — ha-vacuum-water-monitor v4.1.3 ..." (the 4.x card).
-_HEADER = re.compile(rb"(?:Vacuum Water Monitor|ha-vacuum-water-monitor) v(\d+)\.(\d+)\.(\d+)\b")
+# A pre-release keeps its suffix ("v5.15.0-beta.6"): it orders before the
+# release and names its own browser cache entry.
+_HEADER = re.compile(rb"(?:Vacuum Water Monitor|ha-vacuum-water-monitor) v(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)(?![0-9A-Za-z.-])")
 
 INTEGRATION = "integration"
 PLUGIN = "plugin"
@@ -52,9 +54,16 @@ def card_resource_url(path: str, version: str, content: bytes) -> str:
     return f"{path}?v={version}&h={sha256(content).hexdigest()[:12]}"
 
 
-def _version_tuple(version: str) -> tuple[int, ...]:
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "")
-    return tuple(int(part) for part in match.groups()) if match else ()
+def _version_tuple(version: str) -> tuple:
+    """Semantic-version order: 5.15.0-beta.5 < 5.15.0-beta.6 < 5.15.0."""
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?", version or "")
+    if not match:
+        return ()
+    major, minor, patch, pre = match.groups()
+    if pre is None:
+        return (int(major), int(minor), int(patch), 1, ())
+    parts = tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre.split("."))
+    return (int(major), int(minor), int(patch), 0, parts)
 
 
 class CardSource:
@@ -129,34 +138,34 @@ def _plugin_file(hass: Any) -> str:
     return hass.config.path("www", "community", PLUGIN_DIRECTORY, CARD_FILENAME)
 
 
-def _read_plugin_version(path: str) -> tuple[int, ...] | None:
-    """None when the Dashboard download is absent, () when its version is unknown."""
+def _read_plugin_version(path: str) -> str | None:
+    """None when the Dashboard download is absent, "" when its version is unknown."""
     try:
         with open(path, "rb") as file:
             first = file.readline(512)
     except OSError:
         return None
     match = _HEADER.search(first)
-    return tuple(int(part) for part in match.groups()) if match else ()
+    return match.group(1).decode("ascii") if match else ""
 
 
-async def async_plugin_version(hass: Any) -> tuple[int, ...] | None:
+async def async_plugin_version(hass: Any) -> str | None:
     """Version in the first line of the Dashboard download's card file."""
     return await hass.async_add_executor_job(_read_plugin_version, _plugin_file(hass))
 
 
-def _winner(state: CardSource, plugin_version: tuple[int, ...] | None) -> str:
+def _winner(state: CardSource, plugin_version: str | None) -> str:
     """The newer copy wins; the same (or an unreadable) version goes to the integration."""
-    if plugin_version and plugin_version > _version_tuple(state.version):
+    if plugin_version and _version_tuple(plugin_version) > _version_tuple(state.version):
         return PLUGIN
     return INTEGRATION
 
 
-def _plugin_url(hass: Any, state: CardSource, plugin_version: tuple[int, ...] | None) -> str:
+def _plugin_url(hass: Any, state: CardSource, plugin_version: str | None) -> str:
     # HACS serves /hacsfiles; Home Assistant's own catalog uses /local/community.
     # Either keeps managing a resource under its path on its next update.
     base = HACS_PATH if "hacs" in _components(hass) else COMMUNITY_PATH
-    version = ".".join(str(part) for part in plugin_version) if plugin_version else state.version
+    version = plugin_version or state.version
     return f"{base}?v={version}"
 
 
