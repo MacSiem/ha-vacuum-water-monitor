@@ -959,6 +959,15 @@ def _tick_device_pass(
         time_evidence = "device_calibrated"
 
     last_tick = _positive_number(state.get("last_tick_ts"))
+    # First observation after a refill made at the dock, before any tick read
+    # the new baseline (a task started within the heartbeat interval): the
+    # cleaned-area counter still shows the previous run, not new exposure.
+    reset_ts = _positive_number(state.get("last_reset_ts"))
+    first_after_dock_refill = bool(
+        last_tick is None and reset_ts is not None and state.get("last_area") is None
+        and not state.get("area_gap") and not state.get("gap_started_ts")
+        and state.get("last_status") in {"docked", "charging", "charging_complete", "charging_completed"}
+        and 0 <= now_ts - reset_ts <= MAX_ACTIVE_INTERVAL_SECONDS * 1000)
     if last_tick is not None and (now_ts < last_tick or now_ts - last_tick > MAX_ACTIVE_INTERVAL_SECONDS * 1000):
         _open_observation_gap(state, min(last_tick, now_ts))
         state.update(last_duration_seconds=None, last_mopped_distance_m=None, last_distance_wet=False, area_gap=True,
@@ -1624,7 +1633,7 @@ def _tick_device_pass(
                      session_exposure_complete=curr_area == 0 or starts_wash or known_start, session_segments=1,
                      session_whole_calibration=deepcopy(whole_cycle_calibration))
         if (really_cleaning and mop_active and curr_area is not None and curr_area > 0
-                and _float_or_none(state.get("last_area")) is None):
+                and _float_or_none(state.get("last_area")) is None and not first_after_dock_refill):
             # Missing first exposure invalidates the tank as well as the run.
             state.update(accounting_incomplete=True, session_water_broken=True,
                          session_accounting_valid=False)

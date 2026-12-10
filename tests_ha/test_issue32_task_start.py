@@ -294,3 +294,21 @@ async def test_x50_cleangenius_turned_on_a_while_before_the_task(hass: HomeAssis
     tank = state["tank_states"][VACUUM]
     assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
     assert tank["used_ml"] == pytest.approx(50)
+
+
+async def test_x50_task_started_right_after_a_refill_keeps_the_balance(hass: HomeAssistant) -> None:
+    """Refill at the dock, then start at once: the previous run's area is the baseline, not exposure."""
+    storage = await _setup_x50(hass)
+    await _set(hass, "sensor.saubi_cleaned_area", "5")
+    tank = await _tank(storage)
+    # The setup refill is older than the duplicate-report window.
+    await storage.async_set_tank_state(VACUUM, {**tank, "last_reset_ts": tank["last_reset_ts"] - 3_600_000})
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _set(hass, VACUUM, "cleaning")
+    await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    for area in ("0", "1", "3", "5"):
+        await _set(hass, "sensor.saubi_cleaned_area", area)
+    state = await storage.async_get_state()
+    tank = state["tank_states"][VACUUM]
+    assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
+    assert tank["used_ml"] == pytest.approx(50) and _known(hass, state)
