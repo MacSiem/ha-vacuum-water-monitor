@@ -250,3 +250,47 @@ async def test_x50_hidden_control_that_returns_mid_task_then_drops_withholds(has
     await _set(hass, "sensor.saubi_cleaned_area", "2")
     tank = await _tank(storage)
     assert tank["accounting_incomplete"]
+
+
+@pytest.mark.parametrize("dock_minutes", [1, 5, 60])
+@pytest.mark.parametrize("order", ["vacuum_then_selects", "selects_then_vacuum"])
+async def test_x50_cleangenius_turned_on_a_while_before_the_task(hass: HomeAssistant, monkeypatch, dock_minutes, order) -> None:
+    """The controls CleanGenius hides had readings, then stay unavailable at the dock for a while."""
+    from custom_components.ha_vacuum_water_monitor import tick
+
+    storage = await _setup_x50(hass)
+    offset = {"ms": 0}
+    real_tick = tick.tick_device
+
+    def shifted(hass_, device, state, *, now_ts=None):
+        now = now_ts if now_ts is not None else int(time.time() * 1000)
+        return real_tick(hass_, device, state, now_ts=now + offset["ms"])
+
+    monkeypatch.setattr(tick, "tick_device", shifted)
+    for entity_id in HIDDEN_BY_CLEANGENIUS:
+        await _set(hass, entity_id, "unavailable")
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    # Periodic dock updates every minute while the robot waits.
+    for minute in range(dock_minutes):
+        offset["ms"] += 60_000
+        await _set(hass, "sensor.saubi_error", "no_error" if minute % 2 else "none")
+    offset["ms"] += 5_000
+    if order == "vacuum_then_selects":
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+        for entity_id in LOCKED:
+            await _set(hass, entity_id, "unavailable")
+    else:
+        for entity_id in LOCKED:
+            await _set(hass, entity_id, "unavailable")
+        offset["ms"] += 3_000
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    for area in ("0", "1", "3", "5"):
+        offset["ms"] += 20_000
+        await _set(hass, "sensor.saubi_cleaned_area", area)
+    state = await storage.async_get_state()
+    tank = state["tank_states"][VACUUM]
+    assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
+    assert tank["used_ml"] == pytest.approx(50)

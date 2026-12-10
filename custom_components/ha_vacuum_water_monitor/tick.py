@@ -776,7 +776,10 @@ def _tick_device_pass(
             hidden = dock_unavailable.get(key)
             if not unavailable_now or value is not None:
                 dock_unavailable.pop(key, None)
-            elif settled_dock and key not in cached_values:
+            elif settled_dock:
+                # A lockable control keeps its cached reading for a lock that
+                # starts right after this; once that reading is too old the
+                # control counts as hidden before the task.
                 dock_unavailable[key] = {"source": item["source"], "ts": now_ts}
             elif (isinstance(hidden, dict) and hidden.get("source") == item["source"]
                   and locked_active and item["value"] is None
