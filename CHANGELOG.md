@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.15.0 (2026-12-10)
+
+Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
+
+**Dreame X50 Ultra and CleanGenius (#32)**
+- The X50 Ultra is recognised from the Dreame integration and from Matter. When the same robot appears through both, VWM suggests linking them so they share one balance; it asks before hiding the duplicate.
+- The tank balance stays known when a task starts: while CleanGenius keeps wetness, route, customized cleaning or the wash settings unavailable at the dock, while Dreame locks CleanGenius, its mode, auto re-washing, auto re-cleaning or the cleaning mode during the run, and when the task begins with a mop pre-wash or with the station adding water. The settings read before the run carry the task and are checked again when they unlock. A restart during the run, stale settings or a real data gap still pause the estimate instead of guessing.
+- The balance no longer resets at the dock when an optional setting is briefly unavailable.
+- The clean-water tank status from the Dreame integration shows a missing tank or low water. It does not change the balance and is not counted as a refill.
+- The X50 Ultra has no published water-use rate. Until you enter your own (Maintenance → Your measurements), the card says that a rate is missing instead of showing a number.
+
+**Roborock Qrevo, Saros 10R and S5 Max (#12, #40)**
+- The card shows when the dock is washing the mop, including the French Roborock status ("Lavage de la serpillère").
+- A brief loss of the area reading during cleaning keeps the balance when the counter resumes with continuous values and unchanged settings.
+- Saros 10R and S5 Max are recognised through the native Roborock integration (from 5.14.4).
+
+**Ecovacs T90 Pro Omni (#26)**
+- In "mop after vacuum" mode the card no longer shows a false full tank. Home Assistant does not report which phase is running, so the level is shown as unknown; a mop wash confirmed by the station is still counted when a wash dose is known.
+
+**TapoVac and Tapo RV50 (#10)**
+- A dock mop wash ("Washing Mop" or the legacy code 15) is counted once against the clean-water tank when the wash dose is known (from 5.14.1, checked again for this release).
+
+**Profiles, learning and the card**
+- Refresh detected profile is a single action that keeps capacity, calibration and history (#13).
+- Matter robots whose identity is split across device entries are matched to the right profile.
+- With a compatible water-volume measurement and a completed-wash counter, VWM learns separate estimates for floor mopping and mop washes. Measurements stay local.
+- A task started within a minute of pressing Refilled keeps the full tank; the area left over from the previous run is not counted as used water.
+- The Automatic option shows which signals were detected, and the water card tells a tank status, a measured volume and an estimate apart.
+- When the integration and a Dashboard (HACS plugin) download of the card are both installed, exactly one copy loads, the newer one, including pre-release versions.
+- Includes 5.14.2 to 5.14.4: word-only wrapping on phones, loading beside a manual sidebar panel, moving from the card to the integration with nothing to do.
+
 ## 5.15.0-beta.6 (2026-12-10)
 
 - Dreame: keep a confirmed tank balance when a task starts while CleanGenius keeps wetness, route, customized cleaning and the wash settings unavailable at the dock. Settings that were already unavailable before the task no longer read as a data gap; they still pause the estimate when CleanGenius is off or when a setting drops out during the task (#32).

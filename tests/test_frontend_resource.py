@@ -201,6 +201,16 @@ class CardResourceUrlTests(unittest.TestCase):
         h.plugin(None)
         self.assertIsNone(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)))
 
+    def test_shipped_dated_header_reads_as_the_manifest_version(self):
+        import json
+        h = Harness(self)
+        root = Path(__file__).resolve().parents[1]
+        version = json.loads((root / "custom_components/ha_vacuum_water_monitor/manifest.json").read_text())["version"]
+        for card in (root / CARD, root / "custom_components/ha_vacuum_water_monitor/www" / CARD):
+            first = card.read_text(encoding="utf-8").splitlines()[0]
+            h.plugin("x", header=first)
+            self.assertEqual(h.module._read_plugin_version(h.hass.config.path("www", "community", "ha-vacuum-water-monitor", CARD)), version, card)
+
 
 class PreReleaseOrderTests(unittest.TestCase):
     def test_pre_releases_order_before_their_release_and_keep_their_url(self):
