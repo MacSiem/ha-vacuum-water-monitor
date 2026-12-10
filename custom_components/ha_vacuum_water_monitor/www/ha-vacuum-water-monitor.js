@@ -15853,7 +15853,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       missing_wash_rate:['Brak dawki mycia mopów','Mop wash dose missing'], accounting_incomplete:['Niepełny bilans wody','Water balance incomplete'],
       stale_event_stream:['Nieaktualne zdarzenia pomiarowe','Measurement events are stale'], awaiting_refill:['Oczekiwanie na potwierdzenie pełnego zbiornika','Waiting for a full tank baseline'],
       labeled_estimate:['Szacunek opisany jako przybliżony','Labelled estimate'], not_established:['Dokładność nieustalona','Accuracy not established'],
-      floor_only:['Tylko mopowanie podłogi','Floor mopping only'], rotating_pads:['Mopy obrotowe','Rotating mop pads'], pad:['Nakładka mopująca','Mop pad'],
+      floor_only:['Tylko mopowanie podłogi','Floor mopping only'], rotating_pads:['Mopy obrotowe','Rotating mop pads'], pad:['Nakładka mopująca','Mop pad'], roller:['Wałek mopujący','Roller mop'],
     };
     return labels[value]?.[pl ? 0 : 1] || (pl ? 'Szczegóły techniczne w bloku „Do zgłoszenia”' : 'Technical details in “For reporting”');
   }
@@ -15862,6 +15862,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const pl = this._lang === 'pl';
     const code = value => this._humanDiagnosticCode(String(value));
     const text = value => this._waterText(value);
+    // Several codes without a label read the same; show that text once.
+    const codes = values => [...new Set(values.filter(Boolean).map(code))].join(' · ');
     // Original translated prefix must also be recognized in PL.
     for (const [name, level] of Object.entries(data.reservoirLevels || {})) {
       if (label === `${text('Physical')} ${name}`) {
@@ -15876,16 +15878,16 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (label in (data.signals || {})) return [pl ? 'Przypisany sygnał' : 'Assigned signal', pl ? 'Przypisany; identyfikator w szczegółach zgłoszenia' : 'Assigned; identifier in reporting details'];
     const specific = {
       'Consumption method': [pl ? 'Metoda zużycia' : 'Consumption method', data.consumptionResolution && !(data.estimateBasis && data.consumptionResolution.source === 'unknown') ? [data.consumptionResolution.source,data.consumptionResolution.method,data.consumptionResolution.reason].filter(Boolean).map(code).join(' · ') : text(value)],
-      'Resolution': [pl ? 'Dopasowanie modelu' : 'Model matching', [data.profileSource,data.profileConfidence].filter(Boolean).map(code).join(' · ')],
+      'Resolution': [pl ? 'Dopasowanie modelu' : 'Model matching', codes([data.profileSource,data.profileConfidence])],
       'Profile': [pl ? 'Model' : 'Model', pl ? 'Profil dopasowany; identyfikator w szczegółach zgłoszenia' : 'Profile matched; identifier in reporting details'],
       'Consumption profile': [pl ? 'Profil zużycia' : 'Consumption profile', pl ? 'Profil wybrany; identyfikator w szczegółach zgłoszenia' : 'Profile selected; identifier in reporting details'],
-      'Accounting': [pl ? 'Bilans wody' : 'Water accounting', [data.accountingSource,data.stateReason,data.accountingEvidence].filter(Boolean).map(code).join(' · ')],
+      'Accounting': [pl ? 'Bilans wody' : 'Water accounting', codes([data.accountingSource,data.stateReason,data.accountingEvidence])],
       'Tracked reservoir': [pl ? 'Śledzony zbiornik' : 'Tracked reservoir', `${code(data.trackedReservoir || 'unknown')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
-      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', (data.lastAccountingInterruption?.reasons || []).map(code).join(' · ') || code('unknown')],
+      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', codes((data.lastAccountingInterruption?.reasons || [])) || code('unknown')],
       'Physical transfer balance': [pl ? 'Bilans przepływu wody' : 'Physical transfer balance', data.accountingV2?.status === 'known' ? text('Measured event stream') : code(data.accountingV2?.reason || 'unknown')],
       'Estimate basis': [text('Estimate basis'), text(VWM_BASIS_LABEL[data.estimateBasis] || 'Unknown')],
       'Estimate label': [text('Estimate label'), text(value)],
-      'Water anchor': [pl ? 'Punkt odniesienia poziomu' : 'Water level baseline', [data.waterAnchorSource,data.waterAnchorKind,data.waterAnchorConfidence].filter(Boolean).map(code).join(' · ')],
+      'Water anchor': [pl ? 'Punkt odniesienia poziomu' : 'Water level baseline', codes([data.waterAnchorSource,data.waterAnchorKind,data.waterAnchorConfidence])],
       'Consumption evidence': [pl ? 'Pewność dowodów zużycia' : 'Consumption evidence confidence', code(value)],
       'Transfer source': [pl ? 'Źródło przepływu' : 'Transfer source', pl ? 'Źródło przypisane; identyfikator w zgłoszeniu' : 'Source assigned; identifier in report'],
       'Integration adapter': [pl ? 'Połączenie z integracją' : 'Integration connection', pl ? 'Adapter rozpoznany; nazwa w zgłoszeniu' : 'Adapter recognized; name in report'],
@@ -17884,7 +17886,7 @@ target:
 [id^="vwm-settings-"] { scroll-margin:12px; min-width:0; overflow-wrap:break-word; margin-bottom:24px; }
 [id^="vwm-settings-"] h3 { font-size:16px; margin:12px 0; }
 input, select, textarea { max-width:100%; min-width:0; }
-@container (max-width:520px) { .diagnostics-grid { grid-template-columns:minmax(0,1fr); gap:3px; } .diagnostics-value { margin-bottom:7px; } #vwm-custom-form, #vwm-custom-modes { grid-template-columns:1fr !important; } [id^="vwm-settings-"] [style*="grid-template-columns"] { grid-template-columns:1fr !important; } }
+@container (max-width:520px) { .add-maint-form > .maint-input:first-child { flex:1 1 100%; max-width:none; } .add-maint-form > .maint-days, .add-maint-form > .maint-icon { flex:1 1 7rem; max-width:none; } .diagnostics-grid { grid-template-columns:minmax(0,1fr); gap:3px; } .diagnostics-value { margin-bottom:7px; } #vwm-custom-form, #vwm-custom-modes { grid-template-columns:1fr !important; } [id^="vwm-settings-"] [style*="grid-template-columns"] { grid-template-columns:1fr !important; } }
 
 /* Bound tokens are checked in CI; native QA checks the consumed result. */
 .card .tab-nav .tab-btn { font-size:14px !important; white-space:normal !important; line-height:1.2; }

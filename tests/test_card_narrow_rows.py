@@ -31,6 +31,13 @@ class NarrowRows(unittest.TestCase):
             rest = rest.replace(rule, "")
         self.assertNotRegex(rest, r"overflow-wrap:\s*anywhere")
 
+    def test_add_forms_give_each_field_room_on_phones(self):
+        # 5.15.0 visual QA at 360 px: the maintenance and manual-session forms squeezed
+        # three fields into one row, cutting the placeholders and the icon names.
+        narrow = self.source.split("@container (max-width:520px) {", 1)[1].split("\n", 1)[0]
+        self.assertIn(".add-maint-form > .maint-input:first-child { flex:1 1 100%; max-width:none; }", narrow)
+        self.assertIn(".add-maint-form > .maint-days, .add-maint-form > .maint-icon { flex:1 1 7rem; max-width:none; }", narrow)
+
     def test_badges_stay_on_one_line(self):
         self.assertIn(".card :where(.badge,.status-badge,.tag,.chip) { white-space:nowrap; flex:0 0 auto; max-width:100%; }", self.source)
 
