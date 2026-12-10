@@ -712,6 +712,12 @@ def _tick_device_pass(
     used_locked_value = False
     locked_cleaning_mode = False
     pending = cache.setdefault("pending", {})
+    # With CleanGenius on, Dreame also reports wetness, route and wash controls
+    # as unavailable while docked. A control that was already unavailable at the
+    # settled dock and stays unavailable through the task did not drop out: its
+    # slot stays unknown (no learning), but it does not interrupt the balance.
+    dock_unavailable = cache.setdefault("dock_unavailable", {})
+    hidden_before_task = set()
     for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, "cleaning_mode_entity"):
         if role == "cleaning_mode_entity" and not dreame:
             continue
@@ -765,11 +771,28 @@ def _tick_device_pass(
                     pending.pop(key, None)
                 cached_values.pop(key, None)
                 cache_times.pop(key, None)
+        if dreame and role != "cleaning_mode_entity":
+            unavailable_now = obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
+            hidden = dock_unavailable.get(key)
+            if not unavailable_now or value is not None:
+                dock_unavailable.pop(key, None)
+            elif settled_dock and key not in cached_values:
+                dock_unavailable[key] = {"source": item["source"], "ts": now_ts}
+            elif (isinstance(hidden, dict) and hidden.get("source") == item["source"]
+                  and locked_active and item["value"] is None
+                  and 0 <= now_ts - (hidden.get("ts") or 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
+                hidden_before_task.add(key)
+                hidden["ts"] = now_ts
+            else:
+                dock_unavailable.pop(key, None)
         if role == "cleaning_mode_entity":
             cleaning_mode = item["value"]
         else:
             observed_settings[key] = item
     live_settings["cleaning_mode"] = cleaning_mode
+    # Only CleanGenius explains controls that are unavailable while docked.
+    if (observed_settings.get("cleangenius") or {}).get("value") in (None, "off"):
+        hidden_before_task.clear()
     # Cleangenius mode is inapplicable when Cleangenius is explicitly off.
     mode = observed_settings.get("cleangenius_mode")
     genius = observed_settings.get("cleangenius")
@@ -1000,7 +1023,8 @@ def _tick_device_pass(
         live_settings["observed_settings"] = observed_settings
         # A bound control that disappears is not the same as "off". Until it
         # returns, a full-to-empty cycle cannot be used to learn a rate.
-        if any(item["value"] is None for item in observed_settings.values()):
+        if any(item["value"] is None for key, item in observed_settings.items()
+               if key not in hidden_before_task):
             if settled_dock:
                 # This is not a usable learning context, but no water exposure
                 # was observed in this interval. Do not invalidate the balance.

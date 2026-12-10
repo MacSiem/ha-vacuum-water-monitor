@@ -169,3 +169,84 @@ async def test_x50_settings_lost_long_before_the_task_still_withhold(hass: HomeA
     assert not _known(hass, state)
     tank = state["tank_states"][VACUUM]
     assert tank["accounting_incomplete"]
+
+
+# beta.4 diagnostics (issue 32): with CleanGenius on, Dreame also reports the
+# wetness, route, customized cleaning and wash controls without a value while
+# the robot is docked. Only the four task-lock selects carry readings.
+HIDDEN_BY_CLEANGENIUS = (
+    "number.saubi_wetness_level", "select.saubi_cleaning_route", "switch.saubi_customized_cleaning",
+    "select.saubi_washing_mode", "select.saubi_self_clean_frequency", "number.saubi_self_clean_area",
+    "number.saubi_self_clean_time", "select.saubi_water_temperature")
+
+
+@pytest.mark.parametrize("order", ["vacuum_then_selects", "selects_then_vacuum", "prewash_vacuum_docked"])
+@pytest.mark.parametrize("cleaning_mode_locked", [True, False])
+async def test_x50_task_start_with_cleangenius_hidden_controls(hass: HomeAssistant, order, cleaning_mode_locked) -> None:
+    storage = await _setup_x50(hass)
+    for entity_id in HIDDEN_BY_CLEANGENIUS:
+        await _set(hass, entity_id, "unavailable")
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    state = await storage.async_get_state()
+    assert not state["tank_states"][VACUUM].get("accounting_incomplete") and _known(hass, state)
+    locked = LOCKED + (("select.saubi_cleaning_mode",) if cleaning_mode_locked else ())
+    if order == "vacuum_then_selects":
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+        for entity_id in locked:
+            await _set(hass, entity_id, "unavailable")
+    elif order == "selects_then_vacuum":
+        for entity_id in locked:
+            await _set(hass, entity_id, "unavailable")
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    else:
+        for entity_id in locked:
+            await _set(hass, entity_id, "unavailable")
+        await _set(hass, "sensor.saubi_self_wash_base_status", "washing")
+        await _set(hass, "sensor.saubi_state", "washing")
+        state = await storage.async_get_state()
+        assert _known(hass, state), state["tank_states"][VACUUM].get("last_accounting_interruption")
+        await _set(hass, "sensor.saubi_self_wash_base_status", "idle")
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    for area in ("0", "1", "3", "5"):
+        await _set(hass, "sensor.saubi_cleaned_area", area)
+    state = await storage.async_get_state()
+    tank = state["tank_states"][VACUUM]
+    assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
+    assert _known(hass, state)
+    assert tank["used_ml"] == pytest.approx(50)
+
+
+async def test_x50_hidden_controls_without_cleangenius_still_withhold(hass: HomeAssistant) -> None:
+    storage = await _setup_x50(hass)
+    await _set(hass, "select.saubi_cleangenius", "off")
+    for entity_id in HIDDEN_BY_CLEANGENIUS:
+        await _set(hass, entity_id, "unavailable")
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    await _set(hass, VACUUM, "cleaning")
+    await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    for area in ("0", "2"):
+        await _set(hass, "sensor.saubi_cleaned_area", area)
+    tank = await _tank(storage)
+    assert tank["accounting_incomplete"]
+    assert "observed_setting_unavailable" in tank["last_accounting_interruption"]["reasons"]
+
+
+async def test_x50_hidden_control_that_returns_mid_task_then_drops_withholds(hass: HomeAssistant) -> None:
+    storage = await _setup_x50(hass)
+    for entity_id in HIDDEN_BY_CLEANGENIUS:
+        await _set(hass, entity_id, "unavailable")
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    await _set(hass, VACUUM, "cleaning")
+    await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+    await _set(hass, "sensor.saubi_cleaned_area", "0")
+    await _set(hass, "number.saubi_wetness_level", "16")
+    await _set(hass, "number.saubi_wetness_level", "unavailable")
+    await _set(hass, "sensor.saubi_cleaned_area", "2")
+    tank = await _tank(storage)
+    assert tank["accounting_incomplete"]
