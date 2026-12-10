@@ -312,3 +312,91 @@ async def test_x50_task_started_right_after_a_refill_keeps_the_balance(hass: Hom
     tank = state["tank_states"][VACUUM]
     assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
     assert tank["used_ml"] == pytest.approx(50) and _known(hass, state)
+
+
+def _shift_ticks(monkeypatch):
+    from custom_components.ha_vacuum_water_monitor import tick
+
+    offset = {"ms": 0}
+    real_tick = tick.tick_device
+
+    def shifted(hass_, device, state, *, now_ts=None):
+        now = now_ts if now_ts is not None else int(time.time() * 1000)
+        return real_tick(hass_, device, state, now_ts=now + offset["ms"])
+
+    monkeypatch.setattr(tick, "tick_device", shifted)
+    return offset
+
+
+async def _start(hass: HomeAssistant, order: str, locked) -> None:
+    if order == "vacuum_then_selects":
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+        for entity_id in locked:
+            await _set(hass, entity_id, "unavailable")
+    else:
+        for entity_id in locked:
+            await _set(hass, entity_id, "unavailable")
+        await _set(hass, VACUUM, "cleaning")
+        await _set(hass, "sensor.saubi_state", "sweeping_and_mopping")
+
+
+@pytest.mark.parametrize("dock", ["station_drying", "area_counter_moved"])
+@pytest.mark.parametrize("order", ["vacuum_then_selects", "selects_then_vacuum"])
+async def test_x50_hidden_controls_survive_an_unsettled_dock(hass: HomeAssistant, monkeypatch, dock, order) -> None:
+    """Replay finding: a dock observation that is not 'settled' must not forget the hidden controls."""
+    storage = await _setup_x50(hass)
+    offset = _shift_ticks(monkeypatch)
+    await _set(hass, "sensor.saubi_cleaned_area", "5")
+    for entity_id in HIDDEN_BY_CLEANGENIUS:
+        await _set(hass, entity_id, "unavailable")
+    for minute in range(4):
+        offset["ms"] += 60_000
+        await _set(hass, "sensor.saubi_error", "no_error" if minute % 2 else "none")
+    if dock == "station_drying":
+        await _set(hass, "sensor.saubi_self_wash_base_status", "drying")
+        offset["ms"] += 60_000
+        await _set(hass, "sensor.saubi_error", "no_error")
+        await _set(hass, "sensor.saubi_self_wash_base_status", "idle")
+    else:
+        await _set(hass, "sensor.saubi_cleaned_area", "0")
+        await _set(hass, "sensor.saubi_cleaned_area", "5")
+    # Refilled just before the task (the setup refill is moved out of the
+    # duplicate-report window; the new one onto the shifted clock).
+    tank = await _tank(storage)
+    await storage.async_set_tank_state(VACUUM, {**tank, "last_reset_ts": tank["last_reset_ts"] - 3_600_000})
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    tank = await _tank(storage)
+    await storage.async_set_tank_state(VACUUM, {**tank, "last_reset_ts": tank["last_reset_ts"] + offset["ms"]})
+    await _start(hass, order, LOCKED)
+    for area in ("0", "1", "3", "5"):
+        offset["ms"] += 20_000
+        await _set(hass, "sensor.saubi_cleaned_area", area)
+    state = await storage.async_get_state()
+    tank = state["tank_states"][VACUUM]
+    assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
+    assert tank["used_ml"] == pytest.approx(50) and _known(hass, state)
+
+
+@pytest.mark.parametrize("order", ["vacuum_then_selects", "selects_then_vacuum"])
+async def test_x50_second_task_soon_after_the_first(hass: HomeAssistant, order) -> None:
+    """Replay finding: a task started within two minutes of the previous one does not inherit its lock."""
+    storage = await _setup_x50(hass)
+    locked = LOCKED + ("select.saubi_cleaning_mode",)
+    for run in range(2):
+        await _set(hass, "sensor.saubi_cleaned_area", "5")
+        before = (await _tank(storage))["used_ml"]
+        await _start(hass, order, locked)
+        for area in ("0", "1", "3", "5"):
+            await _set(hass, "sensor.saubi_cleaned_area", area)
+        await _set(hass, VACUUM, "docked")
+        await _set(hass, "sensor.saubi_state", "charging")
+        for entity_id in locked:
+            await _set(hass, entity_id, IDLE[entity_id][1])
+        await _set(hass, "sensor.saubi_state", "charging_completed")
+        state = await storage.async_get_state()
+        tank = state["tank_states"][VACUUM]
+        assert not tank.get("accounting_incomplete"), (run, tank.get("last_accounting_interruption"))
+        assert tank["used_ml"] - before == pytest.approx(50) and _known(hass, state)
+        assert not (tank.get("dreame_locked_settings") or {}).get("pending")

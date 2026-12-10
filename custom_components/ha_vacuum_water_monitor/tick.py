@@ -690,15 +690,23 @@ def _tick_device_pass(
                         or curr_dock_status in DOCK_WASH_STATES)
     if dreame and cache.get("started_ts"):
         if curr_status in end_states and not active_task and not prerun_phase:
-            cache.setdefault("ended_ts", now_ts)
+            if cache.get("ended_ts") and not cache.get("pending"):
+                # Every control read through the lock was read again after
+                # it: the task is closed, and the next lock is a new task.
+                cache.pop("started_ts", None)
+                cache.pop("ended_ts", None)
+            else:
+                cache.setdefault("ended_ts", now_ts)
         elif active_task and cache.get("ended_ts"):
             # A second task cannot inherit the first task's locked controls.
             lock_failed = bool(cache.get("pending"))
-            cache = {"scope": scope, "values": {}, "times": {}}
+            cache = {"scope": scope, "values": {}, "times": {},
+                     "dock_unavailable": cache.get("dock_unavailable") or {}}
             cached_values, cache_times = cache["values"], cache["times"]
         if cache.get("ended_ts") and now_ts - cache["ended_ts"] > 120_000:
             lock_failed = bool(cache.get("pending"))
-            cache = {"scope": scope, "values": {}, "times": {}}
+            cache = {"scope": scope, "values": {}, "times": {},
+                     "dock_unavailable": cache.get("dock_unavailable") or {}}
             cached_values, cache_times = cache["values"], cache["times"]
     settled_ts = _positive_number(cache.get("settled_ts"))
     if dreame and (active_task or (prerun_phase and settled_ts is not None
@@ -763,7 +771,10 @@ def _tick_device_pass(
                     locked_cleaning_mode = True
                 pending.setdefault(key, deepcopy(previous))
                 cache_times[key] = now_ts
-            elif not (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable" and settled_dock):
+            elif not (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
+                      and (settled_dock or (not active_task and vac_state in docked_states))):
+                # (At the dock the lock may begin before the task: keep the
+                # reading; it is used only while fresh and verified at unlock.)
                 # No carry-forward after a missing/unknown entity or unlocked
                 # unavailable control; require a fresh observation next time.
                 if key in pending:
@@ -776,8 +787,11 @@ def _tick_device_pass(
             hidden = dock_unavailable.get(key)
             if not unavailable_now or value is not None:
                 dock_unavailable.pop(key, None)
-            elif settled_dock:
-                # A lockable control keeps its cached reading for a lock that
+            elif settled_dock or (not active_task and not cache.get("started_ts")
+                                  and vac_state in docked_states):
+                # Unavailable at the dock between tasks (settled or not: the
+                # station may be drying, the area counter may move). A
+                # lockable control keeps its cached reading for a lock that
                 # starts right after this; once that reading is too old the
                 # control counts as hidden before the task.
                 dock_unavailable[key] = {"source": item["source"], "ts": now_ts}
@@ -786,7 +800,7 @@ def _tick_device_pass(
                   and 0 <= now_ts - (hidden.get("ts") or 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
                 hidden_before_task.add(key)
                 hidden["ts"] = now_ts
-            else:
+            elif not isinstance(hidden, dict) or hidden.get("source") != item["source"]:
                 dock_unavailable.pop(key, None)
         if role == "cleaning_mode_entity":
             cleaning_mode = item["value"]
@@ -822,6 +836,8 @@ def _tick_device_pass(
             state["dreame_lock_unverified_reset"] = state.get("last_reset_ts") or 0
         elif settled_dock:
             cache.pop("started_ts", None)
+            if not cache.get("pending"):
+                cache.pop("ended_ts", None)  # the previous task is closed
             cache["settled_ts"] = now_ts
         state["dreame_locked_settings"] = cache
     else:
