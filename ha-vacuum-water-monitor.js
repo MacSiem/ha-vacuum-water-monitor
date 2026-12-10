@@ -16304,7 +16304,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       lastSessionHtml = `<div class="session-row">
         <div class="session-date">${label} <span class="session-time">${this._formatUi().clock(endDate.getTime())}</span></div>
         <div class="session-stats">
-          ${data.areaCleaned ? `<span class="session-stat">\uD83D\uDDFA\uFE0F ${data.areaCleaned != null ? this._formatUi().number(Number(data.areaCleaned), {maximumFractionDigits:0}) : '--'} m\u00B2</span>` : ''}
+          ${data.areaCleaned ? `<span class="session-stat">\uD83D\uDDFA\uFE0F ${data.areaCleaned != null ? this._formatUi().number(Number(data.areaCleaned), {maximumFractionDigits:0}) : '--'}\u00A0m\u00B2</span>` : ''}
           ${data.durationSec ? `<span class="session-stat">\u23F1\uFE0F ${this._formatDuration(data.durationSec)}</span>` : ''}
         </div>
       </div>`;
@@ -16319,9 +16319,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       return `<div class="session-row">
         <div class="session-date">${label} <span class="session-time">${this._formatUi().clock(d.getTime())}</span></div>
         <div class="session-stats">
-          ${area !== null ? `<span class="session-stat">\uD83D\uDDFA\uFE0F ${this._formatUi().number(area)} m\u00B2</span>` : ''}
-          ${water !== null ? `<span class="session-stat" title="${s.evidence === 'labeled_estimate' ? this._waterText('Labelled estimate') : s.type === 'automatic' ? this._waterText('Recorded') : (this._lang==='pl'?'Wpis ręczny':'Manual entry')}">\uD83D\uDCA7 ${s.evidence === 'labeled_estimate' ? '~' : ''}${_esc(this._formatMl(water))}</span>` : ''}
-          ${s.duration ? `<span class="session-stat">\u23F1\uFE0F ${_esc(Number.isFinite(Number(s.duration)) ? this._formatUi().number(Number(s.duration))+' min' : s.duration)}</span>` : ''}
+          ${area !== null ? `<span class="session-stat">\uD83D\uDDFA\uFE0F ${this._formatUi().number(area)}\u00A0m\u00B2</span>` : ''}
+          ${water !== null ? `<span class="session-stat" title="${s.evidence === 'labeled_estimate' ? this._waterText('Labelled estimate') : s.type === 'automatic' ? this._waterText('Recorded') : (this._lang==='pl'?'Wpis ręczny':'Manual entry')}">\uD83D\uDCA7 ${s.evidence === 'labeled_estimate' ? '~' : ''}${_esc(this._formatMl(water).replace(/ (?=ml$)/, '\u00A0'))}</span>` : ''}
+          ${s.duration ? `<span class="session-stat">\u23F1\uFE0F ${_esc(Number.isFinite(Number(s.duration)) ? this._formatUi().number(Number(s.duration))+'\u00A0min' : s.duration)}</span>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -17784,7 +17784,7 @@ target:
         .session-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--bento-border); font-size: 12px; }
         .session-date { color: var(--bento-text-secondary); font-weight: 500; }
         .session-time { color: var(--bento-text-muted); font-size: 11px; }
-        .session-stats { display: flex; gap: 8px; }
+        .session-stats { display: flex; gap: 8px; flex-wrap: wrap; }
         .session-stat { background: var(--bento-primary-light); border-radius: 10px; padding: 2px 8px; font-size: 11px; color: var(--bento-text-secondary); }
         /* Stats */
         .stats-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; border-bottom: 1px solid var(--bento-border); }
@@ -17886,7 +17886,7 @@ target:
 [id^="vwm-settings-"] { scroll-margin:12px; min-width:0; overflow-wrap:break-word; margin-bottom:24px; }
 [id^="vwm-settings-"] h3 { font-size:16px; margin:12px 0; }
 input, select, textarea { max-width:100%; min-width:0; }
-@container (max-width:520px) { .add-maint-form > .maint-input:first-child { flex:1 1 100%; max-width:none; } .add-maint-form > .maint-days, .add-maint-form > .maint-icon { flex:1 1 7rem; max-width:none; } .diagnostics-grid { grid-template-columns:minmax(0,1fr); gap:3px; } .diagnostics-value { margin-bottom:7px; } #vwm-custom-form, #vwm-custom-modes { grid-template-columns:1fr !important; } [id^="vwm-settings-"] [style*="grid-template-columns"] { grid-template-columns:1fr !important; } }
+@container (max-width:520px) { .add-maint-form > .maint-input:first-child { flex:1 1 100%; max-width:none; } .add-maint-form > .maint-days, .add-maint-form > .maint-icon { flex:1 1 8.5rem; max-width:none; } .diagnostics-grid { grid-template-columns:minmax(0,1fr); gap:3px; } .diagnostics-value { margin-bottom:7px; } #vwm-custom-form, #vwm-custom-modes { grid-template-columns:1fr !important; } [id^="vwm-settings-"] [style*="grid-template-columns"] { grid-template-columns:1fr !important; } }
 
 /* Bound tokens are checked in CI; native QA checks the consumed result. */
 .card .tab-nav .tab-btn { font-size:14px !important; white-space:normal !important; line-height:1.2; }

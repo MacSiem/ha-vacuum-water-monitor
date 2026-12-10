@@ -29,7 +29,7 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - A task started within a minute of pressing Refilled keeps the full tank; the area left over from the previous run is not counted as used water.
 - The Automatic option shows which signals were detected, and the water card tells a tank status, a measured volume and an estimate apart.
 - When the integration and a Dashboard (HACS plugin) download of the card are both installed, exactly one copy loads, the newer one, including pre-release versions.
-- On phones the Add maintenance item and Log manual session forms give each field room instead of cutting the placeholders. Diagnostics name roller mops and show a repeated explanation only once.
+- On phones the Add maintenance item and Log manual session forms give each field room instead of cutting the placeholders. Logged session values keep the number and its unit on one line. Diagnostics name roller mops and show a repeated explanation only once.
 - Includes 5.14.2 to 5.14.4: word-only wrapping on phones, loading beside a manual sidebar panel, moving from the card to the integration with nothing to do.
 
 ## 5.15.0-beta.6 (2026-12-10)

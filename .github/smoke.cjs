@@ -763,7 +763,8 @@ async function smokeHistoryAccessibleNames(target) {
       el._lastHtml = ''; el._render();
       const recorded = el.shadowRoot.querySelector(`[title="${language === 'pl' ? 'Wpis ręczny' : 'Manual entry'}"]`);
       const estimated = el.shadowRoot.querySelector(`[title="${language === 'pl' ? 'Oznaczony szacunek' : 'Labelled estimate'}"]`);
-      if (!recorded?.textContent.includes((language==='pl'?'0,4':'0.4')+' ml') || !estimated?.textContent.includes((language==='pl'?'~0,8':'~0.8')+' ml')) {
+      // The number and its unit are joined by a no-break space so they stay on one line.
+      if (!recorded?.textContent.includes((language==='pl'?'0,4':'0.4')+'\u00A0ml') || !estimated?.textContent.includes((language==='pl'?'~0,8':'~0.8')+'\u00A0ml')) {
         throw new Error(`${language}: history provenance or fractional volume lost; recorded=${recorded?.textContent} estimated=${estimated?.textContent}`);
       }
       const holder = window.document.createElement('div');
