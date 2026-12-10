@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import logging
 from datetime import timedelta
 from pathlib import Path
@@ -56,7 +57,7 @@ from .robots import (
     async_schedule_issue_sync,
 )
 from .storage import VacuumWaterStorage
-from .tick import async_tick_water_state
+from .tick import _only_tick_timestamp_changed, async_tick_water_state
 from .websocket_api import _notify_store_updated, async_register_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -472,6 +473,15 @@ async def _async_notify_first_setup(hass: HomeAssistant, storage: VacuumWaterSto
         _LOGGER.warning("Could not remember the standalone introduction")
 
 
+def _card_view(state: dict[str, Any]) -> dict[str, Any]:
+    """A robot's state without the heartbeat's own read times, which no card shows."""
+    lock = state.get("dreame_locked_settings")
+    if not isinstance(lock, dict):
+        return state
+    return {**state, "dreame_locked_settings": {
+        key: value for key, value in lock.items() if key not in {"times", "settled_ts"}}}
+
+
 def _async_start_tick(
     hass: HomeAssistant, storage: VacuumWaterStorage, entry_id: str
 ) -> None:
@@ -481,6 +491,9 @@ def _async_start_tick(
         return
     subscription: dict[str, Any] = {"unsub": None}
     external_entities: set[str] = set()
+    # What the cards were last told about each robot. A heartbeat pass that
+    # only moved its own timestamp does not make every open card reload.
+    announced: dict[str, dict[str, Any]] = {}
 
     def _publish(changed: dict[str, Any]) -> None:
         if changed:
@@ -489,7 +502,13 @@ def _async_start_tick(
                 signal_vacuum_water_updated(entry_id),
                 {"tank_states": changed},
             )
-            hass.bus.async_fire(EVENT_STATE_CHANGED, {"state_changed": True})
+            moved = [vacuum for vacuum, state in changed.items()
+                     if vacuum not in announced or not _only_tick_timestamp_changed(
+                         _card_view(announced[vacuum]), _card_view(state))]
+            for vacuum, state in changed.items():
+                announced[vacuum] = deepcopy(state)
+            if moved:
+                hass.bus.async_fire(EVENT_STATE_CHANGED, {"state_changed": True})
             async_schedule_issue_sync(hass, ISSUE_SYNC_TICK_DELAY_SECONDS)
 
     @callback
