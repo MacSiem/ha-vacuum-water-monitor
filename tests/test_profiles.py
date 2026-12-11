@@ -260,3 +260,22 @@ class SarosTankTests(unittest.TestCase):
         self.assertEqual(record["tracked_reservoir"], "dock_clean")
         self.assertEqual(record["tracked_capacity_ml"], 4000)
         self.assertEqual(record["reservoirs_ml"]["dock_dirty"], 3000)
+
+
+class QrevoCurv2FlowTankTests(unittest.TestCase):
+    def test_a245_declares_the_4l_dock_clean_tank(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / "custom_components/ha_vacuum_water_monitor/model_profiles.json").read_text())
+        record = data["profiles"]["roborock_qrevo_curv_2_flow"]
+        self.assertEqual(record["tracked_reservoir"], "dock_clean")
+        self.assertEqual(record["tracked_capacity_ml"], 4000)
+        self.assertEqual(record["verification_status"], "capacity_verified")
+        self.assertTrue(any("qrevo-curv-2-flow-faq" in item["url"] and item.get("retrieval_status") == "read"
+                            and item["last_verified"] == "2026-12-11" for item in record["provenance"]))
+
+    def test_no_roborock_profile_leaves_a_known_dock_tank_untracked(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / "custom_components/ha_vacuum_water_monitor/model_profiles.json").read_text())
+        for key, record in data["profiles"].items():
+            if record["manufacturer"] == "Roborock" and record["reservoirs_ml"]["dock_clean"]:
+                with self.subTest(key=key):
+                    self.assertEqual(record["tracked_reservoir"], "dock_clean")
+                    self.assertEqual(record["tracked_capacity_ml"], record["reservoirs_ml"]["dock_clean"])

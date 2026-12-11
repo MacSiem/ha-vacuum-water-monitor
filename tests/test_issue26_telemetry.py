@@ -3,7 +3,7 @@ from test_beta_runtime_path import _Hass, _S, discovery, effective, tick, sc
 from vwmruntimepkg.health import robot_health
 
 
-def test_discovery_and_tick_without_measurements_or_buttons_as_completion():
+def test_discovery_and_tick_with_labelled_prior_and_no_buttons_as_completion():
     roles={'sensor.area':'stats_area','sensor.time':'stats_time','number.water_flow_level':'water_amount',
            'select.mode':'work_mode','number.passes':'clean_count','binary_sensor.mop':'water_mop_attached',
            'sensor.station':'station_state','button.wash':'station_action'}
@@ -20,29 +20,35 @@ def test_discovery_and_tick_without_measurements_or_buttons_as_completion():
         assert device.get(key)==entity
     assert not device.get('wash_completed_sensor')
     values={'vacuum.test':_S('cleaning'), 'sensor.area':_S('0',{'unit_of_measurement':'m²'}),
-            'sensor.time':_S('0',{'unit_of_measurement':'min'}), 'number.water_flow_level':_S('23'),
+            'sensor.time':_S('0',{'unit_of_measurement':'min'}),
+            # Range as reported in issue 26 (min 0, max 50): 23 is the middle band.
+            'number.water_flow_level':_S('23',{'min':0,'max':50}),
             'select.mode':_S('mop'), 'number.passes':_S('1'), 'binary_sensor.mop':_S('on'),
             'sensor.station':_S('idle'), 'button.wash':_S('unknown')}
     def step(state,ts,**changes):
         for key,value in changes.items():
             if key=='sensor.area': values[key]=_S(str(value),{'unit_of_measurement':'m²'})
             elif key=='sensor.time': values[key]=_S(str(value),{'unit_of_measurement':'min'})
+            elif key=='number.water_flow_level': values[key]=_S(str(value),{'min':0,'max':50})
             else: values[key]=_S(str(value))
         return tick.tick_device(_Hass(values),device,state,now_ts=ts)[0]
     state=step({"used_ml":0},60000)
     assert state.get('session_start_ts')
     state=step(state,120000,**{'sensor.area':3,'sensor.time':2})
-    assert state['last_area']==3 and state['used_ml']==0
-    assert state['missing_usage_rate_reason']=='missing_area_rate'
-    assert sc.estimate_water_state(device,state,{})['remaining_ml'] is None
+    # Labelled roller prior: 3 m² x 10 ml/m² x medium band (1.0).
+    assert device['estimate_basis']=='class_prior'
+    assert state['last_area']==3 and state['used_ml']==30
+    assert state.get('missing_usage_rate_reason') is None
     assert not state.get('split_session_observation',{}).get('valid')
     state=step(state,150000,**{'vacuum.test':'docked','sensor.station':'emptying_dustbin'})
-    assert not state.get('wash_sequence_active') and state['used_ml']==0
+    assert not state.get('wash_sequence_active') and state['used_ml']==30
     state=step(state,180000,**{'sensor.station':'washing_mop'})
-    assert state['wash_sequence_active'] and state['used_ml']==0
+    # The station-reported wash is charged once at the labelled roller dose.
+    assert state['wash_sequence_active'] and state['used_ml']==230
     assert not state.get('verified_wash_active')
     state=step(state,240000,**{'sensor.station':'drying_mop','button.wash':'pressed'})
-    assert state['used_ml']==0 and not state.get('last_wash_charged_ml')
+    # Drying and a pressed button are not a second wash.
+    assert state['used_ml']==230 and state.get('last_wash_charged_ml')==200
     report=robot_health(device,device,state,sc.estimate_water_state(device,state,{}))
     checks={x['id'] for x in report['checks']}
     assert {'split_wash_completion_missing','split_water_measurement_missing'} <= checks
@@ -108,3 +114,18 @@ def test_ecovacs_sequential_mode_cannot_prove_floor_phase_or_full_tank():
     wash, _ = tick.tick_device(_Hass(values), wash_device, wash, now_ts=180_000)
     assert wash['last_wash_charged_ml'] == 150
     assert wash['used_ml'] == 150
+
+
+def test_flow_level_without_a_published_range_is_not_guessed():
+    entries=[{'entity_id':'vacuum.t','platform':'ecovacs','device_id':'d','unique_id':'vac'},
+             {'entity_id':'sensor.area','platform':'ecovacs','device_id':'d','unique_id':'a','translation_key':'stats_area'},
+             {'entity_id':'number.flow','platform':'ecovacs','device_id':'d','unique_id':'f','translation_key':'water_amount'},
+             {'entity_id':'select.mode','platform':'ecovacs','device_id':'d','unique_id':'m','translation_key':'work_mode'}]
+    device=effective({},discovery.discover_descriptors(entries,[{'id':'d','manufacturer':'Ecovacs','model_id':'k2iwaq'}],{})[0])
+    values={'vacuum.t':_S('cleaning'),'sensor.area':_S('0',{'unit_of_measurement':'m²'}),
+            'number.flow':_S('23'),'select.mode':_S('mop')}
+    state=tick.tick_device(_Hass(values),device,{"used_ml":0},now_ts=60000)[0]
+    values['sensor.area']=_S('3',{'unit_of_measurement':'m²'})
+    state=tick.tick_device(_Hass(values),device,state,now_ts=120000)[0]
+    assert state['used_ml']==0
+    assert state['missing_usage_rate_reason']=='missing_intensity_factor'

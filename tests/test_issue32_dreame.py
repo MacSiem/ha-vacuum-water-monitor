@@ -23,8 +23,11 @@ class Issue32Tests(unittest.TestCase):
             cfg = effective({}, d)
             self.assertEqual(cfg['tracked_capacity_ml'], 4500)
             self.assertIsNone(cfg['reservoirs_ml']['robot_clean'])
-            self.assertFalse(cfg.get('usage_ml_per_m2'))
-            self.assertIsNone(cfg.get('wash_volume_ml'))
+            # Out of the box: the labelled rotating-pad class prior.
+            self.assertEqual(cfg['estimate_basis'], 'class_prior')
+            self.assertEqual(cfg['uncertainty_percent'], 50)
+            self.assertEqual(cfg['usage_ml_per_m2']['default'], 7)
+            self.assertEqual(cfg['wash_volume_ml'], 120)
         self.assertEqual(found['vacuum.matter']['possible_duplicate_of'], 'vacuum.native')
         linked = sc.build_vacuum_devices({'robot_links': {'vacuum.matter': 'vacuum.native'}}, {}, list(found.values()))
         self.assertEqual([d['vacuum_entity'] for d in linked], ['vacuum.native'])
@@ -72,6 +75,29 @@ class Issue32Tests(unittest.TestCase):
         self.assertEqual(len(distinct), 2)
 
     def test_identifiers_are_scoped_and_exact(self):
-        for manufacturer, model in [('Dreame', 'R2538Z (99)'), ('Dreame', 'dreame.vacuum.r2538a'), ('Other', 'dreame.vacuum.r2538z'), ('Other', 'R2538Z (98)')]:
+        for manufacturer, model in [('Dreame', 'R2538Z (99)'), ('Dreame', 'dreame.vacuum.r2538b'), ('Other', 'dreame.vacuum.r2538z'), ('Other', 'R2538Z (98)')]:
             d = discovery.discover_descriptors([{'entity_id': 'vacuum.other', 'device_id': 'd'}], [{'id': 'd', 'manufacturer': manufacturer, 'model': model}], {})[0]
             self.assertIsNone(d['profile_key'])
+
+class Issue32FamilyAliasTests(unittest.TestCase):
+    """Upstream dreame_vacuum names these IDs X50 Ultra / X50 Ultra Complete."""
+
+    SAME = ("r24896", "r2489a", "r2489z", "r9538a", "r9538u", "r2532a", "r2532z",
+            "r2538a", "r50485", "r5048h", "r9446a", "r9446k")
+    OTHER = ("r2489", "r9471", "r9486", "r2505", "r2581", "r94345", "r9434", "r5049", "r2515",
+             "r2518", "r2518a", "r2518f", "r2501", "r2501l", "r2501p", "r2527", "r9508b", "r9455")
+
+    def resolve(self, suffix):
+        return discovery.discover_descriptors(
+            [{'entity_id': 'vacuum.x', 'platform': 'dreame_vacuum', 'device_id': 'd'}],
+            [{'id': 'd', 'manufacturer': 'Dreametech™', 'model': 'dreame.vacuum.' + suffix}], {})[0]['profile_key']
+
+    def test_regional_x50_ultra_ids_resolve(self):
+        for suffix in self.SAME:
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.resolve(suffix), 'dreame_x50_ultra')
+
+    def test_other_x50_products_are_not_claimed(self):
+        for suffix in self.OTHER:
+            with self.subTest(suffix=suffix):
+                self.assertNotEqual(self.resolve(suffix), 'dreame_x50_ultra')

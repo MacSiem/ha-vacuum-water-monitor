@@ -416,6 +416,7 @@ const VWM_WATER_TEXT_PL = {
   "Independent review measurement. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Niezależny pomiar w recenzji. Nieznane pojemności pozostają nieznane. Skala zużycia uczy się na kompletnych cyklach od dolania do pełna do rozpoznanego opróżnienia.",
   "Transferred from a closely related model. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Szacunek na podstawie podobnego modelu. Nieznane pojemności pozostają nieznane. Skala zużycia uczy się na kompletnych cyklach od dolania do pełna do rozpoznanego opróżnienia.",
   "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Szacunek dla tego systemu mopowania; kalibracja podczas zwykłego używania. Nieznane pojemności pozostają nieznane. Skala zużycia uczy się na kompletnych cyklach od dolania do pełna do rozpoznanego opróżnienia.",
+  "Typical for this mop system (labelled estimate). No verified automatic empty-tank signal: confirm refills with Refilled and press \u201cThe tank is empty now\u201d when it runs dry, so the estimate calibrates; or enter your measured rate.": "Szacunek dla tego systemu mopowania. Brak zweryfikowanego automatycznego sygnału pustego zbiornika: potwierdzaj dolanie przyciskiem Dolane, a gdy zbiornik się opróżni, naciśnij \u201eZbiornik jest teraz pusty\u201d, aby szacunek się skalibrował; możesz też wpisać zmierzone zużycie.",
   "Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Nieznane pojemności pozostają nieznane. Skala zużycia uczy się na kompletnych cyklach od dolania do pełna do rozpoznanego opróżnienia.",
   "Model not recognised: set the tank capacity to enable percentages.": "Model nie został rozpoznany: ustaw pojemność śledzonego zbiornika, aby włączyć procentowy bilans.",
   "roller": "wałek",
@@ -3008,8 +3009,8 @@ const CALIBRATION_DATA = {
       "profile_key": "dreame_x50_ultra",
       "profile_source": "locked_override",
       "profile_confidence": "high",
-      "capability": "calibration_required",
-      "evidence": "not_published",
+      "capability": "automatic_estimate",
+      "evidence": "labeled_estimate",
       "sources": [
         "https://ae.dreametech.com/products/x40-ultra-rotary-mop-pads",
         "https://dv.tasshack.com/guide/more/supported-devices",
@@ -3027,8 +3028,9 @@ const CALIBRATION_DATA = {
         {
           "source_type": "integration_documentation",
           "url": "https://dv.tasshack.com/guide/more/supported-devices",
-          "claim": "Upstream lists dreame.vacuum.r2538z as X50 Ultra Complete; R2538Z (98), split into registry model R2538Z and model_id 98, is the Matter identity reported for the same robot in issue 32. Identity evidence only; no hardware or consumption claims.",
-          "last_verified": "2026-11-25"
+          "claim": "Upstream lists dreame.vacuum.r2538z as X50 Ultra Complete; R2538Z (98), split into registry model R2538Z and model_id 98, is the Matter identity reported for the same robot in issue 32. The same list names 26 further model IDs X50 Ultra (r24896, r24898, r2489 with a letter suffix, r9538*) and 16 further IDs X50 Ultra Complete (r2532*, r2538a, r5048*, r9446*); these regional variants are adopted as identity aliases of this profile. X50, X50 Pro, X50 Pro Ultra, X50 Master, X50 Plus, X50s and the Enhanced, Tracked and Ultra-Thin embedded editions are different products and are not mapped. Identity evidence only; regional hardware equivalence stays unverified and no consumption claims are made.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         },
         {
           "source_type": "manufacturer_spec",
@@ -3054,26 +3056,48 @@ const CALIBRATION_DATA = {
         "robot_dirty": null,
         "detergent": null
       },
-      "usage_ml_per_m2": {},
+      "usage_ml_per_m2": {
+        "fast": 5,
+        "standard": 7,
+        "deep": 10,
+        "deep_plus": 12,
+        "default": 7
+      },
       "usage_ml_per_active_minute": {},
-      "wash_volume_ml": null,
-      "accounting_evidence": "not_published",
-      "uncertainty_percent": null,
-      "rate_signal": null,
+      "wash_volume_ml": 120,
+      "accounting_evidence": "labeled_estimate",
+      "uncertainty_percent": 50,
+      "rate_signal": "mop_mode",
       "time_accounting_evidence": "not_published",
       "estimated_m2_per_active_minute": null,
       "mop_system": "rotating_pads",
-      "estimate_basis": null,
+      "estimate_basis": "class_prior",
       "water_anchor_reservoir": "dock_clean",
       "water_anchor_reservoir_inferred": true,
       "refill_on_clear": true,
-      "refill_on_clear_inferred": true
+      "refill_on_clear_inferred": true,
+      "intensity_factor": {
+        "low": 0.7,
+        "medium": 1.0,
+        "high": 1.3,
+        "extreme": 1.5,
+        "default": 1.0
+      },
+      "calibration_scope": "floor_only",
+      "estimate_sources": [
+        "Engineering class_prior for rotating_pads: based on owner-device accounting and structural assumptions; not a measurement for this model."
+      ]
     },
-    "estimate_basis": null,
-    "estimate_label": null,
-    "uncertainty_percent": null,
-    "water_per_m2": {},
-    "mop_wash_ml": null,
+    "estimate_basis": "class_prior",
+    "estimate_label": "Typical for this mop system; calibrates automatically",
+    "uncertainty_percent": 50,
+    "water_per_m2": {
+      "fast": 5,
+      "standard": 7,
+      "deep": 10,
+      "deep_plus": 12
+    },
+    "mop_wash_ml": 120,
     "source_urls": [
       "https://ae.dreametech.com/products/x40-ultra-rotary-mop-pads",
       "https://dv.tasshack.com/guide/more/supported-devices",
@@ -3081,7 +3105,7 @@ const CALIBRATION_DATA = {
       "https://github.com/Tasshack/dreame-vacuum/blob/master/docs/entities.md"
     ],
     "data_quality": "capacity_verified",
-    "notes": "Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
+    "notes": "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
   },
   "dreame_z10_pro": {
     "label": "Dreame Z10 Pro",
@@ -3391,8 +3415,8 @@ const CALIBRATION_DATA = {
       "profile_key": "ecovacs_deebot_t90_pro_omni",
       "profile_source": "locked_override",
       "profile_confidence": "high",
-      "capability": "calibration_required",
-      "evidence": "not_published",
+      "capability": "automatic_estimate",
+      "evidence": "labeled_estimate",
       "sources": [
         "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26",
         "https://www.ecovacs.com/au/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni",
@@ -3438,22 +3462,44 @@ const CALIBRATION_DATA = {
         "robot_dirty": null,
         "detergent": null
       },
-      "usage_ml_per_m2": {},
+      "usage_ml_per_m2": {
+        "fast": 7,
+        "standard": 10,
+        "deep": 13,
+        "deep_plus": 15,
+        "default": 10
+      },
       "usage_ml_per_active_minute": {},
-      "wash_volume_ml": null,
-      "accounting_evidence": "not_published",
-      "uncertainty_percent": null,
-      "rate_signal": null,
+      "wash_volume_ml": 200,
+      "accounting_evidence": "labeled_estimate",
+      "uncertainty_percent": 50,
+      "rate_signal": "mop_mode",
       "time_accounting_evidence": "not_published",
       "estimated_m2_per_active_minute": null,
       "mop_system": "roller",
-      "estimate_basis": null
+      "estimate_basis": "class_prior",
+      "intensity_factor": {
+        "low": 0.7,
+        "medium": 1.0,
+        "high": 1.3,
+        "extreme": 1.5,
+        "default": 1.0
+      },
+      "calibration_scope": "floor_only",
+      "estimate_sources": [
+        "Engineering class_prior for roller: based on owner-device accounting and structural assumptions; not a measurement for this model."
+      ]
     },
-    "estimate_basis": null,
-    "estimate_label": null,
-    "uncertainty_percent": null,
-    "water_per_m2": {},
-    "mop_wash_ml": null,
+    "estimate_basis": "class_prior",
+    "estimate_label": "Typical for this mop system; calibrates automatically",
+    "uncertainty_percent": 50,
+    "water_per_m2": {
+      "fast": 7,
+      "standard": 10,
+      "deep": 13,
+      "deep_plus": 15
+    },
+    "mop_wash_ml": 200,
     "source_urls": [
       "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26",
       "https://www.ecovacs.com/au/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni",
@@ -3461,7 +3507,7 @@ const CALIBRATION_DATA = {
       "https://www.ecovacs.com/ca/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni"
     ],
     "data_quality": "capacity_verified",
-    "notes": "No verified automatic empty-tank signal; confirm refills manually and configure a measured consumption rate."
+    "notes": "Typical for this mop system (labelled estimate). No verified automatic empty-tank signal: confirm refills with Refilled and press “The tank is empty now” when it runs dry, so the estimate calibrates; or enter your measured rate."
   },
   "ecovacs_deebot_t50_pro_omni": {
     "label": "Ecovacs ECOVACS DEEBOT T50 PRO OMNI",
@@ -7106,8 +7152,9 @@ const CALIBRATION_DATA = {
         {
           "source_type": "manufacturer_documentation",
           "url": "https://kr.roborock.com/blogs/roborock-kr/qrevo-curv-2-flow-faq",
-          "claim": "Manufacturer FAQ publishes an approximately 4 L clean-water tank (adopted in 5.4.0).",
-          "last_verified": "2026-09-15"
+          "claim": "Manufacturer FAQ (Q1) publishes an approximately 4 L station clean-water tank; the tracked reservoir is the dock clean tank at 4000 ml. Corroborated by the Notebookcheck specification table (4 l clean / 3 l dirty). No robot onboard capacity or consumption rate adopted.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         },
         {
           "source_type": "manufacturer_documentation",
@@ -7183,7 +7230,7 @@ const CALIBRATION_DATA = {
       "https://help.roborock.com/ca/product/qrevo-curv-2-flow-message?category=troubleshooting-1-1-1",
       "https://github.com/Python-roborock/local_roborock_server/blob/main/docs/tested_vacuums.md"
     ],
-    "data_quality": "researched",
+    "data_quality": "capacity_verified",
     "notes": "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
   },
   "roborock_qrevo_curv_2_pro": {

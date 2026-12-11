@@ -37,6 +37,22 @@ def _display_rates(rates):
     return {"any mode": rates["default"]} if "default" in rates else {}
 
 
+NO_ANCHOR_ESTIMATE_NOTE = (
+    "Typical for this mop system (labelled estimate). No verified automatic empty-tank signal: "
+    "confirm refills with Refilled and press \u201cThe tank is empty now\u201d when it runs dry, so the "
+    "estimate calibrates; or enter your measured rate.")
+
+
+def _notes(basis, inferred_anchor):
+    """Card note; an estimate without an automatic empty signal says how it calibrates."""
+    if not inferred_anchor:
+        if basis:
+            return NO_ANCHOR_ESTIMATE_NOTE
+        return "No verified automatic empty-tank signal; confirm refills manually and configure a measured consumption rate."
+    return ((BASIS_LABELS[basis] + ". ") if basis else "") + (
+        "Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.")
+
+
 def build_client_catalog():
     catalog = json.loads((PKG / "model_profiles.json").read_text())["profiles"]
     client = {}
@@ -65,10 +81,7 @@ def build_client_catalog():
             "mop_wash_ml": resolved.get("wash_volume_ml") if basis else None,
             "source_urls": [s["url"] for s in record["provenance"]],
             "data_quality": record["verification_status"],
-            "notes": (BASIS_LABELS.get(basis, "") + ". " if basis else "")
-            + ("No verified automatic empty-tank signal; confirm refills manually and configure a measured consumption rate."
-               if not record.get("allow_inferred_dock_anchor", True) else
-               "Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."),
+            "notes": _notes(basis, record.get("allow_inferred_dock_anchor", True)),
         }
     client["generic"] = {
         "label": "Unknown model", "tank_ml": None, "robot_tank_ml": None, "water_per_m2": {},

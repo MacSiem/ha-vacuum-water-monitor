@@ -3339,13 +3339,16 @@ def _rate_key_candidates(key: str) -> tuple[str, ...]:
     """Translate documented integration option tokens to model rate bands."""
     candidates = [key]
     groups = {
-        "low": {"low", "light", "mild", "slight", "min", "fast", "level_1", "standard_1"},
+        # Dreame mop_pad_humidity: slightly_dry < moist < wet (dreame_vacuum
+        # DreameVacuumMopPadHumidity 1/2/3).
+        "low": {"low", "light", "mild", "slight", "slightly_dry", "min", "fast", "level_1", "standard_1"},
         "medium": {
             "medium",
             "moderate",
             "balanced",
             "standard",
             "normal",
+            "moist",
             "level_2",
             "standard_2",
         },
@@ -3356,6 +3359,7 @@ def _rate_key_candidates(key: str) -> tuple[str, ...]:
             "deep",
             "max",
             "maximum",
+            "wet",
             "level_3",
             "standard_3",
         },

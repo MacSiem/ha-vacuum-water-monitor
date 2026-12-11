@@ -160,6 +160,8 @@ def start(robot, order, mode_too=True):
     return robot
 
 
+PREWASH_ORDERS = ("prewash_vacuum_docked", "dock_wash_reported_first", "prewash_then_selects",
+                  "prewash_vacuum_cleaning")
 ORDERS = ("vacuum_then_selects", "selects_then_vacuum", "same_update", "prewash_vacuum_docked",
           "dock_wash_reported_first", "prewash_then_selects", "prewash_vacuum_cleaning")
 
@@ -188,8 +190,11 @@ class Issue32TaskStartSequence(unittest.TestCase):
                     robot.clean()
                     self.assertTrue(robot.known, robot.reasons)
                     self.assertFalse(robot.state.get("accounting_incomplete", False))
-                    # 5 m² at the synthetic 10 ml/m² from the pre-run settings.
-                    self.assertEqual(robot.state["used_ml"], 50)
+                    # 5 m² at the synthetic 10 ml/m² from the pre-run settings,
+                    # plus the labelled rotating-pad wash dose (120 ml) for a
+                    # station pre-wash.
+                    prewash = order in PREWASH_ORDERS
+                    self.assertEqual(robot.state["used_ml"], 50 + (120 if prewash else 0))
                     context = robot.state["last_consumption_context"]
                     self.assertEqual(context["settings"]["cleaning_mode"], "sweeping_and_mopping")
                     self.assertEqual(context["observed_settings"]["cleangenius"]["value"], "routine_cleaning")
@@ -244,16 +249,33 @@ class Issue32TaskStartSequence(unittest.TestCase):
         robot.tick(select__saubi_cleangenius="deep_cleaning")
         self.assertIn("dreame_lock_failed_reset", robot.state)
 
-    def test_without_a_rate_the_x50_balance_still_needs_calibration(self):
-        # The X50 profile publishes no water-use rate. The lock keeps the
-        # settings, but mopping without a rate cannot keep the balance known.
-        robot = start(Robot(x50_device(rate=False)).refilled_at_dock(), "vacuum_then_selects")
+    def test_out_of_the_box_x50_keeps_a_labelled_estimate(self):
+        # No user rate: the X50 uses the labelled rotating-pad class prior
+        # (7 ml/m², 50 % uncertainty) through the CleanGenius lock.
+        dev = x50_device(rate=False)
+        self.assertEqual(dev["estimate_basis"], "class_prior")
+        self.assertEqual(dev["uncertainty_percent"], 50)
+        self.assertEqual(dev["mop_system"], "rotating_pads")
+        robot = start(Robot(dev).refilled_at_dock(), "vacuum_then_selects")
         self.assertTrue(robot.known)
-        self.assertNotIn("observed_setting_unavailable", robot.reasons)
         robot.clean()
-        self.assertFalse(robot.known)
-        self.assertEqual(robot.reasons, ["missing_area_rate"])
+        self.assertTrue(robot.known, robot.reasons)
+        self.assertNotIn("observed_setting_unavailable", robot.reasons)
+        self.assertNotIn("missing_area_rate", robot.reasons)
+        self.assertEqual(robot.state["used_ml"], 35)
+        water = sc.estimate_water_state(dev, robot.state, {})
+        self.assertEqual(water["remaining_ml"], 4500 - 35)
 
+    def test_dreame_mop_pad_humidity_maps_to_intensity_bands(self):
+        # dreame_vacuum mop_pad_humidity: slightly_dry < moist < wet.
+        for humidity, expected in (("slightly_dry", 24.5), ("moist", 35), ("wet", 45.5)):
+            with self.subTest(humidity=humidity):
+                robot = Robot(x50_device(rate=False))
+                robot.values["select.saubi_mop_pad_humidity"] = _S(humidity)
+                robot = start(robot.refilled_at_dock(), "vacuum_then_selects").clean()
+                self.assertTrue(robot.known, robot.reasons)
+                self.assertIsNone(robot.state.get("intensity_unmapped"))
+                self.assertAlmostEqual(robot.state["used_ml"], expected)
 
 if __name__ == "__main__":
     unittest.main()

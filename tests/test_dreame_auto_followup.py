@@ -41,8 +41,10 @@ def test_reported_registry_contract_and_upgrade_preserves_user_binding():
     assert 'dock_clean_water_sensor' not in signals
     device = effective({}, desc)
     assert device['mop_system'] == 'rotating_pads'
-    assert device['usage_ml_per_m2'] == {}
-    assert device.get('wash_volume_ml') is None
+    # Out of the box: the labelled rotating-pad class prior, not a measured rate.
+    assert device['estimate_basis'] == 'class_prior'
+    assert device['usage_ml_per_m2']['default'] == 7
+    assert device.get('wash_volume_ml') == 120
     settings = {'configured_devices':[{'vacuum_entity':'vacuum.saubi', 'area_sensor':'sensor.manual_area'}]}
     assert effective(settings, desc)['area_sensor'] == 'sensor.manual_area'
 
@@ -60,12 +62,14 @@ def test_unknown_and_vacuum_only_do_not_assert_mopping():
     for mode in ('unknown', 'unavailable', 'sweeping'):
         assert not tick._is_mop_active(mode, None, None, None, require_evidence=True)
 
-def test_report_runtime_has_no_unmeasured_consumption_or_automatic_refill():
+def test_report_runtime_charges_only_mopping_and_never_refills_from_tank_status():
     device = effective({}, descriptor())
     state = {'used_ml': 0, 'initialized': True, 'last_reset_ts': 0}
-    for index, (area, mode, tank) in enumerate([(0, 'mopping', 'installed'),
-            (5, 'mopping', 'low_water'), (10, 'unknown', 'not_installed'),
-            (15, 'sweeping', 'installed')]):
+    # Only the mopping interval is charged (5 m² x 7 ml/m² labelled prior);
+    # unknown and sweeping intervals add nothing, and the tank status never refills.
+    for index, (area, mode, tank, used) in enumerate([(0, 'mopping', 'installed', 0),
+            (5, 'mopping', 'low_water', 35), (10, 'unknown', 'not_installed', 35),
+            (15, 'sweeping', 'installed', 35)]):
         hass = _Hass({'vacuum.saubi': _S('cleaning'),
             'sensor.saubi_state': _S('cleaning'),
             'sensor.saubi_cleaned_area': _S(str(area), {'unit_of_measurement':'m²'}),
@@ -75,7 +79,7 @@ def test_report_runtime_has_no_unmeasured_consumption_or_automatic_refill():
             'select.saubi_mop_pad_humidity': _S('moist'),
             'sensor.saubi_clean_water_tank_status': _S(tank)})
         state, _ = tick.tick_device(hass, device, state, now_ts=10000000 + index * 60000)
-        assert state['used_ml'] == 0
+        assert state['used_ml'] == used
         assert not state.get('last_refill_ts')
     assert state.get('accounting_incomplete')
 
