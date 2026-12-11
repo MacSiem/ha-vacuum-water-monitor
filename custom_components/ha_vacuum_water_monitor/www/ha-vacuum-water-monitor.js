@@ -717,6 +717,7 @@ const VWM_WATER_TEXT_PL = {
   "Profile": "Profil",
   "Resolution": "Rozpoznanie",
   "Tracked reservoir": "Śledzony zbiornik",
+  "Not specified": "Nieokreślony",
   "Accounting": "Rozliczanie",
   "Active-time conversion": "Przelicznik czasu pracy",
   "Mop system": "System mopowania",
@@ -9795,11 +9796,11 @@ const CALIBRATION_DATA = {
   },
   "roborock_saros_10r": {
     "label": "Roborock Saros 10R",
-    "tank_ml": null,
-    "tracked_reservoir": null,
+    "tank_ml": 4000,
+    "tracked_reservoir": "dock_clean",
     "robot_tank_ml": null,
-    "dock_clean_tank_ml": null,
-    "dock_dirty_tank_ml": null,
+    "dock_clean_tank_ml": 4000,
+    "dock_dirty_tank_ml": 3000,
     "robot_clean_tank_ml": null,
     "robot_dirty_tank_ml": null,
     "detergent_tank_ml": null,
@@ -9812,7 +9813,8 @@ const CALIBRATION_DATA = {
       "evidence": "labeled_estimate",
       "sources": [
         "https://global.roborock.com/pages/roborock-saros-10r",
-        "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
+        "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+        "https://us.roborock.com/products/roborock-saros-10r"
       ],
       "provenance": [
         {
@@ -9828,13 +9830,20 @@ const CALIBRATION_DATA = {
           "claim": "The tested-vacuum inventory associates roborock.vacuum.a144 with Saros 10R, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
           "last_verified": "2026-12-09",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://us.roborock.com/products/roborock-saros-10r",
+          "claim": "Product specification table lists Clean Water Tank/Dirty Water Tank 4.0L/3.0L for Saros 10R (Saros 10: 4.0L/3.5L). Corroborated by TechRadar and BGR reviews (4 L clean, 3 L dirty). Robot onboard tank and detergent capacity not stated; no consumption rate adopted. The Refill and Drainage variant refills the dock clean tank from the water supply.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         }
       ],
-      "tracked_reservoir": null,
-      "tracked_capacity_ml": null,
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4000,
       "reservoirs_ml": {
-        "dock_clean": null,
-        "dock_dirty": null,
+        "dock_clean": 4000,
+        "dock_dirty": 3000,
         "robot_clean": null,
         "robot_dirty": null,
         "detergent": null
@@ -9855,6 +9864,10 @@ const CALIBRATION_DATA = {
       "estimated_m2_per_active_minute": null,
       "mop_system": "rotating_pads",
       "estimate_basis": "class_prior",
+      "water_anchor_reservoir": "dock_clean",
+      "water_anchor_reservoir_inferred": true,
+      "refill_on_clear": true,
+      "refill_on_clear_inferred": true,
       "intensity_factor": {
         "low": 0.7,
         "medium": 1.0,
@@ -9879,9 +9892,10 @@ const CALIBRATION_DATA = {
     "mop_wash_ml": 120,
     "source_urls": [
       "https://global.roborock.com/pages/roborock-saros-10r",
-      "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md"
+      "https://github.com/Python-roborock/local_roborock_server/blob/1f5ef8d1201ecff3cd787234f7557fd4002cb92a/docs/tested_vacuums.md",
+      "https://us.roborock.com/products/roborock-saros-10r"
     ],
-    "data_quality": "researched",
+    "data_quality": "capacity_verified",
     "notes": "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals."
   },
   "roborock_saros_20": {
@@ -15790,7 +15804,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.mopEvidenceRequired) rows.push(['Mop accounting gate', 'affirmative mop mode or attachment required']);
     if (data.profileKey) rows.push(['Profile', data.profileKey]);
     if (data.profileSource || data.profileConfidence) rows.push(['Resolution', [data.profileSource, data.profileConfidence].filter(Boolean).join(' / ')]);
-    if (data.trackedReservoir || data.totalMl) rows.push(['Tracked reservoir', `${this._waterText(data.trackedReservoir || 'unknown')}${data.totalMl ? ` (${this._formatMl(data.totalMl)})` : ''}`]);
+    if (data.trackedReservoir || data.totalMl) rows.push(['Tracked reservoir', `${this._waterText(data.trackedReservoir || 'Not specified')}${data.totalMl ? ` (${this._formatMl(data.totalMl)})` : ''}`]);
     for (const [key, value] of Object.entries(data.reservoirsMl || {})) {
       if (value != null) rows.push([key, this._formatMl(value)]);
     }
@@ -15882,7 +15896,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       'Profile': [pl ? 'Model' : 'Model', pl ? 'Profil dopasowany; identyfikator w szczegółach zgłoszenia' : 'Profile matched; identifier in reporting details'],
       'Consumption profile': [pl ? 'Profil zużycia' : 'Consumption profile', pl ? 'Profil wybrany; identyfikator w szczegółach zgłoszenia' : 'Profile selected; identifier in reporting details'],
       'Accounting': [pl ? 'Bilans wody' : 'Water accounting', codes([data.accountingSource,data.stateReason,data.accountingEvidence])],
-      'Tracked reservoir': [pl ? 'Śledzony zbiornik' : 'Tracked reservoir', `${code(data.trackedReservoir || 'unknown')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
+      'Tracked reservoir': [pl ? 'Śledzony zbiornik' : 'Tracked reservoir', `${data.trackedReservoir ? code(data.trackedReservoir) : text('Not specified')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
       'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', codes((data.lastAccountingInterruption?.reasons || [])) || code('unknown')],
       'Physical transfer balance': [pl ? 'Bilans przepływu wody' : 'Physical transfer balance', data.accountingV2?.status === 'known' ? text('Measured event stream') : code(data.accountingV2?.reason || 'unknown')],
       'Estimate basis': [text('Estimate basis'), text(VWM_BASIS_LABEL[data.estimateBasis] || 'Unknown')],

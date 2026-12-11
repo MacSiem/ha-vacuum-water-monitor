@@ -251,3 +251,12 @@ class ResearchedCapacityTests(unittest.TestCase):
                 self.assertTrue(any(item["last_verified"] == "2026-10-05"
                                     and item["retrieval_status"] == "read" for item in record["provenance"]))
 
+
+
+class SarosTankTests(unittest.TestCase):
+    def test_saros_10r_tracks_the_4l_dock_clean_tank(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / "custom_components/ha_vacuum_water_monitor/model_profiles.json").read_text())
+        record = data["profiles"]["roborock_saros_10r"]
+        self.assertEqual(record["tracked_reservoir"], "dock_clean")
+        self.assertEqual(record["tracked_capacity_ml"], 4000)
+        self.assertEqual(record["reservoirs_ml"]["dock_dirty"], 3000)

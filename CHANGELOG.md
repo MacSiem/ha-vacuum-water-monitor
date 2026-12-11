@@ -15,6 +15,8 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - The card shows when the dock is washing the mop, including the French Roborock status ("Lavage de la serpillère").
 - A brief loss of the area reading during cleaning keeps the balance when the counter resumes with continuous values and unchanged settings.
 - Saros 10R and S5 Max are recognised through the native Roborock integration (from 5.14.4).
+- Saros 10R tracks its 4 L dock clean-water tank out of the box (Roborock specification: 4.0 L clean, 3.0 L dirty).
+- Diagnostics show "Not specified" instead of "unknown" when a model profile does not name the tracked tank, so it is not read as an unknown water level (#40).
 
 **Ecovacs T90 Pro Omni (#26)**
 - In "mop after vacuum" mode the card no longer shows a false full tank. Home Assistant does not report which phase is running, so the level is shown as unknown; a mop wash confirmed by the station is still counted when a wash dose is known.

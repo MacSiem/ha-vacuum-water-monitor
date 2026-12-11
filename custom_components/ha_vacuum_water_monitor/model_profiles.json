@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
-  "dataset_version": "6.2.2",
-  "cutoff_date": "2026-12-09",
+  "dataset_version": "6.2.3",
+  "cutoff_date": "2026-12-11",
   "profiles": {
     "cecotec_conga_3290": {
       "identifiers": [
@@ -6778,14 +6778,14 @@
       ],
       "available_signals": [],
       "reservoirs_ml": {
-        "dock_clean": null,
-        "dock_dirty": null,
+        "dock_clean": 4000,
+        "dock_dirty": 3000,
         "robot_clean": null,
         "robot_dirty": null,
         "detergent": null
       },
-      "tracked_reservoir": null,
-      "tracked_capacity_ml": null,
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4000,
       "capability": "manual_only",
       "confidence": "low",
       "accounting": {
@@ -6809,22 +6809,27 @@
           "claim": "The tested-vacuum inventory associates roborock.vacuum.a144 with Saros 10R, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
           "last_verified": "2026-12-09",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://us.roborock.com/products/roborock-saros-10r",
+          "claim": "Product specification table lists Clean Water Tank/Dirty Water Tank 4.0L/3.0L for Saros 10R (Saros 10: 4.0L/3.5L). Corroborated by TechRadar and BGR reviews (4 L clean, 3 L dirty). Robot onboard tank and detergent capacity not stated; no consumption rate adopted. The Refill and Drainage variant refills the dock clean tank from the water supply.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         }
       ],
-      "last_verified": "2026-12-09",
+      "last_verified": "2026-12-11",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
         "Firmware-specific HA feature presence unverified",
         "All consumption rates and wash volumes unmeasured",
         "Reservoir null means unknown, not zero or absent",
-        "Unknown dock_clean capacity",
-        "Unknown dock_dirty capacity",
         "Unknown robot_clean capacity",
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched",
+      "verification_status": "capacity_verified",
       "mop_system": "rotating_pads"
     },
     "roborock_saros_20": {
