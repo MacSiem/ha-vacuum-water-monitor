@@ -13,7 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_extract_entity_ids
@@ -543,6 +543,14 @@ def _async_start_tick(
                 delay_save_seconds=EVENT_SAVE_DELAY_SECONDS if vacuums is not None else None,
                 on_devices=_rebind if vacuums is None else None,
             )
+        except OSError as err:
+            if hass.state is CoreState.stopping:
+                # Storage refuses writes it cannot confirm while Core stops; the
+                # next start reads the last confirmed state. Not an error.
+                _LOGGER.debug("Water state tick skipped while Home Assistant stops: %s", err)
+                return False
+            _LOGGER.exception("Water state tick failed: %s", err)
+            return False
         except Exception as err:  # noqa: BLE001
             _LOGGER.exception("Water state tick failed: %s", err)
             return False
