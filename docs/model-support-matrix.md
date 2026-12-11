@@ -9,6 +9,19 @@ tracked reservoir, or that a consumption rate applies.
 The [October model evidence review](model-evidence-review-2026-10-05.md) covers all
 133 catalog rows, adopted capacity facts, rejected transfers and unresolved sources.
 
+## 5.15.0 issue models — 11 December 2026
+
+| Model (issue) | Identifiers | Tracked tank | Runtime estimate | Known limits |
+|---|---|---|---|---|
+| Dreame X50 Ultra / X50 Ultra Complete (#32) | `dreame.vacuum.r2538z`, Matter `R2538Z` + model ID `98`, and the 42 further regional X50 Ultra / X50 Ultra Complete IDs listed by dreame_vacuum | dock clean 4500 ml (manufacturer) | class prior, rotating pads, ±50 % | CleanGenius locks are carried by the pre-task settings; tank status is advisory only; the Matter copy carries no water signals (hide it). Other X50 products are not mapped. |
+| Ecovacs DEEBOT T90 Pro Omni (#26) | `k2iwaq` | dock clean 4000 ml (manufacturer) | class prior, roller, ±50 %; water level number read in thirds of its range | "mop after vacuum" stays unknown (phase not reported); no inferred station empty/refill anchor; a flow level without a published range is not guessed. |
+| Roborock Saros 10R (#40) | `roborock.vacuum.a144` | dock clean 4000 ml (manufacturer) | class prior, rotating pads, ±50 % | Robot onboard and detergent capacities unknown. |
+| Roborock S5 Max (#40) | `roborock.vacuum.s5e` | robot clean 297 ml | class prior, pad, ±50 % | No dock; no published consumption rate. |
+| Roborock Qrevo Curv 2 Flow (#12) | `a245`, `roborock.vacuum.a245` | dock clean 4000 ml (manufacturer FAQ) | class prior, roller, ±50 % | Robot onboard tank (about 100 ml dirty, regional page) is not adopted as a runtime capacity. |
+
+A class prior is a labelled starting estimate, not a measurement for the model. A measured
+rate entered in the card replaces it.
+
 ## 5.9.0 automatic-start audit — 5 October 2026
 
 The current runtime resolver supplies a labelled provisional prior for all 133

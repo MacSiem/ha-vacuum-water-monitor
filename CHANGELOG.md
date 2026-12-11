@@ -5,11 +5,12 @@
 Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
 
 **Dreame X50 Ultra and CleanGenius (#32)**
-- The X50 Ultra is recognised from the Dreame integration and from Matter. When the same robot appears through both, VWM suggests linking them so they share one balance; it asks before hiding the duplicate.
+- The X50 Ultra is recognised from the Dreame integration and from Matter. When the same robot appears through both, the card suggests hiding the Matter copy (**Hide duplicate**) and keeps the balance on the Dreame entry, because Matter exposes no water, wash or area signals. Nothing is hidden until you confirm, and **It is another robot** keeps both.
+- The 26 regional X50 Ultra and 16 further X50 Ultra Complete model IDs listed by the Dreame integration use the same profile. Other X50 products (X50, X50 Pro, X50 Pro Ultra, X50 Master, X50 Plus, X50s and the Enhanced, Tracked and Ultra-Thin editions) are not mapped to it.
 - The tank balance stays known when a task starts: while CleanGenius keeps wetness, route, customized cleaning or the wash settings unavailable at the dock, while Dreame locks CleanGenius, its mode, auto re-washing, auto re-cleaning or the cleaning mode during the run, and when the task begins with a mop pre-wash or with the station adding water. The settings read before the run carry the task and are checked again when they unlock. A restart during the run, stale settings or a real data gap still pause the estimate instead of guessing.
 - The balance no longer resets at the dock when an optional setting is briefly unavailable.
 - The clean-water tank status from the Dreame integration shows a missing tank or low water. It does not change the balance and is not counted as a refill.
-- The X50 Ultra has no published water-use rate. Until you enter your own (Maintenance → Your measurements), the card says that a rate is missing instead of showing a number.
+- The X50 Ultra works out of the box with a labelled estimate: the typical rate for rotating mop pads (±50 %, about 7 ml/m² and 120 ml per mop wash), as for other models without a published rate. Your own rate (Maintenance → Your measurements) takes precedence. The Dreame mop pad humidity (slightly dry, moist, wet) selects the low, medium or high band; before, an estimate stopped at that unmapped setting.
 
 **Roborock Qrevo, Saros 10R and S5 Max (#12, #40)**
 - The card shows when the dock is washing the mop, including the French Roborock status ("Lavage de la serpillère").
@@ -17,9 +18,11 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - Saros 10R and S5 Max are recognised through the native Roborock integration (from 5.14.4).
 - Saros 10R tracks its 4 L dock clean-water tank out of the box (Roborock specification: 4.0 L clean, 3.0 L dirty).
 - Diagnostics show "Not specified" instead of "unknown" when a model profile does not name the tracked tank, so it is not read as an unknown water level (#40).
+- Qrevo Curv 2 Flow (a245) names its 4 L dock clean-water tank in the profile, the same way as the Saros 10R (Roborock FAQ; #12).
 
 **Ecovacs T90 Pro Omni (#26)**
 - In "mop after vacuum" mode the card no longer shows a false full tank. Home Assistant does not report which phase is running, so the level is shown as unknown; a mop wash confirmed by the station is still counted when a wash dose is known.
+- The T90 Pro Omni works out of the box with a labelled estimate for roller mops (±50 %, about 10 ml/m² and 200 ml per mop wash), like the Qrevo Curv 2 Flow. The water level setting is read in thirds of its range. The station's state is not used as an automatic refill or empty signal, so press **Refilled** after filling and **The tank is empty now** when it runs dry; that calibrates the estimate.
 
 **TapoVac and Tapo RV50 (#10)**
 - A dock mop wash ("Washing Mop" or the legacy code 15) is counted once against the clean-water tank when the wash dose is known (from 5.14.1, checked again for this release).

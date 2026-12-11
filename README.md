@@ -587,6 +587,25 @@ ghost "Vacuum" device could be created by the card's default config. Update and 
 the ghost is removed automatically. If it persists, remove it in Settings →
 Devices & services.
 
+**Notes for specific models**
+
+- **Dreame X50 Ultra / X50 Ultra Complete** (Dreame integration): recognised out of the box,
+  tracking the 4.5 L dock clean-water tank with a labelled estimate for rotating mop pads (±50 %).
+  Enter your own rate in Maintenance → Your measurements to replace it. While CleanGenius
+  runs, Dreame locks several settings; VWM keeps the balance with the settings read before
+  the task. The clean-water tank status (installed, low water, missing) is a warning only and
+  never counts as a refill. If the robot also appears through Matter, choose **Hide duplicate**:
+  Matter exposes no water, wash or area signals.
+- **Ecovacs DEEBOT T90 Pro Omni**: recognised out of the box, tracking the 4 L station
+  clean-water tank with a labelled estimate for roller mops (±50 %). In **mop after vacuum**
+  mode Home Assistant does not report which phase is running, so the level is shown as
+  unknown on purpose instead of a guess. The station gives no automatic empty or refill
+  signal: press **Refilled** after filling and **The tank is empty now** when it runs dry.
+- **Roborock Saros 10R** (`roborock.vacuum.a144`) and **Qrevo Curv 2 Flow** (`a245`):
+  the 4 L dock clean-water tank is tracked out of the box. **Roborock S5 Max**
+  (`roborock.vacuum.s5e`) has no dock; the robot's 297 ml tank is tracked. All three use the
+  labelled estimate for their mop type until you enter a measured rate.
+
 **The dock shows as a separate device in Home Assistant — does it affect this?**
 A separate Roborock dock can be used when the device registry gives one unambiguous match:
 same manufacturer, matching robot-model prefix and a shared config entry. Otherwise the
@@ -750,7 +769,7 @@ consumption data grows through the [open dataset](docs/consumption-database.md).
 For a real volume sensor configure `water_volume_sensor`, its `water_volume_reservoir` and a
 matching `tracked_reservoir`. Only mL/L are accepted; percent, mode enums and an unknown unit
 cannot masquerade as volume, and measurement gaps fail closed instead of falling back to
-estimates. **Refresh detected profile** (Maintenance → Custom calibration) releases a profile
+estimates. **Refresh detected profile** (⚙️ Settings → Model and capacity) releases a profile
 lock while keeping your settings, calibration and history.
 
 See the [5.9.0 feature and acceptance matrix](docs/release-acceptance-5.9.0.md) for verified code paths and remaining live checks.
