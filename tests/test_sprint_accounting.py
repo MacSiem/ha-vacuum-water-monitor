@@ -17,8 +17,11 @@ class SprintAccountingTests(unittest.TestCase):
                             "last_area": 9, "last_tick_ts": 60000}, 120000)
                 previous = first["used_ml"]
                 second = run("second", 12, first, 180000)
-                self.assertEqual(second["used_ml"], previous)
-                self.assertEqual(second["last_accounting_reason"], "accounting_context_changed")
+                # 5.15.0: the 2 m² that span the change are charged at the
+                # higher of both rates (here equal); the balance stays known.
+                self.assertEqual(second["used_ml"], previous + 20)
+                self.assertEqual(second["last_accounting_reason"], "setting_change_upper_bound")
+                self.assertFalse(second.get("accounting_incomplete", False))
                 self.assertFalse(second["session_accounting_valid"])
 
     def sample(self, device=None, state=None, **values):
@@ -119,7 +122,7 @@ class SprintAccountingTests(unittest.TestCase):
         s=self.sample(device={'wash_volume_ml':100,'calibration_scope':'whole_cycle'},status='washing_the_mop')
         self.assertEqual(s['used_ml'],70)
 
-    def test_setting_change_does_not_charge_crossing_interval(self):
+    def test_setting_change_charges_crossing_interval_at_the_higher_rate(self):
         device={'vacuum_entity':'vacuum.test','area_sensor':'sensor.area','cleaning_mode_entity':'select.mode','usage_ml_per_m2':{'default':10}}
         def run(mode,area,state,now):
             return tick.tick_device(_Hass({'vacuum.test':_State('cleaning'),'sensor.area':_State(str(area),{'unit_of_measurement':'m²'}),'select.mode':_State(mode)}),device,state,now_ts=now)[0]
@@ -129,7 +132,9 @@ class SprintAccountingTests(unittest.TestCase):
         second=run('vacuum_and_mop',12,first,180000)
         self.assertEqual(second['session_start_ts'],start)
         self.assertFalse(second['session_accounting_valid'])
-        self.assertEqual(second['used_ml'],previous)
-        self.assertEqual(second['last_accounting_reason'],'accounting_context_changed')
+        self.assertEqual(second['used_ml'],previous+20)
+        self.assertEqual(second['last_accounting_reason'],'setting_change_upper_bound')
+        self.assertFalse(second.get('accounting_incomplete',False))
+        self.assertEqual(second['last_setting_crossing']['quantity'],2)
         third=run('vacuum_and_mop',13,second,240000)
-        self.assertEqual(third['used_ml'],previous+10)
+        self.assertEqual(third['used_ml'],previous+30)

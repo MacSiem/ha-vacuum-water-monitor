@@ -127,8 +127,11 @@ class TapoVacTests(unittest.TestCase):
         state = observe(dev)
         state = observe(dev, state, area=2, minutes=1, now=1_060_000)
         state = observe(dev, state, area=3, minutes=2, water="high", now=1_120_000)
+        # The 1 m² spanning the change is charged at the higher (new) rate.
+        self.assertEqual(state["used_ml"], 8)
+        self.assertEqual(state["last_accounting_reason"], "setting_change_upper_bound")
         result = observe(dev, state, area=5, minutes=3, water="high", now=1_180_000)
-        self.assertEqual(result["used_ml"], 12)
+        self.assertEqual(result["used_ml"], 16)
 
     def test_duplicate_unit_contract_fails_closed(self):
         d = _load_discovery()

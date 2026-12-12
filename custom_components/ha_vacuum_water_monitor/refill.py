@@ -159,6 +159,7 @@ def apply_refill(
         # A user-facing full confirmation qualifies a relative balance cycle.
         cycle_full_confirmed=full_confirmed,
         cycle_unobserved_refill_possible=False,
+        cycle_crossing_spread_ml=0,
         cycle_full_confirmation_source=full_reason if full_confirmed else None,
         water_empty_active=acknowledged,
         water_empty_acknowledged=acknowledged,

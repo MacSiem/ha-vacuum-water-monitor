@@ -106,6 +106,22 @@ AREA_RATE_SMOOTHING = 0.3
 REFILL_ACK_WINDOW_SECONDS = 600
 # A failed wash remains an uncertain dose; no measured fraction is available.
 MAX_ACTIVE_INTERVAL_SECONDS = 180
+# A setting change during a run splits one counter interval between two rates.
+# That interval is charged at the higher rate. A tank whose crossings leave more
+# than this share of its counted water unresolved is not used for calibration.
+SETTING_CROSSING_CALIBRATION_FRACTION = 0.05
+# These bindings measure the exposure; a crossing is bounded only if they match.
+_CROSSING_BINDING_KEYS = (
+    "area_sensor", "area_attribute", "duration_sensor", "duration_attribute", "mopped_distance_sensor",
+    "tracked_reservoir", "profile_key", "model_id", "integration_adapter", "water_volume_sensor",
+    "calibration_scope", "cleaning_mode_entity", "mop_mode_entity", "mop_intensity_entity",
+    "mop_intensity_attribute", "mop_attached_sensor", "mop_attached_attribute", "water_box_attached_sensor",
+    "water_box_attached_attribute", "water_box_detached_sensor", "linked_mode_source",
+)
+# Bound rate controls; each must have a reading on both sides of a crossing.
+_CROSSING_SETTING_ROLES = (("cleaning_mode", ("cleaning_mode_entity",)),
+                           ("mop_mode", ("mop_mode_entity",)),
+                           ("mop_intensity", ("mop_intensity_entity", "mop_intensity_attribute")))
 WATER_ANCHOR_CONFIRMATION_SECONDS = 60
 DEFAULT_LOW_WATER_REMAINING_PERCENT = 10
 MIN_CALIBRATION_USAGE_FRACTION = 0.05
@@ -296,6 +312,92 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
         for key, value in (exposure or {}).items():
             exposures[key] = round(_number(exposures.get(key), 0) + value, 3)
         state["session_exposures"] = exposures
+
+
+def _crossing_rates(device, *, mop_active, usage_per_m2, usage_per_minute, calibration_factor,
+                    intensity_factor, whole_cycle, nominal_time):
+    """Effective floor rates of one context (ml/m², ml/min); None when unknown.
+
+    Zero means this context draws no water from the tracked tank. These are
+    the rates the regular area/time doses use for the same context.
+    """
+    if whole_cycle is not None or device.get("water_volume_sensor"):
+        return None, None
+    if not mop_active or device.get("tracked_reservoir") in {"robot_dirty", "dock_dirty", "detergent"}:
+        return 0.0, 0.0
+    if isinstance(device.get("intensity_factor"), dict) and intensity_factor is None:
+        return None, None
+    factor = calibration_factor * (intensity_factor if intensity_factor is not None else 1)
+    area = round(usage_per_m2 * factor, 6) if usage_per_m2 is not None else None
+    minute = (round(usage_per_minute * factor, 6)
+              if usage_per_minute is not None and not nominal_time else None)
+    return area, minute
+
+
+def _bounded_crossing(previous, current, *, area_delta, minutes):
+    """Charge an interval split by a setting change at the higher of both rates.
+
+    Returns None when either side's rate is unknown, so the caller keeps the
+    balance incomplete; a bounded crossing never undercounts the water used.
+    """
+    if not isinstance(previous, dict) or not isinstance(current, dict):
+        return None
+    for key, quantity, unit in (("area", area_delta, "area_m2"), ("time", minutes, "active_minutes")):
+        if quantity is None:
+            continue
+        old, new = previous.get(key), current.get(key)
+        if not isinstance(old, (int, float)) or not isinstance(new, (int, float)) or old < 0 or new < 0:
+            return None
+        high, low = max(old, new), min(old, new)
+        return {"source": "area" if key == "area" else "active_time", "quantity": round(quantity, 3),
+                "unit": unit, "rate_before": old, "rate_after": new, "rate": high,
+                "amount_ml": round(quantity * high, 2), "spread_ml": round(quantity * (high - low), 2)}
+    return None
+
+
+def _setting_crossing(state, device, previous_rates, old_context, binding, *, curr_area, previous_area,
+                      curr_duration_seconds, previous_duration, now_ts, observed_settings,
+                      hidden_before_task, whole_cycle, rate_settings, previous_rate_settings):
+    """Bound the interval spanning a context change, or None when it cannot be."""
+    current = state.get("last_floor_crossing_rates")
+    if (not isinstance(previous_rates, dict) or previous_rates.get("context") != old_context
+            or previous_rates.get("binding") != binding or not isinstance(current, dict)):
+        return None
+    # Unobserved controls (including a Dreame task-lock value that is still
+    # unverified or was contradicted at unlock, checked by the caller), a
+    # whole-cycle dose or an open gap: nothing bounds the interval.
+    if any(item.get("value") is None for key, item in (observed_settings or {}).items()
+           if key not in hidden_before_task):
+        return None
+    for key, roles in _CROSSING_SETTING_ROLES:
+        if any(device.get(role) for role in roles) and (
+                (rate_settings or {}).get(key) is None or (previous_rate_settings or {}).get(key) is None):
+            return None
+    if (whole_cycle is not None or state.get("session_whole_calibration")
+            or state.get("area_time_fallback") or state.get("gap_started_ts")):
+        return None
+    last_tick = _positive_number(state.get("last_tick_ts"))
+    if last_tick is None or not 0 < now_ts - last_tick <= MAX_ACTIVE_INTERVAL_SECONDS * 1000:
+        return None
+    if curr_area is not None:
+        if previous_area is None or state.get("area_gap"):
+            return None
+        delta = curr_area - previous_area
+        ceiling = _positive_number(device.get("area_anomaly_ceiling_m2")) or DEFAULT_AREA_ANOMALY_CEILING_M2
+        if not 0 < delta <= ceiling:
+            return None
+        return _bounded_crossing(previous_rates, current, area_delta=delta, minutes=None)
+    if device.get("area_sensor") or device.get("area_attribute"):
+        return None
+    if device.get("duration_sensor") or device.get("duration_attribute"):
+        if curr_duration_seconds is None or previous_duration is None or state.get("duration_gap"):
+            return None
+        seconds = curr_duration_seconds - previous_duration
+    else:
+        seconds = (now_ts - last_tick) / 1000
+    if not 0 < seconds <= MAX_ACTIVE_INTERVAL_SECONDS:
+        return None
+    return _bounded_crossing(previous_rates, current, area_delta=None, minutes=seconds / 60)
 
 
 def _only_tick_timestamp_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
@@ -1451,6 +1553,16 @@ def _tick_device_pass(
     calibration_context = _digest(calibration_values)
     old_interval_context = state.get("accounting_interval_context")
     old_calibration_context = state.get("accounting_calibration_context")
+    # The rates of this context, kept so that a later setting change can bound
+    # the interval it splits (see the context change below).
+    previous_crossing_rates = state.get("last_floor_crossing_rates")
+    crossing_binding = _digest({key: device.get(key) for key in _CROSSING_BINDING_KEYS})
+    crossing_area_rate, crossing_time_rate = _crossing_rates(
+        device, mop_active=mop_active, usage_per_m2=usage_per_m2, usage_per_minute=usage_per_minute,
+        calibration_factor=calibration_factor, intensity_factor=intensity_factor,
+        whole_cycle=whole_cycle_calibration, nominal_time=nominal_time_applied)
+    state["last_floor_crossing_rates"] = {"context": context, "binding": crossing_binding,
+                                          "area": crossing_area_rate, "time": crossing_time_rate}
     state["accounting_context"] = _digest(context_values)
     state["accounting_interval_context"] = context
     state["accounting_calibration_context"] = calibration_context
@@ -1484,15 +1596,32 @@ def _tick_device_pass(
         was_or_is_cleaning = (_is_cleaning(None, state.get("last_status"))
                               or _is_cleaning(vac_state, curr_status, cleaning_active))
         lost_exposure = exposure_changed and was_or_is_cleaning and (mop_active or previous_mop_active)
+        # A setting the robot changes during a run (a room with its own mode or
+        # water level) is a segment boundary. The counter interval that spans
+        # the change is charged at the higher of both rates. Only an interval
+        # that cannot be bounded leaves the balance incomplete.
+        crossing = None
         if lost_exposure:
+            crossing = _setting_crossing(
+                state, device, previous_crossing_rates, old_interval_context, crossing_binding,
+                curr_area=curr_area, previous_area=previous_area,
+                curr_duration_seconds=curr_duration_seconds, previous_duration=previous_duration,
+                now_ts=now_ts, observed_settings=observed_settings, hidden_before_task=hidden_before_task,
+                whole_cycle=whole_cycle_calibration, rate_settings=rate_settings,
+                previous_rate_settings=previous_rate_settings) if not (
+                    dreame and (lock_failed or used_locked_value)) else None
+        if lost_exposure and crossing is None:
             state.update(accounting_incomplete=True, session_water_broken=True)
         updates: dict[str, Any] = dict(
             last_area=curr_area, last_duration_seconds=curr_duration_seconds,
             last_mopped_distance_m=curr_distance_m, last_distance_wet=observed_distance_wet,
             last_tick_ts=now_ts, last_water_volume_ml=None,
             verified_wash_active=False, last_completed_wash_count=None)
-        if lost_exposure:
+        if lost_exposure and crossing is None:
             updates.update(session_accounting_valid=False, session_exposure_complete=False)
+        elif crossing is not None:
+            # Fully counted, but two contexts: not a single-context sample.
+            updates.update(session_accounting_valid=False)
         elif (state.get("session_start_ts") and previous_area is not None
               and previous_area != state.get("session_start_area")):
             # A fully counted run may mix settings, but then it is not a single
@@ -1521,7 +1650,33 @@ def _tick_device_pass(
                 if factor is not None and MIN_CALIBRATION_FACTOR <= factor <= MAX_CALIBRATION_FACTOR:
                     defaults.update({key: deepcopy(restored[key]) for key in fields if key in restored})
             updates.update(defaults, session_accounting_valid=False, session_exposure_complete=False)
+            restored_factor = _clamp(_positive_number(defaults.get("calibration_factor")) or 1,
+                                     MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            unforced = calibration_factor == _clamp(_positive_number(state.get("calibration_factor")) or 1,
+                                                    MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            if unforced and restored_factor != calibration_factor:
+                # This context's own learned scale applies from now on.
+                scale = restored_factor / calibration_factor
+                rates = state["last_floor_crossing_rates"]
+                for key in ("area", "time"):
+                    if isinstance(rates.get(key), (int, float)):
+                        rates[key] = round(rates[key] * scale, 6)
+                if crossing is not None:
+                    crossing = _bounded_crossing(
+                        previous_crossing_rates, rates,
+                        area_delta=crossing["quantity"] if crossing["unit"] == "area_m2" else None,
+                        minutes=crossing["quantity"] if crossing["unit"] == "active_minutes" else None)
+                    if crossing is None:
+                        state.update(accounting_incomplete=True, session_water_broken=True)
+                        updates.update(session_exposure_complete=False)
         state.update(updates)
+        if crossing is not None:
+            _charge_consumption(state, crossing["amount_ml"], "floor_mopping", crossing["source"], evidence,
+                                now_ts, {crossing["unit"]: crossing["quantity"]})
+            state["cycle_crossing_spread_ml"] = round(
+                _number(state.get("cycle_crossing_spread_ml"), 0) + crossing["spread_ml"], 2)
+            state["last_setting_crossing"] = {"ts": now_ts, **{key: crossing[key] for key in (
+                "source", "quantity", "unit", "rate_before", "rate_after", "amount_ml", "spread_ml")}}
         # The current counter is now the explicit post-change baseline. Any
         # unresolved prior gap remains incomplete, but must not discard the
         # first new interval a second time.
@@ -1540,7 +1695,10 @@ def _tick_device_pass(
         if not lost_exposure and curr_area == state.get("session_start_area"):
             state["session_context"] = deepcopy(consumption_context)
             state["session_resolution"] = deepcopy(state.get("consumption_resolution"))
-        _record_accounting(state, "unknown", None, None, "accounting_context_changed")
+        if crossing is not None:
+            _record_accounting(state, crossing["source"], crossing["rate"], evidence, "setting_change_upper_bound")
+        else:
+            _record_accounting(state, "unknown", None, None, "accounting_context_changed")
         return state, True
 
 
@@ -2282,6 +2440,11 @@ def _tick_device_pass(
             elif (state.get("accounting_incomplete") or
                   state.get("dreame_lock_unverified_reset") == (state.get("last_reset_ts") or 0)):
                 reason = "calibration_sample_incomplete_cycle"
+            elif (predicted_used is not None and _number(state.get("cycle_crossing_spread_ml"), 0)
+                  > SETTING_CROSSING_CALIBRATION_FRACTION * predicted_used):
+                # Setting changes left too much of this tank between two rates;
+                # the balance stays known, but the tank cannot teach a factor.
+                reason = "calibration_sample_setting_crossing"
             elif not cycle_long_enough:
                 reason = "low_water_detected_without_sample"
             elif state.get("cycle_full_confirmed") is True:
