@@ -19,6 +19,7 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - Saros 10R tracks its 4 L dock clean-water tank out of the box (Roborock specification: 4.0 L clean, 3.0 L dirty).
 - Diagnostics show "Not specified" instead of "unknown" when a model profile does not name the tracked tank, so it is not read as an unknown water level (#40).
 - Qrevo Curv 2 Flow (a245) names its 4 L dock clean-water tank in the profile, the same way as the Saros 10R (Roborock FAQ; #12).
+- When the robot switches to a room's own settings during cleaning (for example from Standard to Intense mopping), the balance stays known. The few seconds around the switch are counted at the higher of the two rates, as an estimate; a tank with a large share of such estimates is not used to calibrate. The level becomes unknown only when the change cannot be bounded, for example when a setting has no reading.
 
 **Ecovacs T90 Pro Omni (#26)**
 - In "mop after vacuum" mode the card no longer shows a false full tank. Home Assistant does not report which phase is running, so the level is shown as unknown; a mop wash confirmed by the station is still counted when a wash dose is known.
@@ -34,6 +35,8 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - A task started within a minute of pressing Refilled keeps the full tank; the area left over from the previous run is not counted as used water.
 - The Automatic option shows which signals were detected, and the water card tells a tank status, a measured volume and an estimate apart.
 - When the integration and a Dashboard (HACS plugin) download of the card are both installed, exactly one copy loads, the newer one, including pre-release versions.
+- When the water level is unknown, the card says since when, why in plain words, and what to do (fill the tank, then press Refilled), for every household member, in Polish and English.
+- A robot shared over Matter is suggested as a duplicate of its native entry when both report the same serial number, also when you have several robots of that maker. It stays a suggestion: you choose Hide duplicate or keep both. The serial number is not shown or stored by VWM.
 - A water update that arrives while Home Assistant shuts down is no longer logged as an integration error; it is skipped, and the last saved state is used after the restart.
 - An open card no longer rebuilds itself once a minute while nothing changes: the integration's routine check tells the cards only when a robot's water data actually changed.
 - On phones the Add maintenance item and Log manual session forms give each field room instead of cutting the placeholders. Logged session values keep the number and its unit on one line. Diagnostics name roller mops and show a repeated explanation only once.
