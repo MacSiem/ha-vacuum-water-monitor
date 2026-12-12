@@ -16,6 +16,15 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 EVENT_DEBOUNCE_SECONDS = 2.0
+# A rate setting or an exposure counter is evaluated almost at once: a setting
+# the robot changes mid-run splits the counter interval in progress, and the
+# shorter that interval, the less water lies between the two rates. The short
+# delay still coalesces one coordinator update that writes several entities.
+URGENT_DEBOUNCE_SECONDS = 0.25
+_URGENT_FIELDS = frozenset({
+    "cleaning_mode_entity", "mop_mode_entity", "mop_intensity_entity", "water_level_entity",
+    "area_sensor", "duration_sensor", "mopped_distance_sensor",
+})
 # Event-driven ticks coalesce disk writes; Home Assistant flushes delayed
 # writes on shutdown, and the in-memory Store is always current.
 EVENT_SAVE_DELAY_SECONDS = 30.0
@@ -50,6 +59,18 @@ def bound_entities(device: dict[str, Any]) -> set[str]:
         if isinstance(value, str) and "." in value:
             entities.add(value)
     return entities
+
+
+def urgent_entities(device: dict[str, Any]) -> set[str]:
+    """Rate settings and exposure counters: their changes are evaluated at once."""
+    entities = {value for key, value in device.items()
+                if (key in _URGENT_FIELDS or (key.startswith("context_") and key.endswith("_entity")))
+                and isinstance(value, str) and "." in value}
+    signals = device.get("signals")
+    if isinstance(signals, dict):
+        entities.update(value for key, value in signals.items()
+                        if key in _URGENT_FIELDS and isinstance(value, str) and "." in value)
+    return entities & bound_entities(device)
 
 
 def is_meaningful_change(
@@ -89,6 +110,8 @@ class EventTicker:
         self._cancel: Callable[[], None] | None = None
         self._entity_map: dict[str, set[str]] = {}
         self._attribute_map: dict[str, set[str]] = {}
+        self._urgent: set[str] = set()
+        self._urgent_pending = False
 
     @property
     def entities(self) -> set[str]:
@@ -115,6 +138,7 @@ class EventTicker:
                 value for key, value in device.items()
                 if key.endswith("_attribute") and isinstance(value, str) and value)
         self._attribute_map = attribute_map
+        self._urgent = {entity for device in devices for entity in urgent_entities(device)}
         changed = set(mapping) != set(self._entity_map)
         self._entity_map = mapping
         return changed
@@ -125,8 +149,13 @@ class EventTicker:
         if not vacuums or not is_meaningful_change(entity_id, old_state, new_state, self._attribute_map.get(entity_id)):
             return False
         self._pending.update(vacuums)
+        urgent = entity_id in self._urgent and self._debounce > URGENT_DEBOUNCE_SECONDS
+        if self._cancel is not None and urgent and not self._urgent_pending:
+            self._cancel()
+            self._cancel = None
         if self._cancel is None:
-            self._cancel = self._schedule(self._debounce, self._flush)
+            self._urgent_pending = urgent
+            self._cancel = self._schedule(URGENT_DEBOUNCE_SECONDS if urgent else self._debounce, self._flush)
         return True
 
     async def run(self, vacuums: set[str] | None = None) -> Any:
@@ -142,10 +171,12 @@ class EventTicker:
         if self._cancel is not None:
             self._cancel()
             self._cancel = None
+        self._urgent_pending = False
         self._pending.clear()
 
     def _flush(self, _now: Any = None) -> None:
         self._cancel = None
+        self._urgent_pending = False
         vacuums, self._pending = self._pending, set()
         if vacuums:
             self._create_task(self.run(vacuums))

@@ -11,7 +11,10 @@ class InterruptionEvidenceTests(unittest.TestCase):
  def interrupted(self):
   device=effective({'device_options':{'vacuum.robot':{'capacity_ml':3000}}},descriptor('a27'))
   initial=run(device,{**BASE,'last_reset_ts':1000},[dict(status='cleaning',vac='cleaning',area='0'),dict(status='cleaning',vac='cleaning',area='2')])
-  return device,run(device,initial,[dict(status='cleaning',vac='cleaning',area='4',intensity='high')],ts=10_120_000)
+  # 5.15.0: a setting change with both rates known is charged at the higher
+  # rate and keeps the balance. A control that loses its reading mid-run cannot
+  # bound the interval it splits, so this remains an interruption.
+  return device,run(device,initial,[dict(status='cleaning',vac='cleaning',area='4',intensity='unavailable')],ts=10_120_000)
  def test_real_s7_context_interruption_survives_later_idle_tick(self):
   device,state=self.interrupted();self.assertTrue(state['accounting_incomplete'])
   incident=copy.deepcopy(state.get('last_accounting_interruption'))

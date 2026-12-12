@@ -100,13 +100,18 @@ class RestoredModeSessionTests(unittest.TestCase):
         self.assertTrue(state['automatic_sessions'][0]['accounting_valid'])
         self.assertEqual(state['automatic_sessions'][0]['context']['settings']['water_level'],'intense')
 
-    def test_mode_change_during_floor_exposure_stays_incomplete(self):
+    def test_mode_change_during_floor_exposure_is_charged_at_the_higher_rate(self):
         device=effective({},descriptor())
         state={**BASE,'last_area':0,'last_status':'charging'}
+        used=[]
         for i,(area,mode) in enumerate([(0,'deep'),(10,'deep'),(11,'standard')]):
             state=tick.tick_device(hass(status='cleaning',vac='cleaning',area=area,intensity='intense',
                 extra={'select.robot_mop_mode':_S(mode)}),device,state,now_ts=10_060_000+i*60_000)[0]
-        self.assertTrue(state['accounting_incomplete'])
+            used.append(state['used_ml'])
+        deep_rate=used[1]/10
+        self.assertFalse(state.get('accounting_incomplete',False))
+        self.assertAlmostEqual(used[2]-used[1],deep_rate,places=1)  # deep > standard
+        self.assertEqual(state['last_accounting_reason'],'setting_change_upper_bound')
         self.assertFalse(state['session_accounting_valid'])
 
     def test_shortage_does_not_manufacture_empty_from_incomplete(self):

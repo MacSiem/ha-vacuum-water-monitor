@@ -19,12 +19,19 @@ class FrontendCatalogTests(unittest.TestCase):
         self.assertIsNone(client['generic']['estimate_basis'])
         t90 = client['ecovacs_deebot_t90_pro_omni']
         self.assertEqual(t90['tank_ml'], 4000)
-        self.assertEqual(t90['water_per_m2'], {})
-        self.assertIsNone(t90['mop_wash_ml'])
-        self.assertIsNone(t90['estimate_basis'])
+        # Labelled roller prior out of the box; the note says how it calibrates.
+        self.assertEqual(t90['water_per_m2'], {'fast': 7, 'standard': 10, 'deep': 13, 'deep_plus': 15})
+        self.assertEqual(t90['mop_wash_ml'], 200)
+        self.assertEqual(t90['estimate_basis'], 'class_prior')
+        self.assertEqual(t90['uncertainty_percent'], 50)
+        self.assertIn('labelled estimate', t90['notes'])
         self.assertIn('No verified automatic empty-tank signal', t90['notes'])
-        self.assertIn('confirm refills manually', t90['notes'])
-        self.assertEqual(t90['profile_descriptor']['usage_ml_per_m2'], {})
+        self.assertNotIn('calibrates automatically', t90['notes'])
+        self.assertEqual(t90['profile_descriptor']['usage_ml_per_m2']['default'], 10)
+        x50 = client['dreame_x50_ultra']
+        self.assertEqual((x50['tank_ml'], x50['estimate_basis'], x50['mop_wash_ml']), (4500, 'class_prior', 120))
+        qrevo = client['roborock_qrevo_curv_2_flow']
+        self.assertEqual((qrevo['tank_ml'], qrevo['tracked_reservoir']), (4000, 'dock_clean'))
 
     def test_card_does_not_bypass_server_with_legacy_water_sensor(self):
         source=(Path(__file__).parents[1]/'ha-vacuum-water-monitor.js').read_text()

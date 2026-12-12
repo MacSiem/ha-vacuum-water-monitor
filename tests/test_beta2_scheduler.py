@@ -65,8 +65,8 @@ class TickerTests(unittest.TestCase):
             )
             self.assertTrue(ticker.update_bindings([DEVICE, {"vacuum_entity": "vacuum.other", "area_sensor": "sensor.other_area"}]))
             self.assertFalse(ticker.update_bindings([DEVICE, {"vacuum_entity": "vacuum.other", "area_sensor": "sensor.other_area"}]))
-            self.assertTrue(ticker.handle_change("sensor.robot_area", _S("1"), _S("2")))
             self.assertTrue(ticker.handle_change("sensor.robot_status", _S("cleaning"), _S("going_to_wash_the_mop")))
+            self.assertTrue(ticker.handle_change("sensor.robot_dock_error", _S("ok"), _S("water_empty")))
             self.assertFalse(ticker.handle_change("sensor.unrelated", _S("1"), _S("2")))
             self.assertEqual(len(timers), 1, "one debounce timer for a burst of changes")
             self.assertEqual(timers[0][0], scheduler.EVENT_DEBOUNCE_SECONDS)
@@ -77,6 +77,39 @@ class TickerTests(unittest.TestCase):
 
         async def _record(calls, vacuums):
             calls.append(vacuums)
+
+        self.assertEqual(asyncio.run(scenario()), [{"vacuum.robot"}])
+
+    def test_setting_or_counter_change_is_evaluated_at_once_in_one_tick(self):
+        # 5.15.0 (S8 MaxV Ultra, 12.12): the robot changed its mode 1 s after an
+        # area update. A 2 s debounce put both into one interval, which then had
+        # no single rate. Settings and exposure counters flush almost at once.
+        async def scenario():
+            calls, timers, cancelled = [], [], []
+
+            def schedule(delay, action):
+                index = len(timers)
+                timers.append((delay, action))
+                return lambda: cancelled.append(index)
+
+            async def record(vacuums):
+                calls.append(vacuums)
+
+            ticker = scheduler.EventTicker(run_tick=record, schedule=schedule, create_task=asyncio.ensure_future)
+            ticker.update_bindings([DEVICE])
+            self.assertEqual(scheduler.urgent_entities(DEVICE), {"sensor.robot_area", "select.robot_mop_intensity"})
+            self.assertTrue(ticker.handle_change("sensor.robot_status", _S("cleaning"), _S("cleaning_room")))
+            self.assertTrue(ticker.handle_change("select.robot_mop_intensity", _S("intense"), _S("standard")))
+            self.assertTrue(ticker.handle_change("sensor.robot_area", _S("0.9"), _S("1.6")))
+            self.assertEqual([delay for delay, _ in timers],
+                             [scheduler.EVENT_DEBOUNCE_SECONDS, scheduler.URGENT_DEBOUNCE_SECONDS])
+            self.assertEqual(cancelled, [0], "the slower pending timer is replaced, not added to")
+            timers[1][1](None)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            self.assertTrue(ticker.handle_change("sensor.robot_area", _S("1.6"), _S("2.2")))
+            self.assertEqual(timers[-1][0], scheduler.URGENT_DEBOUNCE_SECONDS)
+            return calls
 
         self.assertEqual(asyncio.run(scenario()), [{"vacuum.robot"}])
 

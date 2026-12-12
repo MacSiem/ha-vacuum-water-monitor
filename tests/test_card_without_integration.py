@@ -5,10 +5,13 @@ and redrew an error. Now the card says once, neutrally, that its data comes from
 the integration, sends nothing, and loads normally once the integration is there.
 """
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The note stays closed per minor version of the card ("5.15" for 5.15.0-beta.6).
+MINOR = ".".join(re.search(r'VERSION = "(\d+)\.(\d+)', (ROOT / "custom_components/ha_vacuum_water_monitor/const.py").read_text()).groups())
 
 
 class CardWithoutIntegrationTests(unittest.TestCase):
@@ -75,8 +78,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  // Closed: stays closed for this minor version, also in a new card.
  note(c).querySelector('[data-vwm-integration-info-close]').click();await delay(5);
  assert.equal(note(c),null);
- assert.equal(w.localStorage.getItem('ha-vacuum-water-monitor-integration-info-closed'),'5.14');
- let c2=await make({},hass(true));assert.equal(note(c2),null,'closed for 5.14');
+ assert.equal(w.localStorage.getItem('ha-vacuum-water-monitor-integration-info-closed'),'__MINOR__');
+ let c2=await make({},hass(true));assert.equal(note(c2),null,'closed for this minor version');
  // A note closed in an earlier minor version comes back.
  w.localStorage.setItem('ha-vacuum-water-monitor-integration-info-closed','5.13');
  let c3=await make({},hass(true));assert(note(c3),'back after a minor update');
@@ -92,7 +95,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  assert(calls.length>0,'with the integration the card asks it for data');
  dom.window.close();
 })().catch(e=>{console.error(e);process.exit(1)});
-"""
+""".replace("__MINOR__", MINOR)
         result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
 

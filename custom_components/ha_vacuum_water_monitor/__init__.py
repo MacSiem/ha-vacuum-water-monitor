@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import logging
 from datetime import timedelta
 from pathlib import Path
@@ -12,7 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_extract_entity_ids
@@ -56,7 +57,7 @@ from .robots import (
     async_schedule_issue_sync,
 )
 from .storage import VacuumWaterStorage
-from .tick import async_tick_water_state
+from .tick import _only_tick_timestamp_changed, async_tick_water_state
 from .websocket_api import _notify_store_updated, async_register_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,10 +158,24 @@ def _listen_vacuum_registry(hass: HomeAssistant, storage: VacuumWaterStorage):
                 if item.device_id in devices and item.platform != DOMAIN}
 
     known_sources = source_entities()
+    source_dirty = False
+    source_task = None
+
+    async def refresh_sources() -> None:
+        nonlocal source_dirty, source_task
+        try:
+            while source_dirty:
+                source_dirty = False
+                _notify_store_updated(hass, {"registry_changed": True})
+                ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
+                if ticker is not None:
+                    await ticker.run(None)
+        finally:
+            source_task = None
 
     @callback
     def on_registry_update(event: Event) -> None:
-        nonlocal known_sources
+        nonlocal known_sources, source_dirty, source_task
         entity_id = str(event.data.get("entity_id") or "")
         old_sources = known_sources
         known_sources = source_entities()
@@ -173,12 +188,11 @@ def _listen_vacuum_registry(hass: HomeAssistant, storage: VacuumWaterStorage):
                 return
             if entity_id not in old_sources and entity_id not in known_sources:
                 return
-            _notify_store_updated(hass, {"registry_changed": True})
-            ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
-            if ticker is not None:
-                task = hass.async_create_task(ticker.run(None))
-                tasks.add(task)
-                task.add_done_callback(tasks.discard)
+            source_dirty = True
+            if source_task is None or source_task.done():
+                source_task = hass.async_create_task(refresh_sources())
+                tasks.add(source_task)
+                source_task.add_done_callback(tasks.discard)
             return
         task = hass.async_create_task(process(event))
         tasks.add(task)
@@ -459,6 +473,15 @@ async def _async_notify_first_setup(hass: HomeAssistant, storage: VacuumWaterSto
         _LOGGER.warning("Could not remember the standalone introduction")
 
 
+def _card_view(state: dict[str, Any]) -> dict[str, Any]:
+    """A robot's state without the heartbeat's own read times, which no card shows."""
+    lock = state.get("dreame_locked_settings")
+    if not isinstance(lock, dict):
+        return state
+    return {**state, "dreame_locked_settings": {
+        key: value for key, value in lock.items() if key not in {"times", "settled_ts"}}}
+
+
 def _async_start_tick(
     hass: HomeAssistant, storage: VacuumWaterStorage, entry_id: str
 ) -> None:
@@ -468,6 +491,9 @@ def _async_start_tick(
         return
     subscription: dict[str, Any] = {"unsub": None}
     external_entities: set[str] = set()
+    # What the cards were last told about each robot. A heartbeat pass that
+    # only moved its own timestamp does not make every open card reload.
+    announced: dict[str, dict[str, Any]] = {}
 
     def _publish(changed: dict[str, Any]) -> None:
         if changed:
@@ -476,7 +502,13 @@ def _async_start_tick(
                 signal_vacuum_water_updated(entry_id),
                 {"tank_states": changed},
             )
-            hass.bus.async_fire(EVENT_STATE_CHANGED, {"state_changed": True})
+            moved = [vacuum for vacuum, state in changed.items()
+                     if vacuum not in announced or not _only_tick_timestamp_changed(
+                         _card_view(announced[vacuum]), _card_view(state))]
+            for vacuum, state in changed.items():
+                announced[vacuum] = deepcopy(state)
+            if moved:
+                hass.bus.async_fire(EVENT_STATE_CHANGED, {"state_changed": True})
             async_schedule_issue_sync(hass, ISSUE_SYNC_TICK_DELAY_SECONDS)
 
     @callback
@@ -511,6 +543,14 @@ def _async_start_tick(
                 delay_save_seconds=EVENT_SAVE_DELAY_SECONDS if vacuums is not None else None,
                 on_devices=_rebind if vacuums is None else None,
             )
+        except OSError as err:
+            if hass.state is CoreState.stopping:
+                # Storage refuses writes it cannot confirm while Core stops; the
+                # next start reads the last confirmed state. Not an error.
+                _LOGGER.debug("Water state tick skipped while Home Assistant stops: %s", err)
+                return False
+            _LOGGER.exception("Water state tick failed: %s", err)
+            return False
         except Exception as err:  # noqa: BLE001
             _LOGGER.exception("Water state tick failed: %s", err)
             return False

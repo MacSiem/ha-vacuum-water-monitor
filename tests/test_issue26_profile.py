@@ -1,10 +1,10 @@
-"""Issue 26: reported identity and catalog capacities do not invent doses."""
+"""Issue 26: reported identity, catalog capacities and the labelled roller prior."""
 import unittest
 from test_beta_runtime_path import _Hass, _S, discovery, effective, sc, tick, descriptor
 
 
 class Issue26Tests(unittest.TestCase):
-    def test_discovery_to_balance_uses_no_implicit_rate(self):
+    def test_discovery_to_balance_uses_labelled_roller_prior(self):
         entities = [
             {"entity_id": "vacuum.eco", "platform": "ecovacs", "device_id": "one"},
             {"entity_id": "sensor.area", "platform": "ecovacs", "device_id": "one", "translation_key": "stats_area"},
@@ -16,9 +16,12 @@ class Issue26Tests(unittest.TestCase):
         eff = effective({}, desc)
         self.assertEqual(eff["tracked_capacity_ml"], 4000)
         self.assertEqual(eff["reservoirs_ml"]["dock_dirty"], 2200)
-        self.assertFalse(eff.get("usage_ml_per_m2"))
-        self.assertFalse(eff.get("usage_ml_per_active_minute"))
-        self.assertIsNone(eff.get("wash_volume_ml"))
+        # Out of the box: the labelled roller class prior (as the Qrevo Curv 2 Flow).
+        self.assertEqual(eff["estimate_basis"], "class_prior")
+        self.assertEqual(eff["uncertainty_percent"], 50)
+        self.assertEqual(eff["usage_ml_per_m2"]["default"], 10)
+        self.assertEqual(eff["wash_volume_ml"], 200)
+        # The station's empty state is still not treated as a refill anchor.
         self.assertFalse(eff.get("refill_on_clear"))
         self.assertIsNone(eff.get("water_anchor_reservoir"))
         state, _ = tick.tick_device(_Hass({"vacuum.eco": _S("cleaning"),
@@ -26,9 +29,28 @@ class Issue26Tests(unittest.TestCase):
             "select.mode": _S("vacuum_and_mop")}), eff,
             {"initialized": True, "used_ml": 100, "last_area": 10,
              "last_status": "cleaning", "last_tick_ts": 1000000, "last_reset_ts": 900000}, now_ts=1060000)
-        self.assertEqual(state["used_ml"], 100)
+        self.assertEqual(state["used_ml"], 120)
+        self.assertEqual(sc.estimate_water_state(eff, state, {})["remaining_ml"], 3880)
+
+    def test_mop_after_vacuum_stays_unknown_with_the_prior(self):
+        desc = discovery.discover_descriptors([
+            {"entity_id": "vacuum.eco", "platform": "ecovacs", "device_id": "one"},
+            {"entity_id": "sensor.area", "platform": "ecovacs", "device_id": "one", "translation_key": "stats_area"},
+            {"entity_id": "select.mode", "platform": "ecovacs", "device_id": "one", "translation_key": "work_mode"},
+        ], [{"id": "one", "manufacturer": "Ecovacs", "model_id": "k2iwaq"}], {})[0]
+        eff = effective({}, desc)
+        values = {"vacuum.eco": _S("docked"), "sensor.area": _S("0", {"unit_of_measurement": "m²"}),
+                  "select.mode": _S("mop_after_vacuum")}
+        state = {"used_ml": 0, "initialized": True, "last_reset_ts": 1}
+        state, _ = tick.tick_device(_Hass(values), eff, state, now_ts=400000)
+        self.assertEqual(sc.estimate_water_state(eff, state, {})["remaining_ml"], 4000)
+        for ts, area in ((460000, "5"), (520000, "9")):
+            values.update({"vacuum.eco": _S("cleaning"), "sensor.area": _S(area, {"unit_of_measurement": "m²"})})
+            state, _ = tick.tick_device(_Hass(values), eff, state, now_ts=ts)
+        # Home Assistant does not say which phase runs: unknown, not a guessed charge.
+        self.assertEqual(state["used_ml"], 0)
         self.assertIsNone(sc.estimate_water_state(eff, state, {})["remaining_ml"])
-        self.assertTrue(effective({}, descriptor())["usage_ml_per_m2"])
+        self.assertIn("sequential_phase_unobserved", state["last_accounting_interruption"]["reasons"])
 
     def test_explicit_user_rate_survives(self):
         desc = discovery.discover_descriptors(

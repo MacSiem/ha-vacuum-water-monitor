@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
-  "dataset_version": "6.2.2",
-  "cutoff_date": "2026-12-09",
+  "dataset_version": "6.2.4",
+  "cutoff_date": "2026-12-11",
   "profiles": {
     "cecotec_conga_3290": {
       "identifiers": [
@@ -1510,7 +1510,51 @@
     },
     "dreame_x50_ultra": {
       "identifiers": [
-        "Dreame X50 Ultra"
+        "Dreame X50 Ultra",
+        "dreame.vacuum.r2538z",
+        "dreame.vacuum.r24896",
+        "dreame.vacuum.r24898",
+        "dreame.vacuum.r2489a",
+        "dreame.vacuum.r2489b",
+        "dreame.vacuum.r2489c",
+        "dreame.vacuum.r2489e",
+        "dreame.vacuum.r2489f",
+        "dreame.vacuum.r2489h",
+        "dreame.vacuum.r2489j",
+        "dreame.vacuum.r2489k",
+        "dreame.vacuum.r2489l",
+        "dreame.vacuum.r2489p",
+        "dreame.vacuum.r2489q",
+        "dreame.vacuum.r2489s",
+        "dreame.vacuum.r2489t",
+        "dreame.vacuum.r2489u",
+        "dreame.vacuum.r2489z",
+        "dreame.vacuum.r9538a",
+        "dreame.vacuum.r9538b",
+        "dreame.vacuum.r9538c",
+        "dreame.vacuum.r9538e",
+        "dreame.vacuum.r9538h",
+        "dreame.vacuum.r9538k",
+        "dreame.vacuum.r9538l",
+        "dreame.vacuum.r9538t",
+        "dreame.vacuum.r9538u",
+        "dreame.vacuum.r2532a",
+        "dreame.vacuum.r2532d",
+        "dreame.vacuum.r2532h",
+        "dreame.vacuum.r2532v",
+        "dreame.vacuum.r2532w",
+        "dreame.vacuum.r2532z",
+        "dreame.vacuum.r2538a",
+        "dreame.vacuum.r50485",
+        "dreame.vacuum.r5048a",
+        "dreame.vacuum.r5048h",
+        "dreame.vacuum.r9446a",
+        "dreame.vacuum.r9446b",
+        "dreame.vacuum.r9446c",
+        "dreame.vacuum.r9446h",
+        "dreame.vacuum.r9446j",
+        "dreame.vacuum.r9446k",
+        "R2538Z (98)"
       ],
       "manufacturer": "Dreame",
       "model": "X50 Ultra",
@@ -1522,7 +1566,9 @@
           "equivalence_verified": false
         }
       ],
-      "observed_ha_identifiers": [],
+      "observed_ha_identifiers": [
+        {"kind": "registry_composite", "manufacturer": "Dreame", "integration_adapter": "matter", "model": "R2538Z", "model_id": "98"}
+      ],
       "integration_adapters": [
         "dreame_vacuum"
       ],
@@ -1536,6 +1582,7 @@
       },
       "tracked_reservoir": "dock_clean",
       "tracked_capacity_ml": 4500,
+      "mop_system": "rotating_pads",
       "capability": "calibration_required",
       "confidence": "high",
       "accounting": {
@@ -1546,6 +1593,20 @@
         "rate_signal": null
       },
       "provenance": [
+        {
+          "source_type": "manufacturer_spec",
+          "url": "https://ae.dreametech.com/products/x40-ultra-rotary-mop-pads",
+          "claim": "Manufacturer lists X50 Ultra for rotary mop pads; no consumption rates inferred.",
+          "last_verified": "2026-11-25",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://dv.tasshack.com/guide/more/supported-devices",
+          "claim": "Upstream lists dreame.vacuum.r2538z as X50 Ultra Complete; R2538Z (98), split into registry model R2538Z and model_id 98, is the Matter identity reported for the same robot in issue 32. The same list names 26 further model IDs X50 Ultra (r24896, r24898, r2489 with a letter suffix, r9538*) and 16 further IDs X50 Ultra Complete (r2532*, r2538a, r5048*, r9446*); these regional variants are adopted as identity aliases of this profile. X50, X50 Pro, X50 Pro Ultra, X50 Master, X50 Plus, X50s and the Enhanced, Tracked and Ultra-Thin embedded editions are different products and are not mapped. Identity evidence only; regional hardware equivalence stays unverified and no consumption claims are made.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
+        },
         {
           "source_type": "manufacturer_spec",
           "url": "https://www.dreametech.com/products/x50-ultra-robot-vacuum",
@@ -1818,7 +1879,6 @@
       "tracked_capacity_ml": 4000,
       "capability": "calibration_required",
       "confidence": "low",
-      "allow_class_prior": false,
       "allow_inferred_dock_anchor": false,
       "accounting": {"usage_ml_per_m2": {}, "usage_ml_per_active_minute": {}, "wash_volume_ml": null, "evidence": "not_published", "rate_signal": null},
       "provenance": [
@@ -4621,8 +4681,8 @@
         "robot_dirty": null,
         "detergent": null
       },
-      "tracked_reservoir": null,
-      "tracked_capacity_ml": null,
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4000,
       "capability": "manual_only",
       "confidence": "low",
       "accounting": {
@@ -4656,8 +4716,9 @@
         {
           "source_type": "manufacturer_documentation",
           "url": "https://kr.roborock.com/blogs/roborock-kr/qrevo-curv-2-flow-faq",
-          "claim": "Manufacturer FAQ publishes an approximately 4 L clean-water tank (adopted in 5.4.0).",
-          "last_verified": "2026-09-15"
+          "claim": "Manufacturer FAQ (Q1) publishes an approximately 4 L station clean-water tank; the tracked reservoir is the dock clean tank at 4000 ml. Corroborated by the Notebookcheck specification table (4 l clean / 3 l dirty). No robot onboard capacity or consumption rate adopted.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         },
         {
           "source_type": "manufacturer_documentation",
@@ -4674,7 +4735,7 @@
           "retrieval_status": "read"
         }
       ],
-      "last_verified": "2026-09-15",
+      "last_verified": "2026-12-11",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -4685,7 +4746,7 @@
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched",
+      "verification_status": "capacity_verified",
       "mop_system": "roller"
     },
     "roborock_qrevo_curv_2_pro": {
@@ -6759,14 +6820,14 @@
       ],
       "available_signals": [],
       "reservoirs_ml": {
-        "dock_clean": null,
-        "dock_dirty": null,
+        "dock_clean": 4000,
+        "dock_dirty": 3000,
         "robot_clean": null,
         "robot_dirty": null,
         "detergent": null
       },
-      "tracked_reservoir": null,
-      "tracked_capacity_ml": null,
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4000,
       "capability": "manual_only",
       "confidence": "low",
       "accounting": {
@@ -6790,22 +6851,27 @@
           "claim": "The tested-vacuum inventory associates roborock.vacuum.a144 with Saros 10R, corroborating the model identifier reported by a native Roborock user. Model identification does not establish a water consumption rate or dock wash volume.",
           "last_verified": "2026-12-09",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://us.roborock.com/products/roborock-saros-10r",
+          "claim": "Product specification table lists Clean Water Tank/Dirty Water Tank 4.0L/3.0L for Saros 10R (Saros 10: 4.0L/3.5L). Corroborated by TechRadar and BGR reviews (4 L clean, 3 L dirty). Robot onboard tank and detergent capacity not stated; no consumption rate adopted. The Refill and Drainage variant refills the dock clean tank from the water supply.",
+          "last_verified": "2026-12-11",
+          "retrieval_status": "read"
         }
       ],
-      "last_verified": "2026-12-09",
+      "last_verified": "2026-12-11",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
         "Firmware-specific HA feature presence unverified",
         "All consumption rates and wash volumes unmeasured",
         "Reservoir null means unknown, not zero or absent",
-        "Unknown dock_clean capacity",
-        "Unknown dock_dirty capacity",
         "Unknown robot_clean capacity",
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched",
+      "verification_status": "capacity_verified",
       "mop_system": "rotating_pads"
     },
     "roborock_saros_20": {

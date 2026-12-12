@@ -50,6 +50,57 @@ class SuggestionTests(unittest.TestCase):
         self.assertNotIn("possible_duplicate_of", d["vacuum.robotic_vacuum_cleaner"])
 
 
+def prod_registry(*, extra_native=False, matter_serial=None, native_serial=None):
+    """PROD shapes (12.12.2026): S8 MaxV Ultra native + the same robot over Matter."""
+    data = json.loads((ROOT / "tests/fixtures/registry-roborock-s8-matter-20261212.json").read_text())
+    devices, entities = data["devices"], data["entities"]
+    for device in devices:
+        if device["id"] == "dev-matter" and matter_serial is not None:
+            device["serial_number"] = matter_serial
+            device["identifiers"] = [i for i in device["identifiers"] if not i[1].startswith("serial_")]
+        if device["id"] == "dev-s8" and native_serial is not None:
+            device["serial_number"] = native_serial
+    if extra_native:
+        devices.append({"id": "dev-qrevo", "manufacturer": "Roborock", "model": "roborock.vacuum.a245",
+                        "model_id": "roborock.vacuum.a245", "serial_number": "R00SYNTH0000002", "identifiers": []})
+        entities.append({"entity_id": "vacuum.qrevo", "platform": "roborock", "device_id": "dev-qrevo"})
+    return by_entity(discovery.discover_descriptors(entities, devices, {}))
+
+
+class ProdRoborockMatterTests(unittest.TestCase):
+    def test_prod_s8_over_matter_is_suggested_as_the_native_robot(self):
+        d = prod_registry()
+        self.assertEqual(d["vacuum.robotic_vacuum_cleaner"]["possible_duplicate_of"], "vacuum.roborock_s8_maxv_ultra")
+        self.assertEqual(d["vacuum.roborock_s8_maxv_ultra"]["profile_key"], "roborock_s8_maxv_ultra")
+        # The serial number is compared, never published to the card.
+        self.assertNotIn("R00SYNTH0000001".lower(), json.dumps(d).lower())
+
+    def test_same_serial_identifies_the_robot_among_several_natives_of_the_maker(self):
+        d = prod_registry(extra_native=True)
+        self.assertEqual(d["vacuum.robotic_vacuum_cleaner"]["possible_duplicate_of"], "vacuum.roborock_s8_maxv_ultra")
+        self.assertNotIn("possible_duplicate_of", d["vacuum.qrevo"])
+
+    def test_different_serials_are_different_robots(self):
+        d = prod_registry(matter_serial="R00SYNTH0000009")
+        self.assertNotIn("possible_duplicate_of", d["vacuum.robotic_vacuum_cleaner"])
+
+    def test_placeholder_serials_prove_nothing(self):
+        for placeholder in ("0000000000", "unknown", "123456789", ""):
+            with self.subTest(placeholder=placeholder):
+                # Falls back to the single-native suggestion, unchanged from 5.7.
+                d = prod_registry(matter_serial=placeholder, native_serial=placeholder)
+                self.assertEqual(d["vacuum.robotic_vacuum_cleaner"]["possible_duplicate_of"],
+                                 "vacuum.roborock_s8_maxv_ultra")
+                d = prod_registry(matter_serial=placeholder, native_serial=placeholder, extra_native=True)
+                self.assertNotIn("possible_duplicate_of", d["vacuum.robotic_vacuum_cleaner"])
+
+    def test_suggested_copy_raises_only_the_hide_question(self):
+        from test_58_setup import report
+        d = prod_registry()
+        result = report(desc=d["vacuum.robotic_vacuum_cleaner"], duplicate_of="vacuum.roborock_s8_maxv_ultra")
+        self.assertEqual([c["id"] for c in result["checks"]], ["possible_duplicate"])
+
+
 class LinkTests(unittest.TestCase):
     def entities(self, links):
         settings = {"robot_links": links} if links is not None else {}

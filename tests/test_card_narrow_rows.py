@@ -31,6 +31,21 @@ class NarrowRows(unittest.TestCase):
             rest = rest.replace(rule, "")
         self.assertNotRegex(rest, r"overflow-wrap:\s*anywhere")
 
+    def test_add_forms_give_each_field_room_on_phones(self):
+        # 5.15.0 visual QA at 360 px: the maintenance and manual-session forms squeezed
+        # three fields into one row, cutting the placeholders and the icon names.
+        narrow = self.source.split("@container (max-width:520px) {", 1)[1].split("\n", 1)[0]
+        self.assertIn(".add-maint-form > .maint-input:first-child { flex:1 1 100%; max-width:none; }", narrow)
+        self.assertIn(".add-maint-form > .maint-days, .add-maint-form > .maint-icon { flex:1 1 8.5rem; max-width:none; }", narrow)
+
+    def test_session_chips_keep_number_and_unit_together(self):
+        # 5.15.0 visual QA at 360 px: "5 m²", "50 ml" and "0.2 min" split across two lines.
+        self.assertIn(".session-stats { display: flex; gap: 8px; flex-wrap: wrap; }", self.source)
+        self.assertIn("{maximumFractionDigits:0}) : '--'}\\u00A0m\\u00B2</span>", self.source)
+        self.assertIn("${this._formatUi().number(area)}\\u00A0m\\u00B2</span>", self.source)
+        self.assertIn("this._formatUi().number(Number(s.duration))+'\\u00A0min'", self.source)
+        self.assertIn("_esc(this._formatMl(water).replace(/ (?=ml$)/, '\\u00A0'))", self.source)
+
     def test_badges_stay_on_one_line(self):
         self.assertIn(".card :where(.badge,.status-badge,.tag,.chip) { white-space:nowrap; flex:0 0 auto; max-width:100%; }", self.source)
 

@@ -159,6 +159,7 @@ def apply_refill(
         # A user-facing full confirmation qualifies a relative balance cycle.
         cycle_full_confirmed=full_confirmed,
         cycle_unobserved_refill_possible=False,
+        cycle_crossing_spread_ml=0,
         cycle_full_confirmation_source=full_reason if full_confirmed else None,
         water_empty_active=acknowledged,
         water_empty_acknowledged=acknowledged,
@@ -169,6 +170,7 @@ def apply_refill(
         last_wash_charged_ml=0,
     )
     state["nominal_time_start_pending"] = state["cycle_full_confirmed"]
+    state.pop("nominal_time_waiting_for_settings", None)
     record = {
         "ts": now_ts,
         "source": source,
