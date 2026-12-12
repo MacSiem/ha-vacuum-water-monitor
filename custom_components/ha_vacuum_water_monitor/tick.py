@@ -2460,10 +2460,33 @@ def _tick_device_pass(
                 pending = _float_or_none(state.get("calibration_pending_log_factor"))
                 if state.get("calibration_pending_context") != calibration_context:
                     pending = None
-                window, learned, accepted, reason, pending = estimation.update_calibration(
-                    window, calibration_factor * calibration_target / predicted_used,
-                    band_fraction=estimation.band_fraction(device.get("estimate_basis"), device.get("uncertainty_percent")),
-                    pending=pending)
+                observed_factor = calibration_factor * calibration_target / predicted_used
+                held = _float_or_none(state.get("calibration_partial_refill_log_factor"))
+                if state.get("calibration_partial_refill_context") != calibration_context:
+                    held = None
+                # A full tank inferred from the lid and the tank taken out can
+                # only overstate the start: nobody fills above full, but a top-up
+                # leaves less than full. A tank that used less than predicted is
+                # then as well explained by a partial refill as by a too-high
+                # factor. One such tank waits for a second to confirm it; a tank
+                # that used more than predicted is never explained that way.
+                inferred_full = state.get("cycle_full_confirmation_source") not in FULL_CONFIRMATION_SOURCES
+                lower = observed_factor < calibration_factor
+                state["calibration_partial_refill_log_factor"] = None
+                state["calibration_partial_refill_context"] = None
+                if inferred_full and lower and len(window) >= 3 and (
+                        held is None or abs(math.log(observed_factor) - held) > estimation.CONFIRMATION_LOG_RATIO):
+                    learned, accepted, reason = calibration_factor, False, "calibration_sample_partial_refill_possible"
+                    if MIN_CALIBRATION_FACTOR <= observed_factor <= MAX_CALIBRATION_FACTOR:
+                        state["calibration_partial_refill_log_factor"] = round(math.log(observed_factor), 6)
+                        state["calibration_partial_refill_context"] = calibration_context
+                else:
+                    if inferred_full and lower and held is not None:
+                        window, _, _, _, _ = estimation.update_calibration(window, math.exp(held))
+                    window, learned, accepted, reason, pending = estimation.update_calibration(
+                        window, observed_factor,
+                        band_fraction=estimation.band_fraction(device.get("estimate_basis"), device.get("uncertainty_percent")),
+                        pending=pending)
                 watched_refills = bool(device.get("reset_door_sensor") or str(
                     device.get("dock_clean_water_sensor") or "").startswith("binary_sensor.")) and not state.get(
                     "cycle_unobserved_refill_possible")
