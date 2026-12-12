@@ -330,4 +330,20 @@ test('household tank view reaches the unknown-balance note through the real data
  assert.ok(box.textContent.endsWith('Po napełnieniu zbiornika naciśnij Dolano.'),box.textContent);
  dom.window.close();
 });
+test('low-water warnings use the cautious bound and say so in PL and EN',()=>{
+ for(const [lang,text] of [['en','within its uncertainty the tank may already be down to 7%'],['pl','zbiornik może mieć już tylko 7%']]) {
+  const {dom,card,device,data}=fixture(lang);
+  Object.assign(data,{stateReason:null,initialized:true,percentRemaining:16.2,remainingL:0.65,usedMl:3352,totalMl:4000});
+  card._serverState={tank_states:{'vacuum.demo':{}},settings:{}};
+  data.percentWarn=card._conservativePercent(16.2,3352,4000,11);
+  assert.equal(data.percentWarn,7);
+  assert.equal(card._getStatus(data,card._config).label,card._waterText('Critical'));
+  const box=dom.window.document.createElement('div');box.innerHTML=card._buildWaterAlert(device,data);
+  assert.ok(box.querySelector('[data-alert-reason="critical"]'));
+  assert.ok(box.querySelector('[data-alert-bound]')?.textContent.includes(text),box.textContent);
+  data.percentWarn=null;assert.equal(card._getStatus(data,card._config).label,card._waterText('Low'));
+  assert.equal(card._conservativePercent(50,2000,4000,null),50);
+  dom.window.close();
+ }
+});
 (async()=>{let failed=0;for(const [name,fn] of tests){try{await fn();console.log('PASS '+name);}catch(error){failed++;console.error('FAIL '+name+'\n'+error.stack);}}if(failed)process.exitCode=1;})();

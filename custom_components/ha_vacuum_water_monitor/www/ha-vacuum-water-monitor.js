@@ -15203,6 +15203,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const physicalWhole = tankState.last_accounting_source === 'whole_cycle' && tankState.consumption_resolution?.source === 'device_calibration' && !tankState.last_accounting_reason;
     return {
       totalMl: isPlumbed ? null : totalMl, remainingL, percentRemaining, usedMl,
+      // Warnings use the upper-usage bound, so they come early rather than late.
+      percentWarn: this._conservativePercent(percentRemaining, usedMl, totalMl, this._healthFor(device)?.uncertainty_percent),
       partialUsedMl: stateReason === 'accounting_incomplete' && initialized
         && typeof tankState.used_ml === 'number' && Number.isFinite(tankState.used_ml)
         && tankState.used_ml >= 0 ? tankState.used_ml : null,
@@ -15269,12 +15271,25 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ? VWM_WATER_TEXT_PL[value] : value;
   }
 
+  // Mirrors sensor_calculations.conservative_remaining_percent.
+  _conservativePercent(percent, usedMl, totalMl, uncertainty) {
+    if (percent == null || !Number.isFinite(Number(percent))) return null;
+    const spread = Number(uncertainty);
+    if (!(Number(totalMl) > 0) || !(Number(usedMl) >= 0) || !Number.isFinite(spread) || spread <= 0) return Number(percent);
+    const used = Number(usedMl) * (1 + Math.min(spread, 100) / 100);
+    return Math.min(Number(percent), Math.max(0, Math.round((Number(totalMl) - used) / Number(totalMl) * 1000) / 10));
+  }
+
+  _warnPercent(data) {
+    return data.percentWarn != null ? data.percentWarn : data.percentRemaining;
+  }
+
   _getStatus(data, cfg) {
     if (data.waterEmpty) return { label: this._waterText('EMPTY'), color: '#ef4444', icon: '\u26A0\uFE0F' };
     if (data.waterLow || data.waterShortage) return { label: this._waterText('LOW WATER'), color: '#f59e0b', icon: '\u26A0\uFE0F' };
     if (data.totalMl === 0 || data.percentRemaining === null) return { label: this._waterText('Unknown'), color: '#6b7280', icon: '\u2753' };
-    if (data.percentRemaining <= (cfg.critical_threshold || 10)) return { label: this._waterText('Critical'), color: '#ef4444', icon: '\uD83D\uDEA8' };
-    if (data.percentRemaining <= (cfg.warning_threshold || 20)) return { label: this._waterText('Low'), color: '#f59e0b', icon: '\u26A0\uFE0F' };
+    if (this._warnPercent(data) <= (cfg.critical_threshold || 10)) return { label: this._waterText('Critical'), color: '#ef4444', icon: '\uD83D\uDEA8' };
+    if (this._warnPercent(data) <= (cfg.warning_threshold || 20)) return { label: this._waterText('Low'), color: '#f59e0b', icon: '\u26A0\uFE0F' };
     return { label: 'OK', color: '#22c55e', icon: '\u2705' };
   }
 
@@ -15364,11 +15379,17 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.waterShortage) add('shortage', 'Station reports water shortage', device.water_shortage_sensor, 'Station water-shortage sensor');
     if (data.dockCleanWaterProblem) add('clean', data.dockCleanWaterState === 'missing' ? 'Clean water tank removed' : 'Clean water tank empty or not installed', device.dock_clean_water_sensor, 'Clean-water sensor');
     if (data.dockDirtyWaterProblem) add('dirty', data.dockDirtyWaterState === 'missing' ? 'Dirty water tank removed' : 'Dirty water tank full', device.dock_dirty_water_sensor, 'Dirty-water sensor');
-    if (!data.waterEmpty && !data.waterLow && data.percentRemaining != null && data.percentRemaining <= this._config.critical_threshold) add('critical', 'Critical water level', null, 'VWM estimate', tank.last_tick_ts);
+    if (!data.waterEmpty && !data.waterLow && data.percentRemaining != null && this._warnPercent(data) <= this._config.critical_threshold) add('critical', 'Critical water level', null, 'VWM estimate', tank.last_tick_ts);
     if (!reasons.length) return '';
-    return `<section class="water-alert section-block" role="status" aria-live="polite"><b>⚠ ${this._waterText('Water needs attention')}</b><ul>${reasons.join('')}</ul>
+    const warn = this._warnPercent(data);
+    const lowBound = reasons.some(r => r.includes('data-alert-reason="critical"')) && warn != null && data.percentRemaining != null
+      && warn < Number(data.percentRemaining) - 0.5
+      ? `<p data-alert-bound>${_esc(this._lang === 'pl'
+        ? `Szacunek pokazuje ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, ale w granicach swojej niepewności zbiornik może mieć już tylko ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Ostrzeżenia liczą się od tej ostrożnej wartości.`
+        : `The estimate shows ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, but within its uncertainty the tank may already be down to ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Warnings count from this cautious value.`)}</p>` : '';
+    return `<section class="water-alert section-block" role="status" aria-live="polite"><b>⚠ ${this._waterText('Water needs attention')}</b><ul>${reasons.join('')}</ul>${lowBound}
       ${(data.waterEmpty || data.waterLow) ? `<p>${this._waterText('Level anchored by an estimate; this is not a physical volume measurement.')} ${this._waterText('The empty signal anchors the estimated level. Only a qualified full cycle can update nominal learning; it is not a physical volume measurement.')}${data.waterLow && data.percentRemaining != null ? ` ${data.percentRemaining}%` : ''}</p>` : ''}
-      <p>${data.externalMode ? (this._lang === 'pl' ? 'Sprawdź zbiorniki i obsłuż dolanie we własnej automatyzacji licznika.' : 'Check the tanks and handle refills in your counter automation.') : this._waterText(data.dockDirtyWaterProblem && !data.waterEmpty && !data.waterLow && !data.waterShortage && !data.dockCleanWaterProblem && !(data.percentRemaining != null && data.percentRemaining <= this._config.critical_threshold) ? 'Check the listed tanks. Empty the dirty-water tank or put it back in place.' : 'Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.')}</p>
+      <p>${data.externalMode ? (this._lang === 'pl' ? 'Sprawdź zbiorniki i obsłuż dolanie we własnej automatyzacji licznika.' : 'Check the tanks and handle refills in your counter automation.') : this._waterText(data.dockDirtyWaterProblem && !data.waterEmpty && !data.waterLow && !data.waterShortage && !data.dockCleanWaterProblem && !(data.percentRemaining != null && this._warnPercent(data) <= this._config.critical_threshold) ? 'Check the listed tanks. Empty the dirty-water tank or put it back in place.' : 'Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.')}</p>
       <button type="button" data-water-action>${this._waterText('Check the tanks')}</button></section>`;
   }
 
@@ -15608,15 +15629,16 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const forecastText = forecast ? `${this._waterText('About')} ${forecast} ${this._waterText('cleanings')}`
         : (this._lang === 'pl' ? 'Prognoza niedostępna' : 'Forecast unavailable');
       const runs = Number(presentation.report?.supply?.cleanings_left);
+      const warnPercent = percent == null ? null : Math.max(0, Math.min(100, Number(this._warnPercent(data))));
       const settings=this._serverState?.settings||{};
       const authoredPercent=this._authoredConfigKeys?.has('warning_threshold')||this._authoredConfigKeys?.has('critical_threshold') ||
         (settings.warning_threshold != null && Number(settings.warning_threshold)!==20) || (settings.critical_threshold != null && Number(settings.critical_threshold)!==10);
       const warning = data.waterEmpty ? status.label : shortTankAdvisory || (data.waterLow || data.waterShortage ? status.label
-        : authoredPercent && percent!==null && percent<=Number(cfg.critical_threshold||10) ? this._waterText('Critical')
-        : authoredPercent && percent!==null && percent<=Number(cfg.warning_threshold||20) ? this._waterText('Low')
+        : authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10) ? this._waterText('Critical')
+        : authoredPercent && percent!==null && warnPercent<=Number(cfg.warning_threshold||20) ? this._waterText('Low')
         : !authoredPercent && forecast && Number.isFinite(runs) && runs < 1 ? (this._lang==='pl'?'Krytycznie mało wody':'Water critically low')
         : !authoredPercent && forecast && Number.isFinite(runs) && runs <= 2 ? (this._lang==='pl'?'Mało wody':'Water low') : '');
-      const critical = data.waterEmpty || (authoredPercent && percent!==null && percent<=Number(cfg.critical_threshold||10)) || (!authoredPercent && forecast && runs<1);
+      const critical = data.waterEmpty || (authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10)) || (!authoredPercent && forecast && runs<1);
       const tone = critical ? 'crit' : warning ? 'warn' : 'normal';
       const meter = percent == null ? '' : `<div class="vwm-meter ${tone}" role="progressbar" aria-label="${_esc(L.remaining)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
       const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):'Robot water');

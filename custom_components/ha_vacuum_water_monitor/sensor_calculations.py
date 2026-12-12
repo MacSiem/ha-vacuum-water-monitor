@@ -452,8 +452,37 @@ def estimate_water_state(
         "used_ml": _format_number(used_ml),
         "remaining_ml": _format_number(remaining_ml),
         "remaining_percent": _format_number(round(percent, 1)),
+        "remaining_percent_low": _format_number(round(conservative_remaining_percent(
+            total_ml, used_ml, metadata.get("uncertainty_percent")), 1)),
         **metadata,
     }
+
+
+def conservative_remaining_percent(total_ml: float, used_ml: float, uncertainty_percent: Any) -> float:
+    """Remaining water if the tank used as much as its uncertainty allows.
+
+    Warnings use this upper-usage bound so they come early rather than late
+    (Z6): an estimate that runs low by its own uncertainty still warns before
+    the dock reports the tank empty. Without an uncertainty (a measured or
+    user-entered rate) it is the estimate itself.
+    """
+    spread = _number(uncertainty_percent, 0) if isinstance(uncertainty_percent, (int, float)) else 0
+    used = used_ml * (1 + _clamp(spread, 0, 100) / 100)
+    return _clamp((total_ml - used) / total_ml * 100, 0, 100) if total_ml else 0.0
+
+
+def water_level_alert(estimate: dict[str, Any], warning: Any, critical: Any) -> str | None:
+    """ok / warning / critical / empty for automations, on the conservative bound."""
+    if estimate.get("state_reason") == "water_empty":
+        return "empty"
+    low = estimate.get("remaining_percent_low", estimate.get("remaining_percent"))
+    if not isinstance(low, (int, float)):
+        return None
+    if isinstance(critical, (int, float)) and low <= critical:
+        return "critical"
+    if isinstance(warning, (int, float)) and low <= warning:
+        return "warning"
+    return "ok"
 
 
 _MOP_EVIDENCE_KEYS = (

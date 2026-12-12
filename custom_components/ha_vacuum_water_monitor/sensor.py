@@ -31,6 +31,7 @@ from .sensor_calculations import (
     parse_refill_datetime,
     setup_guidance,
     vacuum_slug,
+    water_level_alert,
 )
 from .entity import robot_device_info, sync_entity_device, vacuum_display_name
 from .storage import VacuumWaterStorage
@@ -335,6 +336,10 @@ class WaterRemainingSensor(VacuumStoreSensor):
             **_water_state_attributes(estimate, tank_state),
             "warning_threshold": settings.get("warning_threshold"),
             "critical_threshold": settings.get("critical_threshold"),
+            # Thresholds are checked against the upper-usage bound (Z6).
+            "remaining_percent_low": estimate.get("remaining_percent_low"),
+            "water_level_alert": water_level_alert(
+                estimate, settings.get("warning_threshold"), settings.get("critical_threshold")),
         }
 
 
