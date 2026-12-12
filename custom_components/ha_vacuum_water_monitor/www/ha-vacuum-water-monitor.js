@@ -15218,6 +15218,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       evidence: device.evidence || null,
       accountingEvidence: tankState.last_accounting_evidence || ((customCalib.usage_ml_per_m2 || customCalib.wash_volume_ml) ? 'user_calibration' : device.accounting_evidence || null),
       lastAccountingInterruption: tankState.last_accounting_interruption || null,
+      refillUnconfirmed: refillUnconfirmed && !tankState.accounting_incomplete,
       lastUnmeasuredDockActivity: tankState.last_unmeasured_dock_activity || null,
       accountingSource: tankState.last_accounting_source || null,
       accountingRate: tankState.last_accounting_rate_ml ?? null,
@@ -15653,12 +15654,45 @@ class HAVacuumWaterMonitor extends HTMLElement {
             ${extraRows}
           </div>
         </div>
+        ${this._buildBalanceUnknownNote(data)}
         ${refillBtn ? `<div class="refill-wrap">${refillBtn}</div>` : ''}`}
         ${noWaterTracking && data.charge !== null ? `<div class="details">${this._buildBatteryBar(data.charge)}</div>` : ''}
         ${dockHtml}
         <details class="water-details section-block"><summary>${this._waterText('Details')}</summary>${configMissingBanner}${sparseMatterHtml}${setupHtml}${accountingHtml}${diagnosticsHtml}</details>
         ${data.externalMode ? '' : this._buildEstimateConfidence(device, data)}
       </div>`;
+  }
+
+  // Why the level is unknown and what to do, in plain words, for every user.
+  _buildBalanceUnknownNote(data) {
+    if (data.stateReason !== 'accounting_incomplete' || data.externalMode) return '';
+    const pl = this._lang === 'pl';
+    const interruption = data.lastAccountingInterruption && typeof data.lastAccountingInterruption === 'object'
+      && !(data.lastAccountingInterruption.resolved_ts > 0) ? data.lastAccountingInterruption : null;
+    const reasons = Array.isArray(interruption?.reasons) ? interruption.reasons.map(String) : [];
+    const groups = [
+      [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania'],
+      [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć'],
+      [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania'],
+      [['initial_area_exposure_unobserved'], 'the start of cleaning was not observed', 'nie zaobserwowano początku sprzątania'],
+      [['dock_activity_volume_unmeasured'], 'the dock used water that cannot be measured', 'stacja zużyła wodę, której nie da się zmierzyć'],
+      [['gap_not_bridged', 'area_gap', 'area_unavailable', 'active_time_gap', 'vacuum_unavailable', 'status_unavailable',
+        'duration_unavailable', 'distance_reset_or_anomaly', 'wet_exposure_unavailable', 'physical_area_unit_or_exposure_unavailable'],
+        "the robot's signals were unavailable for too long during cleaning", 'sygnały robota były zbyt długo niedostępne podczas sprzątania'],
+    ];
+    const first = reasons.find(code => groups.some(([codes]) => codes.includes(code)));
+    const group = groups.find(([codes]) => codes.includes(first));
+    const unconfirmed = !interruption && data.refillUnconfirmed;
+    const reason = unconfirmed
+      ? (pl ? 'wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika' : 'a refill was detected, but nobody confirmed the tank is full')
+      : group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
+    const ts = Number(interruption?.ts);
+    const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._formatUi().dateTime(new Date(ts).toISOString()) : null;
+    const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (since ? `Water level unknown since ${since}` : 'Water level unknown');
+    const action = unconfirmed
+      ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : 'If the tank is full now, press Refilled.')
+      : (pl ? 'Po napełnieniu zbiornika naciśnij Dolano.' : 'After you fill the tank, press Refilled.');
+    return `<p class="balance-unknown" role="status" data-balance-unknown="${_esc(unconfirmed ? 'refill_unconfirmed' : first || 'unknown')}">${_esc(`${head}: ${reason}. ${action}`)}</p>`;
   }
 
   _buildAccountingGuidance(data) {
@@ -17800,6 +17834,7 @@ target:
         .chip-idle { background: var(--bento-primary-light); color: var(--bento-text-muted); border: 1px solid var(--bento-border); }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
         .refill-wrap { margin-top: 12px; text-align: right; }
+        .balance-unknown { margin: 10px 0 0; padding: 8px 12px; border-left: 3px solid #f59e0b; border-radius: 6px; font-size: 13px; line-height: 1.5; color: var(--bento-text, #1a1a2e); background: rgba(245,158,11,0.08); overflow-wrap: anywhere; }
         .refill-btn { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); border-radius: 8px; padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-family: var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui)); }
         .refill-btn:hover { background: rgba(59,130,246,0.25); }
         .alert-banner { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: #fca5a5; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 500; margin-bottom: 10px; }

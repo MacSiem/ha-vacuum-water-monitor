@@ -126,6 +126,14 @@ def _shared_tank(state: dict[str, Any]) -> dict[str, Any]:
     physical = state.get("accounting_v2")
     if isinstance(physical, dict):
         result["accounting_v2"] = {key: physical[key] for key in ("status", "balances_ml") if key in physical}
+    # Everyone who sees an unknown level is told since when and why; only the
+    # time and the reason codes, no measurements or source details.
+    interruption = state.get("last_accounting_interruption")
+    if state.get("accounting_incomplete") and isinstance(interruption, dict):
+        reasons = interruption.get("reasons")
+        result["last_accounting_interruption"] = {
+            "ts": interruption.get("ts") if isinstance(interruption.get("ts"), int) else None,
+            "reasons": [r for r in reasons if isinstance(r, str)][:8] if isinstance(reasons, list) else []}
     return result
 
 

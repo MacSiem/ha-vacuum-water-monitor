@@ -276,4 +276,58 @@ test('settings event refreshes linked descriptors once and ignores unchanged lin
  assert.equal(card._getDevices().find(d=>d.vacuum_entity==='vacuum.tapo').cleaning_mode_entity,undefined);
  assert.equal(lists(),initial+2);dom.window.close();
 });
+test('unknown balance says since when, why and what to do in PL and EN for admins and household',()=>{
+ const ts=Date.UTC(2026,11,12,14,21,12);
+ for(const [lang,head,reason,action] of [
+  ['en','Water level unknown since','a cleaning setting or signal changed mid-run in a way that could not be counted','After you fill the tank, press Refilled.'],
+  ['pl','Poziom wody nieznany od','w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć','Po napełnieniu zbiornika naciśnij Dolano.']]) {
+  for(const admin of [false,true]) {
+   const {dom,card,device,data}=fixture(lang);card._hass.user.is_admin=admin;
+   Object.assign(data,{stateReason:'accounting_incomplete',initialized:true,partialUsedMl:962,
+     lastAccountingInterruption:{ts,reasons:['accounting_context_changed'],source:'unknown'}});
+   card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
+   const note=card.shadowRoot.querySelector('.balance-unknown');
+   assert.ok(note,`${lang} admin=${admin}`);
+   const since=card._formatUi().dateTime(new Date(ts).toISOString());
+   assert.ok(since && note.textContent.includes(`${head} ${since}: ${reason}. ${action}`),note.textContent);
+   assert.equal(note.getAttribute('role'),'status');
+   assert.ok(!note.closest('details'),'visible without opening Details');
+   dom.window.close();
+  }
+ }
+});
+test('unknown balance names signal loss, an unconfirmed refill and an unknown reason plainly',()=>{
+ const cases=[
+  [{reasons:['gap_not_bridged','area_gap_resumed']},"the robot's signals were unavailable for too long during cleaning",'After you fill the tank, press Refilled.'],
+  [{reasons:['some_future_code']},'part of the water use could not be counted','After you fill the tank, press Refilled.'],
+  [null,'a refill was detected, but nobody confirmed the tank is full','If the tank is full now, press Refilled.']];
+ for(const [interruption,reason,action] of cases) {
+  const {dom,card,device,data}=fixture('en');
+  Object.assign(data,{stateReason:'accounting_incomplete',initialized:true,
+   lastAccountingInterruption:interruption?{ts:Date.UTC(2026,11,12,14,0,0),...interruption}:null,refillUnconfirmed:!interruption});
+  const box=dom.window.document.createElement('div');box.innerHTML=card._buildBalanceUnknownNote(data);
+  const text=box.textContent;assert.ok(text.includes(reason),text);assert.ok(text.includes(action),text);
+  if(!interruption) assert.ok(text.includes('Water level unknown:'));
+  dom.window.close();
+ }
+ const {dom,card,data}=fixture('pl');
+ Object.assign(data,{stateReason:'accounting_incomplete',initialized:true,lastAccountingInterruption:null,refillUnconfirmed:true});
+ assert.ok(card._buildBalanceUnknownNote(data).includes('Poziom wody nieznany: wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika. Jeśli zbiornik jest teraz pełny, naciśnij Dolano.'));
+ data.stateReason=null;assert.equal(card._buildBalanceUnknownNote(data),'');
+ data.stateReason='accounting_incomplete';data.externalMode=true;assert.equal(card._buildBalanceUnknownNote(data),'');
+ dom.window.close();
+});
+test('household tank view reaches the unknown-balance note through the real data path',()=>{
+ const {dom,card,device}=fixture('pl');delete card._calcDeviceData;
+ card._hass.states={'vacuum.demo':{state:'docked',attributes:{}}};
+ // The non-measurement view carries only the time and reason codes.
+ card._serverState={settings:{},tank_states:{'vacuum.demo':{initialized:true,used_ml:500,accounting_incomplete:true,last_reset_ts:1,
+  last_accounting_interruption:{ts:Date.UTC(2026,11,12,14,21,12),reasons:['accounting_context_changed']}}}};
+ const data=card._calcDeviceData(device);
+ assert.equal(data.stateReason,'accounting_incomplete');
+ const box=dom.window.document.createElement('div');box.innerHTML=card._buildBalanceUnknownNote(data);
+ assert.ok(box.textContent.startsWith('Poziom wody nieznany od '),box.textContent);
+ assert.ok(box.textContent.endsWith('Po napełnieniu zbiornika naciśnij Dolano.'),box.textContent);
+ dom.window.close();
+});
 (async()=>{let failed=0;for(const [name,fn] of tests){try{await fn();console.log('PASS '+name);}catch(error){failed++;console.error('FAIL '+name+'\n'+error.stack);}}if(failed)process.exitCode=1;})();
