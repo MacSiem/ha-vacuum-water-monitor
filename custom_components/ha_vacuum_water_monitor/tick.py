@@ -65,6 +65,12 @@ _LID_TANK_LEAD_MS = 120_000
 _LID_TANK_SETTLE_MS = 150_000
 # Longer than this "on" is an empty-water alarm rather than a tank refilled at the tap.
 _LID_TANK_OUT_MAX_MS = 30 * 60_000
+# A dock clean-water box held "on" this long with the tank in place is an empty
+# tank (Roborock reports it without a dock error). With a lid sensor a removal
+# is seen directly, so a short settle suffices; without one the "on" must
+# outlast any refill at the tap.
+_CLEAN_BOX_EMPTY_WITH_LID_MS = 5 * 60_000
+_CLEAN_BOX_EMPTY_WITHOUT_LID_MS = _LID_TANK_OUT_MAX_MS
 # A confirmed cycle watched by refill signals may overshoot nominal capacity by
 # this much before it is treated as an unreported top-up.
 OVER_CAPACITY_OBSERVED_TOLERANCE = 0.15
@@ -2269,7 +2275,7 @@ def _tick_device_pass(
         do_reset = True
         exact_empty_reset = True
 
-    water_anchor_states = {} if plumbed_supply else _water_anchor_states(hass, device, curr_dock_err, state)
+    water_anchor_states = {} if plumbed_supply else _water_anchor_states(hass, device, curr_dock_err, state, now_ts)
     active_anchors = [
         (source, kind)
         for source, (is_empty, kind) in water_anchor_states.items()
@@ -3147,13 +3153,15 @@ def _water_anchor_states(
     device: dict[str, Any],
     dock_error: str | None,
     state: dict[str, Any] | None = None,
+    now_ts: int | None = None,
 ) -> dict[str, tuple[bool | None, str]]:
     """Classify only canonical machine states suitable for calibration.
 
     ``missing`` is never consumption, and unavailable signals remain unknown.
-    Roborock's binary ``clean_box_empty`` is deliberately not interpreted here:
-    it conflates out-of-water and box-not-installed and can pulse during an
-    internal robot refill.  Enum ``empty`` (for example Valetudo MQTT) is safe.
+    Roborock's binary clean-water box conflates out-of-water and box-not-installed
+    and can pulse during an internal robot refill, so a single reading is never
+    an anchor; only a sustained alarm with the tank in place is (see
+    ``_clean_box_empty``).  Enum ``empty`` (for example Valetudo MQTT) is safe.
     """
     result: dict[str, tuple[bool | None, str]] = {}
 
@@ -3179,6 +3187,8 @@ def _water_anchor_states(
         else:
             clean_state = None
         result["dock_clean_water"] = (clean_state, "empty")
+        if state is not None and now_ts is not None and str(clean_tank_entity).startswith("binary_sensor."):
+            result["dock_clean_box"] = (_clean_box_empty(device, state, now_ts), "empty")
 
     if device.get("water_error_sensor"):
         water_error = _normalized_signal(
@@ -3218,6 +3228,45 @@ def _water_anchor_states(
         result["dock_error"] = (dock_error_state, dock_error_kind)
 
     return result
+
+
+def _clean_box_empty(device: dict[str, Any], state: dict[str, Any], now_ts: int) -> bool | None:
+    """A sustained dock clean-water box alarm with the tank in place.
+
+    The binary box signal means "tank out or out of water" and pulses while the
+    dock draws water, so a single reading proves nothing. Held "on" past the
+    settle time, with no lid opening around its start and after real use of
+    the tank, it is the empty tank: the dock refuses to draw more. A tank taken
+    out for refilling opens the lid (or comes back within a refill's time) and
+    is never read as empty. Once anchored, only the box clearing ends it.
+    """
+    if device.get("tracked_reservoir") != "dock_clean":
+        return None
+    box = state.get("last_clean_box")
+    if box is False:
+        return False
+    if box is not True:
+        return None
+    if state.get("water_empty_active") and state.get("water_anchor_source") == "dock_clean_box":
+        return True
+    on_since = _positive_number(state.get("clean_box_on_ts"))
+    if on_since is None:
+        return None
+    lid = device.get("reset_door_sensor")
+    if isinstance(lid, str) and lid:
+        opened = _positive_number(state.get("lid_open_ts")) or 0
+        if state.get("last_door") == "on" or opened >= on_since - _LID_TANK_LEAD_MS:
+            return None  # The tank was taken out, not emptied.
+        settle = _CLEAN_BOX_EMPTY_WITH_LID_MS
+    else:
+        settle = _CLEAN_BOX_EMPTY_WITHOUT_LID_MS
+    if now_ts - on_since < settle:
+        return None
+    capacity = _device_capacity_ml(device)
+    used = _positive_number(state.get("used_ml")) or 0
+    if capacity is not None and state.get("initialized") and used < capacity * MIN_SHORTAGE_ANCHOR_USAGE_FRACTION:
+        return None  # A barely used tank: a box out of place, not empty.
+    return True
 
 
 def _open_observation_gap(state: dict[str, Any], started_ts: int) -> None:

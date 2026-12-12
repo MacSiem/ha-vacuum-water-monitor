@@ -26,7 +26,7 @@ EVIDENCE_LID = "lid"
 EVIDENCE_CLEAN_TANK_REMOVED = "clean_tank_removed"
 
 # Only dock-specific signals can inherit a dock reservoir automatically.
-_INFERRED_ANCHOR_SCOPE = {"dock_error": "dock_clean", "dock_clean_water": "dock_clean"}
+_INFERRED_ANCHOR_SCOPE = {"dock_error": "dock_clean", "dock_clean_water": "dock_clean", "dock_clean_box": "dock_clean"}
 
 
 def anchor_scope_matches(device: dict[str, Any], source: str) -> bool:
