@@ -1,0 +1,28 @@
+{
+  "_source": "Shapes of the PROD core.device_registry and core.entity_registry records for one Roborock S8 MaxV Ultra added natively and shared over Matter (read 2026-12-12). Ids, identifiers and the serial number are synthetic; only the fields discovery reads are kept.",
+  "devices": [
+    {"id": "dev-s8", "name": "Roborock S8 MaxV Ultra", "name_by_user": null, "manufacturer": "Roborock",
+     "model": "roborock.vacuum.a97", "model_id": "roborock.vacuum.a97", "area_id": "living_room",
+     "identifiers": [["roborock", "SYNTHETICDUID0001"]], "connections": [], "serial_number": "R00SYNTH0000001",
+     "sw_version": "02.39.60", "hw_version": null, "via_device_id": null},
+    {"id": "dev-s8-dock", "name": "Roborock S8 MaxV Ultra Dock", "name_by_user": null, "manufacturer": "Roborock",
+     "model": "roborock.vacuum.a97 Dock", "model_id": "10", "area_id": "living_room",
+     "identifiers": [["roborock", "SYNTHETICDUID0001_dock"]], "connections": [], "serial_number": null,
+     "sw_version": "02.39.60", "hw_version": null, "via_device_id": null},
+    {"id": "dev-matter", "name": "Robotic Vacuum Cleaner", "name_by_user": null, "manufacturer": "Roborock",
+     "model": "Robotic Vacuum Cleaner", "model_id": "1", "area_id": null,
+     "identifiers": [["matter", "serial_R00SYNTH0000001"], ["matter", "deviceid_0000000000000000-0000000000000001-MatterNodeDevice"]],
+     "connections": [], "serial_number": "R00SYNTH0000001", "sw_version": "1.4", "hw_version": "1.4", "via_device_id": null}
+  ],
+  "entities": [
+    {"entity_id": "vacuum.roborock_s8_maxv_ultra", "platform": "roborock", "device_id": "dev-s8",
+     "unique_id": "SYNTHETICDUID0001", "original_name": null, "translation_key": "roborock"},
+    {"entity_id": "sensor.roborock_s8_maxv_ultra_cleaning_area", "platform": "roborock", "device_id": "dev-s8",
+     "unique_id": "cleaning_area_SYNTHETICDUID0001", "translation_key": "cleaning_area"},
+    {"entity_id": "select.roborock_s8_maxv_ultra_mop_mode", "platform": "roborock", "device_id": "dev-s8",
+     "unique_id": "mop_mode_SYNTHETICDUID0001", "translation_key": "mop_mode"},
+    {"entity_id": "vacuum.robotic_vacuum_cleaner", "platform": "matter", "device_id": "dev-matter",
+     "unique_id": "0000000000000000-0000000000000001-MatterNodeDevice-1-MatterVacuumCleaner-84-1",
+     "original_name": null, "translation_key": null}
+  ]
+}

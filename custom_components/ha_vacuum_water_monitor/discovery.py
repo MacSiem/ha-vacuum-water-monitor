@@ -56,11 +56,39 @@ def discover_descriptors(
             descriptor["identity_group"] = group
             descriptor["identity_confidence"] = "registry" if keys else "unlinked"
             descriptor["duplicate_entities"] = sorted(d["entity_id"] for d in members if d is not descriptor)
-    _suggest_bridge_duplicates(descriptors)
+    # Serial numbers stay inside discovery: they are compared, never published.
+    serials = {str(d["entity_id"]): serial for d in descriptors
+               if (serial := _device_serial(devices.get(d.get("device_id"))))}
+    _suggest_bridge_duplicates(descriptors, serials)
     return descriptors
 
 
-def _suggest_bridge_duplicates(descriptors: list[dict[str, Any]]) -> None:
+_PLACEHOLDER_SERIALS = frozenset({"unknown", "none", "null", "na", "notavailable", "default", "serial",
+                                  "serialnumber", "123456", "1234567", "12345678", "123456789", "1234567890",
+                                  "0123456789"})
+
+
+def _device_serial(record: Any) -> str | None:
+    """A device's serial number, or None for a missing or placeholder value.
+
+    Matter exposes the Basic Information serial both as ``serial_number`` and
+    as a ``serial_<value>`` device identifier.
+    """
+    if record is None:
+        return None
+    candidates = [_value(record, "serial_number")]
+    for identifier in _value(record, "identifiers") or []:
+        if (isinstance(identifier, (list, tuple)) and len(identifier) == 2 and identifier[0] == "matter"
+                and str(identifier[1]).startswith("serial_")):
+            candidates.append(str(identifier[1]).removeprefix("serial_"))
+    for candidate in candidates:
+        serial = normalize_identifier(candidate).replace("_", "")
+        if len(serial) >= 6 and len(set(serial)) > 2 and serial not in _PLACEHOLDER_SERIALS:
+            return serial
+    return None
+
+
+def _suggest_bridge_duplicates(descriptors: list[dict[str, Any]], serials: dict[str, str] | None = None) -> None:
     """Point a Matter vacuum at the one native vacuum of the same maker.
 
     The registry cannot prove that a robot shared to Home Assistant over Matter
@@ -71,12 +99,23 @@ def _suggest_bridge_duplicates(descriptors: list[dict[str, Any]]) -> None:
         return (canonical_manufacturer(descriptor.get("manufacturer"))
                 or normalize_identifier(descriptor.get("manufacturer") or ""))
 
+    serials = serials or {}
     for descriptor in descriptors:
         if descriptor.get("platform") != "matter" or descriptor.get("duplicate_entities") or not maker(descriptor):
             continue
         natives = [other for other in descriptors
                    if other is not descriptor and other.get("platform") not in (None, "matter")
                    and maker(other) == maker(descriptor)]
+        serial = serials.get(str(descriptor.get("entity_id")))
+        # The same maker's serial number on both registry devices is the
+        # strongest signal: it holds with several robots of one maker and
+        # with a generic Matter model. Different serials are different robots.
+        same_serial = [other for other in natives if serial and serials.get(str(other.get("entity_id"))) == serial]
+        if len(same_serial) == 1:
+            descriptor["possible_duplicate_of"] = same_serial[0]["entity_id"]
+            continue
+        if len(natives) == 1 and serial and serials.get(str(natives[0].get("entity_id"))) not in (None, serial):
+            continue
         if len(natives) == 1:
             native = natives[0]
             strong_sources = {"model_id", "model", "registry_composite"}
