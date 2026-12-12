@@ -168,7 +168,7 @@ test('recorded history formats decimal summaries, areas and numeric minutes with
  card._getSessionsFromStorage=()=>[{ts:Date.now(),area:4.5,water:600,duration:45.5}];
  card.shadowRoot.innerHTML=card._buildHistoryTab(device,{});
  const text=card.shadowRoot.textContent;
- assert.match(text,/0,6/);assert.match(text,/4,5 m²/);assert.match(text,/45,5 min/);
+ assert.match(text,/0,6/);assert.match(text,/4,5[ \u00a0]m²/);assert.match(text,/45,5[ \u00a0]min/);
  dom.window.close();
 });
 test('threshold volume labels follow HA locale initially and during editing',()=>{
