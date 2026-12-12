@@ -19,6 +19,7 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - Saros 10R tracks its 4 L dock clean-water tank out of the box (Roborock specification: 4.0 L clean, 3.0 L dirty).
 - Diagnostics show "Not specified" instead of "unknown" when a model profile does not name the tracked tank, so it is not read as an unknown water level (#40).
 - Qrevo Curv 2 Flow (a245) names its 4 L dock clean-water tank in the profile, the same way as the Saros 10R (Roborock FAQ; #12).
+- An empty dock clean-water tank reported only by the dock's clean-water box (no dock error) is now taken as empty when the alarm holds with the tank in place (5 minutes with a lid sensor, 30 without). Before, the level stayed at about 15 % until the refill and the tank could not teach the calibration. A tank taken out for refilling is never read as empty.
 - When the robot switches to a room's own settings during cleaning (for example from Standard to Intense mopping), the balance stays known. The few seconds around the switch are counted at the higher of the two rates, as an estimate; a tank with a large share of such estimates is not used to calibrate. The level becomes unknown only when the change cannot be bounded, for example when a setting has no reading.
 
 **Ecovacs T90 Pro Omni (#26)**
@@ -35,6 +36,8 @@ Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HA
 - A task started within a minute of pressing Refilled keeps the full tank; the area left over from the previous run is not counted as used water.
 - The Automatic option shows which signals were detected, and the water card tells a tank status, a measured volume and an estimate apart.
 - When the integration and a Dashboard (HACS plugin) download of the card are both installed, exactly one copy loads, the newer one, including pre-release versions.
+- Low-water warnings come early rather than late: the warning and critical thresholds are checked against the water left if the tank used as much as the estimate's own uncertainty allows. The water sensor offers this as `remaining_percent_low` and `water_level_alert` (ok, warning, critical, empty) for automations; the shown level itself is unchanged.
+- Calibration: after a full tank that was only inferred (lid opened and tank taken out), a tank that used less than predicted waits for a second such tank before it lowers the estimate, because a top-up leaves less than a full tank. Tanks that used more, and tanks you confirmed full, are learned at once.
 - When the water level is unknown, the card says since when, why in plain words, and what to do (fill the tank, then press Refilled), for every household member, in Polish and English.
 - A robot shared over Matter is suggested as a duplicate of its native entry when both report the same serial number, also when you have several robots of that maker. It stays a suggestion: you choose Hide duplicate or keep both. The serial number is not shown or stored by VWM.
 - A water update that arrives while Home Assistant shuts down is no longer logged as an integration error; it is skipped, and the last saved state is used after the restart.

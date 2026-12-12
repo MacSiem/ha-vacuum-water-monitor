@@ -452,6 +452,13 @@ warning_threshold: 20
 critical_threshold: 10
 ```
 
+The thresholds are checked against the cautious end of the estimate: the water
+left if the tank used as much as the estimate's uncertainty allows, so a warning
+comes before the dock reports the tank empty. The water-remaining sensor exposes
+this value as `remaining_percent_low` and the result as `water_level_alert`
+(`ok`, `warning`, `critical`, `empty`); use the attribute in automations to get
+the same early warning.
+
 ### Extra sensor hooks
 
 These optional keys let you wire additional entities into the water accounting
