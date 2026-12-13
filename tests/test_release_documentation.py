@@ -7,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseDocumentationTests(unittest.TestCase):
+    def test_readme_explains_how_it_works_and_what_the_user_does(self):
+        # Issue #2: does it work automatically, and what must be done by hand?
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = readme.split("## How it works", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Auto-discovery", section)
+        self.assertIn("Refilled", section)
+        self.assertIn("server-side", section)
+
     def test_readme_does_not_claim_an_unconfigured_area_to_time_fallback(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("0.8 m²/min", readme)
