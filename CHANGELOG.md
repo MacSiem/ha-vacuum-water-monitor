@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.15.0 (2026-12-10)
+## 5.15.0 (2026-12-13)
 
 Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
 
