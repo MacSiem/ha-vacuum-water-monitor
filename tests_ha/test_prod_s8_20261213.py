@@ -455,3 +455,20 @@ async def test_dock_clean_water_box_alarm_is_an_empty_tank_once(hass: HomeAssist
         assert len(tank["refill_history"]) == 1
     finally:
         tick.tick_device = real_tick
+
+
+async def test_issue_5_qrevo_5ae_has_a_capacity_and_a_refill_out_of_the_box(hass: HomeAssistant) -> None:
+    """Issue #5: a Qrevo 5AE (roborock.vacuum.a170) showed unknown_capacity, total_ml null
+    and no Refilled button. Out of the box it now tracks the 4 l dock tank and Refilled
+    gives a full, numeric balance."""
+    await _setup(hass, model="roborock.vacuum.a170", model_id="a170")
+    await _settle(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    await _settle(hass)
+    entity = next(e.entity_id for e in er.async_get(hass).entities.values()
+                  if e.platform == DOMAIN and e.unique_id.endswith("_vacuum_robot_water_remaining"))
+    state = hass.states.get(entity)
+    assert state.attributes["total_ml"] == 4000
+    assert state.attributes.get("source") != "unknown_capacity"
+    assert state.attributes.get("profile_key") in (None, "roborock_qrevo_5ae")
+    assert float(state.state) == 100

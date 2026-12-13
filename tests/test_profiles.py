@@ -279,3 +279,20 @@ class QrevoCurv2FlowTankTests(unittest.TestCase):
                 with self.subTest(key=key):
                     self.assertEqual(record["tracked_reservoir"], "dock_clean")
                     self.assertEqual(record["tracked_capacity_ml"], record["reservoirs_ml"]["dock_clean"])
+
+
+class RequestedModelTankTests(unittest.TestCase):
+    """Issues #5 (Qrevo 5AE a170, unknown_capacity), #6/#11 (Xiaomi H50 / H50 Pro) and
+    #10 (Tapo RV50 Pro Omni): each requested model tracks a known clean-water tank."""
+
+    def test_requested_models_track_their_published_clean_tank(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / "custom_components/ha_vacuum_water_monitor/model_profiles.json").read_text())
+        expected = {"roborock_qrevo_5ae": (4000, 3500), "xiaomi_h50": (4000, 4000),
+                    "xiaomi_h50_pro": (4000, 4000), "tapo_rv50_pro_omni": (5000, 4000)}
+        for key, (clean, dirty) in expected.items():
+            with self.subTest(key=key):
+                record = data["profiles"][key]
+                self.assertEqual(record["tracked_reservoir"], "dock_clean")
+                self.assertEqual(record["tracked_capacity_ml"], clean)
+                self.assertEqual(record["reservoirs_ml"]["dock_clean"], clean)
+                self.assertEqual(record["reservoirs_ml"]["dock_dirty"], dirty)
