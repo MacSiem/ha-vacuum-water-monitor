@@ -408,6 +408,7 @@ alias: Vacuum water below 15 percent
 trigger:
   - platform: numeric_state
     entity_id: sensor.roborock_s8_maxv_ultra_water_remaining
+    attribute: remaining_percent_low
     below: 15
 action:
   - service: notify.mobile_app_phone
@@ -538,6 +539,7 @@ alias: Vacuum water reminder
 triggers:
   - trigger: numeric_state
     entity_id: sensor.roborock_s8_maxv_ultra_water_remaining
+    attribute: remaining_percent_low
     below: 15
 actions:
   - action: notify.mobile_app_phone

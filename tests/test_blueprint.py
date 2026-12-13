@@ -56,9 +56,18 @@ class BlueprintTests(unittest.TestCase):
         self.assertEqual(used, set(self.data["blueprint"]["input"]))
 
     def test_trigger_waits_a_minute_below_the_threshold(self):
-        trigger = self.data["triggers"][0]
-        self.assertEqual(trigger["trigger"], "numeric_state")
-        self.assertEqual(trigger["for"], "00:01:00")
+        for trigger in self.data["triggers"]:
+            self.assertEqual(trigger["trigger"], "numeric_state")
+            self.assertEqual(trigger["for"], "00:01:00")
+
+    def test_reminder_uses_the_cautious_level_first(self):
+        cautious, shown = self.data["triggers"]
+        self.assertEqual((cautious["id"], cautious["attribute"]), ("cautious", "remaining_percent_low"))
+        self.assertEqual(shown["id"], "shown")
+        self.assertNotIn("attribute", shown)
+        guard = self.data["conditions"][1]["value_template"]
+        self.assertIn("remaining_percent_low", guard)
+        self.assertIn("is none", guard)
 
 
 if __name__ == "__main__":

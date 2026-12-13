@@ -2,7 +2,8 @@ blueprint:
   name: Vacuum Water Monitor - refill reminder
   description: >-
     Reminds you to refill a robot's clean-water tank when the Vacuum Water
-    Monitor estimate drops below a threshold. The reminder repeats only after
+    Monitor estimate drops below a threshold. It uses the cautious level, so
+    the reminder comes early rather than late. The reminder repeats only after
     the tank was refilled and ran low again.
   domain: automation
   author: MacSiem
@@ -22,7 +23,7 @@ blueprint:
               domain: sensor
     threshold:
       name: Remind below
-      description: Send the reminder when the estimated water left drops below this level.
+      description: Send the reminder when the cautious estimate of the water left drops below this level.
       default: 20
       selector:
         number:
@@ -52,7 +53,17 @@ variables:
   water_remaining_entity: !input water_remaining
 
 triggers:
+  # The cautious level assumes the tank used as much as the estimate's
+  # uncertainty allows, so the reminder comes before the tank runs dry.
   - trigger: numeric_state
+    id: cautious
+    entity_id: !input water_remaining
+    attribute: remaining_percent_low
+    below: !input threshold
+    for: "00:01:00"
+  # Older versions without the cautious level use the shown estimate.
+  - trigger: numeric_state
+    id: shown
     entity_id: !input water_remaining
     below: !input threshold
     for: "00:01:00"
@@ -60,5 +71,9 @@ triggers:
 conditions:
   - condition: template
     value_template: "{{ state_attr(water_remaining_entity, 'unit_of_measurement') == '%' }}"
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'cautious'
+         or state_attr(water_remaining_entity, 'remaining_percent_low') is none }}
 
 actions: !input reminder_actions
