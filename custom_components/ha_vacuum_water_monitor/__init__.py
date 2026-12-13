@@ -544,9 +544,10 @@ def _async_start_tick(
                 on_devices=_rebind if vacuums is None else None,
             )
         except OSError as err:
-            if hass.state is CoreState.stopping:
-                # Storage refuses writes it cannot confirm while Core stops; the
-                # next start reads the last confirmed state. Not an error.
+            if hass.state in (CoreState.stopping, CoreState.final_write):
+                # Storage refuses writes it cannot confirm while Core stops (also in
+                # its FINAL_WRITE stage, where HA's storage reports a disk error
+                # itself); the next start reads the last confirmed state. Not an error.
                 _LOGGER.debug("Water state tick skipped while Home Assistant stops: %s", err)
                 return False
             _LOGGER.exception("Water state tick failed: %s", err)
