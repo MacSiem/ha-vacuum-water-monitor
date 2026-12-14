@@ -67,6 +67,23 @@ CLASS_PRIORS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Robots that report no cleaned area (for example Tapo over Matter) are charged
+# by active mopping time: the class prior per m2 times a typical mopping pace.
+# The pace is an engineering assumption (about 70 m2 of floor in an hour of
+# mopping), so the band is wider than the class prior's. It is a labelled
+# estimate: a learned time rate, your own rate and the calibration from
+# "The tank is empty now" take precedence.
+TYPICAL_M2_PER_ACTIVE_MINUTE = 1.2
+TIME_PRIOR_UNCERTAINTY_PERCENT = 75
+
+
+def time_prior_ml_per_minute(usage_ml_per_m2: Any) -> float | None:
+    """Whole-minute mopping rate derived from a per-m2 estimate."""
+    if not _positive(usage_ml_per_m2):
+        return None
+    return round(float(usage_ml_per_m2) * TYPICAL_M2_PER_ACTIVE_MINUTE, 3)
+
+
 CALIBRATION_WINDOW = 8
 # Unusable water left in a dock tank when it reports empty (pump intake height).
 DEFAULT_EMPTY_RESIDUAL_PERCENT = 5.0

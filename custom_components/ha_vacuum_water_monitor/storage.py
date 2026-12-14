@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import secrets
+import time
 from copy import deepcopy
 from typing import Any
 
@@ -20,6 +22,11 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# "Undo" on the card after Refilled or The tank is empty now. The card offers it
+# for 30 s; the server accepts it a little longer for a slow connection.
+UNDO_WINDOW_SECONDS = 30
+_UNDO_GRACE_SECONDS = 5
 
 
 class _ReportingStore(Store):
@@ -266,6 +273,9 @@ class VacuumWaterStorage:
         self._data: dict[str, Any] | None = None
         self._retired_vacuum_ids: set[str] = set()
         self._identity_unavailable_ids: set[str] = set()
+        # Process-local: an undo never survives a restart.
+        self._undo: dict[str, dict[str, Any]] = {}
+        self.undo_issued = 0
 
     async def async_rename_vacuum(self, old: str, new: str) -> bool:
         """Apply an authoritative registry rename as a single Store write."""
@@ -614,6 +624,7 @@ class VacuumWaterStorage:
         expected_reset_ts: dict[str, Any] | None = None,
         delay_seconds: float | None = None,
         persist: bool = True,
+        expected_action_seq: dict[str, Any] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Persist tick results; never overwrite a refill recorded meanwhile.
 
@@ -634,6 +645,11 @@ class VacuumWaterStorage:
                 if expected_reset_ts is not None and vacuum_entity in expected_reset_ts:
                     current = data["tank_states"].get(vacuum_entity) or {}
                     if int(current.get("last_reset_ts") or 0) != int(expected_reset_ts[vacuum_entity] or 0):
+                        continue
+                # Tank empty, or an undo, recorded while this pass computed.
+                if expected_action_seq is not None and vacuum_entity in expected_action_seq:
+                    current = data["tank_states"].get(vacuum_entity) or {}
+                    if int(current.get("manual_action_seq") or 0) != int(expected_action_seq[vacuum_entity] or 0):
                         continue
                 data["tank_states"][vacuum_entity] = deepcopy(tank_state)
                 written[vacuum_entity] = deepcopy(tank_state)
@@ -667,10 +683,12 @@ class VacuumWaterStorage:
             # button after the dock already cleared) must not erase the water
             # counted in between or add a second history entry. The tick applies
             # the same window to lid and button entities.
+            before = deepcopy(state)
             previous_reset = int(state.get("last_reset_ts") or 0)
             if (state.get("initialized") and not state.get("water_empty_active")
                     and 0 <= when_ts - previous_reset <= USER_REFILL_DEDUPE_SECONDS * 1000):
                 if confirm_same_refill(state, source):
+                    self._remember_undo(vacuum_entity, "refill", before, state)
                     data["tank_states"][vacuum_entity] = state
                     await self._store.async_save(data)
                     self._data = data
@@ -681,6 +699,7 @@ class VacuumWaterStorage:
             practice = data["settings"].get("refill_settings", {}).get(vacuum_entity, {}).get("full_refill_practice_confirmed") is True
             apply_refill(state, when_ts, source, rebaseline=True, full_practice_confirmed=practice)
             state["last_reset_iso"] = when_iso
+            self._remember_undo(vacuum_entity, "refill", before, state)
             data["tank_states"][vacuum_entity] = state
             await self._store.async_save(data)
             self._data = data
@@ -696,11 +715,72 @@ class VacuumWaterStorage:
             state.update(data["tank_states"].get(vacuum_entity) or {})
             if state.get("water_empty_active") or state.get("user_empty_active"):
                 return deepcopy(state)  # already empty until the next refill
+            before = deepcopy(state)
             state["user_empty_active"] = True
+            self._remember_undo(vacuum_entity, "empty", before, state)
             data["tank_states"][vacuum_entity] = state
             await self._store.async_save(data)
             self._data = data
             return deepcopy(state)
+
+    def _remember_undo(self, vacuum_entity: str, kind: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+        """Keep the state before a manual action so the card can undo it.
+
+        ``manual_action_seq`` changes with every manual action and every undo, so
+        an undo only applies to the action it was offered for, and a tick that
+        started before the action cannot write its stale result over it.
+        """
+        seq = int(before.get("manual_action_seq") or 0) + 1
+        after["manual_action_seq"] = seq
+        self.undo_issued += 1
+        self._undo[vacuum_entity] = {
+            "token": secrets.token_hex(8), "kind": kind, "seq": seq,
+            "expires": time.monotonic() + UNDO_WINDOW_SECONDS + _UNDO_GRACE_SECONDS,
+            "before": deepcopy(before),
+            "after_reset_ts": int(after.get("last_reset_ts") or 0),
+            "after_used_ml": after.get("used_ml"),
+        }
+
+    def undo_offer(self, vacuum_entity: str) -> dict[str, Any] | None:
+        """The undo the card may show for this robot's latest manual action."""
+        entry = self._undo.get(vacuum_entity)
+        if not entry or entry["expires"] <= time.monotonic():
+            return None
+        return {"token": entry["token"], "kind": entry["kind"], "seconds": UNDO_WINDOW_SECONDS}
+
+    async def async_undo(self, vacuum_entity: str, token: str) -> tuple[str, dict[str, Any]]:
+        """Restore the tank state from before Refilled or Tank empty.
+
+        The whole tank state is restored, so a calibration sample learned from a
+        tank marked empty is removed again, and so is the refill record.
+        Refused when the robot used water after a refill, when another refill or
+        manual action happened since, or when the offer expired.
+        """
+        async with self._lock:
+            entry = self._undo.get(vacuum_entity)
+            if not entry or not isinstance(token, str) or not secrets.compare_digest(entry["token"], token):
+                raise ValueError("undo_unavailable")
+            if entry["expires"] <= time.monotonic():
+                self._undo.pop(vacuum_entity, None)
+                raise ValueError("undo_expired")
+            data = deepcopy(await self._ensure_loaded_locked())
+            current = data["tank_states"].get(vacuum_entity) or {}
+            changed = (int(current.get("manual_action_seq") or 0) != entry["seq"]
+                       or int(current.get("last_reset_ts") or 0) != entry["after_reset_ts"])
+            if entry["kind"] == "refill" and not changed:
+                used_now, used_then = current.get("used_ml"), entry["after_used_ml"]
+                changed = (isinstance(used_now, (int, float)) and isinstance(used_then, (int, float))
+                           and used_now > used_then + 0.5)
+            if changed:
+                self._undo.pop(vacuum_entity, None)
+                raise ValueError("undo_changed")
+            restored = deepcopy(entry["before"])
+            restored["manual_action_seq"] = entry["seq"] + 1
+            data["tank_states"][vacuum_entity] = restored
+            await self._store.async_save(data)
+            self._data = data
+            self._undo.pop(vacuum_entity, None)
+            return entry["kind"], deepcopy(restored)
 
     async def async_set_refill_settings(
         self,

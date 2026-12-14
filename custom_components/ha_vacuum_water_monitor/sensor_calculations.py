@@ -294,10 +294,11 @@ def estimate_water_state(
         "nominal_time_resolution": deepcopy(nominal),
         "physical_learning_resolution": deepcopy(tank_state.get("physical_learning_resolution") or {}),
         "mop_system": device.get("mop_system") or profile.get("mop_system"),
-        "uncertainty_percent": estimation.uncertainty_percent(
+        "estimate_method": "active_time_prior" if estimate_basis and tank_state.get("time_prior_active") else None,
+        "uncertainty_percent": _time_prior_band(estimation.uncertainty_percent(
             estimate_basis,
             log_factors,
-        ) if estimate_basis else None if user_rate or measured_volume else (
+        ), tank_state, log_factors) if estimate_basis else None if user_rate or measured_volume else (
             device.get("uncertainty_percent")
             if device.get("uncertainty_percent") is not None
             else profile.get("uncertainty_percent")),
@@ -456,6 +457,14 @@ def estimate_water_state(
             total_ml, used_ml, metadata.get("uncertainty_percent")), 1)),
         **metadata,
     }
+
+
+def _time_prior_band(percent: Any, tank_state: dict[str, Any], log_factors: list[float]) -> Any:
+    """Water charged by time at a labelled per-m2 estimate has a wider band
+    until three empty tanks calibrated it."""
+    if not tank_state.get("time_prior_active") or len(log_factors) >= 3 or not isinstance(percent, (int, float)):
+        return percent
+    return max(int(percent), estimation.TIME_PRIOR_UNCERTAINTY_PERCENT)
 
 
 def conservative_remaining_percent(total_ml: float, used_ml: float, uncertainty_percent: Any) -> float:

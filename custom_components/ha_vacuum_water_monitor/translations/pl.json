@@ -48,10 +48,10 @@
     },
     "button": {
       "refilled": {
-        "name": "Dolane"
+        "name": "Dolano"
       },
       "tank_empty": {
-        "name": "Zbiornik pusty"
+        "name": "Zbiornik jest teraz pusty"
       }
     },
     "sensor": {

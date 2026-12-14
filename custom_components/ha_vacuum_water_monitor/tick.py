@@ -239,6 +239,7 @@ async def async_tick_water_state(
     previous = stored["tank_states"]
     changed: dict[str, dict[str, Any]] = {}
     expected_reset_ts: dict[str, Any] = {}
+    expected_action_seq: dict[str, Any] = {}
     substantive = False
 
     for device in devices:
@@ -255,6 +256,7 @@ async def async_tick_water_state(
         state = VacuumWaterStorage.default_tank_state()
         state.update(previous.get(vacuum_entity) or {})
         expected_reset_ts[vacuum_entity] = state.get("last_reset_ts")
+        expected_action_seq[vacuum_entity] = state.get("manual_action_seq")
         before = deepcopy(state)
         new_state, dirty = tick_device(hass, device, state)
         if dirty:
@@ -270,7 +272,7 @@ async def async_tick_water_state(
     # rewriting the whole Store every minute.
     written = await storage.async_set_tank_states(
         changed, expected_reset_ts=expected_reset_ts, delay_seconds=None if refilled else delay_save_seconds,
-        persist=substantive or refilled)
+        persist=substantive or refilled, expected_action_seq=expected_action_seq)
     return written if isinstance(written, dict) else changed
 
 
@@ -2148,6 +2150,26 @@ def _tick_device_pass(
         _record_accounting(state, "mopped_distance", None, "explicit_user_configuration", "distance_unavailable_or_unit_unknown")
     state["last_mopped_distance_m"] = curr_distance_m
     state["last_distance_wet"] = distance_wet
+
+    # A labelled per-m2 estimate on a robot that reports no area at all (Tapo
+    # over Matter): charge active mopping time at that estimate times a typical
+    # mopping pace, with a wider uncertainty. A learned time rate, a measured or
+    # user rate and the calibration from Tank empty all take precedence.
+    time_prior = None
+    if (usage_per_minute is None and not nominal_time_applied and usage_per_m2 is not None
+            and device.get("estimate_basis") in estimation.ESTIMATE_BASES
+            and not (device.get("area_sensor") or device.get("area_attribute"))
+            and not device.get("water_volume_sensor") and not tapovac
+            and not (distance_sensor and distance_rate is not None)
+            and not device.get("usage_ml_per_active_minute")):
+        time_prior = estimation.time_prior_ml_per_minute(usage_per_m2)
+    if time_prior is not None:
+        usage_per_minute = time_prior
+        if time_evidence != "device_calibrated":
+            time_evidence = estimation.LABELED_ESTIMATE
+    if bool(state.get("time_prior_active")) != (time_prior is not None):
+        state["time_prior_active"] = time_prior is not None
+        dirty = True
 
     # Matter and some vendor integrations expose only operational state and
     # cleaning mode.  When no trustworthy area sample is available, estimate

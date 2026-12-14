@@ -145,6 +145,17 @@ async def async_mark_empty_with_owner(hass: HomeAssistant, vacuum_entity: str) -
     return vacuum_entity, state
 
 
+async def async_undo_action(hass: HomeAssistant, vacuum_entity: str, token: str) -> tuple[str, dict[str, Any]]:
+    """Undo the card's last Refilled or Tank empty for this robot (30 s window)."""
+    kind, state = await storage(hass).async_undo(vacuum_entity, token)
+    ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
+    if ticker is not None:
+        await ticker.run({vacuum_entity})
+        state = await storage(hass).async_get_tank_state(vacuum_entity)
+    async_notify(hass, {"tank_states": {vacuum_entity: state}})
+    return kind, state
+
+
 async def async_set_options(hass: HomeAssistant, vacuum_entity: str, patch: dict[str, Any]) -> dict[str, Any]:
     settings = await storage(hass).async_set_device_options(vacuum_entity, patch)
     _rebind(hass)

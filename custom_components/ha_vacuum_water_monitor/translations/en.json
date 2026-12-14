@@ -51,7 +51,7 @@
         "name": "Refilled"
       },
       "tank_empty": {
-        "name": "Tank empty"
+        "name": "The tank is empty now"
       }
     },
     "sensor": {

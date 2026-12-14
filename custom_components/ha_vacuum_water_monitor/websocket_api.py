@@ -389,7 +389,8 @@ def _authorize(feature: str, operation: str):
                     self.response = ("error", identity, code, message)
             buffered = Buffered(connection)
             route_sources = ((msg["vacuum_entity"],) if msg.get("type") in
-                             (f"{DOMAIN}/reset_tank", f"{DOMAIN}/mark_empty") and msg.get("vacuum_entity") else ())
+                             (f"{DOMAIN}/reset_tank", f"{DOMAIN}/mark_empty", f"{DOMAIN}/undo_action")
+                             and msg.get("vacuum_entity") else ())
             token = set_write_guard(user_id, tuple(features), entities, read_entities=source_entities,
                                     route_sources=route_sources, fence_policy=True,
                                     policy_snapshot=initial_policy) if operation == "execute" else None
@@ -957,8 +958,17 @@ async def _ws_reset_tank(
         return
     from .robots import async_mark_refilled_with_owner
 
+    issued = _storage(hass).undo_issued
     owner, state = await async_mark_refilled_with_owner(hass, msg["vacuum_entity"], "card")
-    connection.send_result(msg["id"], {"state": state, "vacuum_entity": owner})
+    connection.send_result(msg["id"], {"state": state, "vacuum_entity": owner, "undo": _undo_offer(hass, owner, issued)})
+
+
+def _undo_offer(hass: HomeAssistant, vacuum_entity: str, issued_before: int) -> dict[str, Any] | None:
+    """Offer Undo only for the action this request recorded (not a repeated press)."""
+    storage = _storage(hass)
+    if storage.undo_issued == issued_before:
+        return None
+    return storage.undo_offer(vacuum_entity)
 
 
 @websocket_api.websocket_command(
@@ -1173,12 +1183,35 @@ async def _ws_mark_empty(hass, connection, msg):
     if not msg["vacuum_entity"].startswith("vacuum.") or hass.states.get(msg["vacuum_entity"]) is None:
         connection.send_error(msg["id"], "invalid_payload", "Select an existing vacuum entity")
         return
+    issued = _storage(hass).undo_issued
     try:
         owner, state = await async_mark_empty_with_owner(hass, msg["vacuum_entity"])
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_payload", str(err))
         return
-    connection.send_result(msg["id"], {"state": state, "vacuum_entity": owner})
+    connection.send_result(msg["id"], {"state": state, "vacuum_entity": owner, "undo": _undo_offer(hass, owner, issued)})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/undo_action",
+    vol.Required("vacuum_entity"): str,
+    vol.Required("token"): str,
+})
+@websocket_api.async_response
+@_authorize("water", "execute")
+async def _ws_undo_action(hass, connection, msg):
+    """Undo Refilled or The tank is empty now within 30 seconds."""
+    from .robots import async_undo_action
+
+    if not msg["vacuum_entity"].startswith("vacuum."):
+        connection.send_error(msg["id"], "invalid_payload", "Select an existing vacuum entity")
+        return
+    try:
+        kind, state = await async_undo_action(hass, msg["vacuum_entity"], msg["token"])
+    except ValueError as err:
+        connection.send_error(msg["id"], str(err) if str(err).startswith("undo_") else "invalid_payload", str(err))
+        return
+    connection.send_result(msg["id"], {"state": state, "vacuum_entity": msg["vacuum_entity"], "undone": kind})
 
 
 @websocket_api.websocket_command({
@@ -1273,6 +1306,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         _ws_set_device_options,
         _ws_set_robot_link,
         _ws_mark_empty,
+        _ws_undo_action,
         _ws_dashboard_backup_prepare,
         _ws_dashboard_backup_list,
         _ws_dashboard_backup_get,

@@ -18,7 +18,7 @@ class MatterMissingRateTests(unittest.TestCase):
         tick._record_accounting(state, "active_time", 5, "user_calibration", None)
         self.assertIsNone(state["missing_usage_rate_reason"])
 
-    def test_actual_profile_reports_missing_rate_instead_of_a_refill(self):
+    def _matter_rv50(self):
         entities = [
             {"entity_id": "vacuum.robot", "platform": "matter", "device_id": "test", "unique_id": "vac"},
             {"entity_id": "sensor.status", "platform": "matter", "device_id": "test", "unique_id": "status", "translation_key": "operational_state"},
@@ -27,8 +27,12 @@ class MatterMissingRateTests(unittest.TestCase):
         desc = discovery.discover_descriptors(entities, [
             {"id": "test", "manufacturer": "Tapo", "model": "RV50 Pro Omni (1797)", "model_id": "1797"}
         ], {})[0]
-        device = sc.build_vacuum_devices({}, {}, [desc])[0]
-        eff = effective({}, desc)
+        return desc, sc.build_vacuum_devices({}, {}, [desc])[0], effective({}, desc)
+
+    def test_actual_profile_charges_active_time_at_the_labelled_estimate(self):
+        """5.16.0 (#10): Matter reports no area; active mopping time is charged at
+        the rotating-pad class prior times a typical pace, labelled with a wider band."""
+        desc, device, eff = self._matter_rv50()
         self.assertEqual(desc["profile_key"], "tapo_rv50_pro_omni")
         self.assertEqual(eff.get("usage_ml_per_active_minute"), {})
         state, _ = tick.tick_device(_Hass({
@@ -36,25 +40,40 @@ class MatterMissingRateTests(unittest.TestCase):
             "select.mode": _S("Vacuum and Mop;Deep Clean"),
         }), eff, {"initialized": True, "used_ml": 100, "last_tick_ts": 1000000,
                   "last_status": "running", "last_reset_ts": 900000}, now_ts=1060000)
+        # Matter cleaning mode names no water level: default 7 ml/m2 x 1.2 m2/min, one minute
+        self.assertAlmostEqual(state["used_ml"], 108.4, places=1)
+        self.assertIsNone(state.get("last_accounting_reason"))
+        self.assertEqual(state["last_accounting_evidence"], "labeled_estimate")
+        self.assertTrue(state["time_prior_active"])
+        estimate = sc.estimate_water_state(device, state, {})
+        self.assertIsNotNone(estimate["remaining_ml"])
+        self.assertEqual(estimate["uncertainty_percent"], 75)
+        self.assertEqual(estimate["estimate_method"], "active_time_prior")
+        report = health.robot_health(device, eff, state, estimate)
+        self.assertNotIn("missing_usage_rate", [c["id"] for c in report["checks"]])
+
+    def test_own_time_rate_replaces_the_labelled_estimate(self):
+        _, _, eff = self._matter_rv50()
+        eff = {**eff, "usage_ml_per_active_minute": {"default": 3}, "accounting_evidence": "user_calibration",
+               "time_accounting_evidence": "user_calibration"}
+        state, _ = tick.tick_device(_Hass({
+            "vacuum.robot": _S("cleaning"), "sensor.status": _S("running"), "select.mode": _S("Vacuum and Mop"),
+        }), eff, {"initialized": True, "used_ml": 0, "last_tick_ts": 1000000,
+                  "last_status": "running", "last_reset_ts": 900000}, now_ts=1060000)
+        self.assertAlmostEqual(state["used_ml"], 3, places=1)
+        self.assertFalse(state.get("time_prior_active"))
+
+    def test_robot_without_estimate_still_reports_missing_rate(self):
+        """No labelled estimate (unknown model): still no invented dose."""
+        _, device, eff = self._matter_rv50()
+        eff = {k: v for k, v in eff.items() if k not in ("estimate_basis", "usage_ml_per_m2")}
+        state, _ = tick.tick_device(_Hass({
+            "vacuum.robot": _S("cleaning"), "sensor.status": _S("running"),
+            "select.mode": _S("Vacuum and Mop;Deep Clean"),
+        }), eff, {"initialized": True, "used_ml": 100, "last_tick_ts": 1000000,
+                  "last_status": "running", "last_reset_ts": 900000}, now_ts=1060000)
         self.assertEqual(state["used_ml"], 100)
         self.assertEqual(state["last_accounting_reason"], "missing_time_rate")
-        estimate = sc.estimate_water_state(device, state, {})
-        self.assertIsNone(estimate["remaining_ml"])
-        report = health.robot_health(device, eff, state, estimate)
-        checks = {c["id"]: c for c in report["checks"]}
-        self.assertIn("missing_usage_rate", checks)
-        self.assertEqual(checks["missing_usage_rate"]["params"]["reason"], "missing_time_rate")
-        self.assertFalse(checks["missing_usage_rate"]["repair"])
-        self.assertFalse(any(c["fix"] == "confirm_full" for c in checks.values()))
-        self.assertNotIn("no_empty_signal", checks)
-        # Finishing the run must not return to the same ineffective Repair.
-        docked, _ = tick.tick_device(_Hass({
-            "vacuum.robot": _S("docked"), "sensor.status": _S("docked"),
-            "select.mode": _S("Vacuum and Mop;Deep Clean"),
-        }), eff, state, now_ts=1120000)
-        after = health.robot_health(device, eff, docked, sc.estimate_water_state(device, docked, {}))
-        self.assertIn("missing_usage_rate", [c["id"] for c in after["checks"]])
-        self.assertFalse(any(c["fix"] == "confirm_full" for c in after["checks"]))
 
     def test_missing_rate_is_distinct_from_an_incomplete_balance(self):
         for reason in ("missing_time_rate", "missing_area_rate", "missing_wash_rate", "missing_intensity_factor"):
