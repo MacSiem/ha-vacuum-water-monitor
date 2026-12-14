@@ -12,6 +12,27 @@ it as sensors plus a bundled dashboard card.
 
 Home Assistant restarts preserve a complete balance after an observed completed cleaning/wash session. Interruptions during active cleaning or washing still require continuous evidence; unchanged floor area alone cannot prove that no water was used for washing. An already incomplete balance keeps its recorded reason and is not silently repaired by an update.
 
+## Installation
+
+1. In Home Assistant 2026.11 and later, open [Marketplace](https://www.home-assistant.io/integrations/marketplace/) and search for **Vacuum Water Monitor**. On earlier supported versions, use HACS.
+2. Install the integration. If it is not listed, add `https://github.com/MacSiem/ha-vacuum-water-monitor` as a custom repository in the **Integration** category.
+3. Restart Home Assistant.
+4. Go to Settings → Devices & services → Add integration, then search for
+   **Vacuum Water Monitor**.
+
+The integration registers the bundled Lovelace card automatically — you do not need to add
+a Lovelace resource manually.
+
+**New installation.** The steps above are the whole installation, whichever category HACS or
+Marketplace shows. Where an installation still lists Vacuum Water Monitor as a **Dashboard**
+(an entry added before 5.0), the download contains the card only; its data comes from the
+integration, see [Nothing to do when you update](#nothing-to-do-when-you-update).
+
+Without HACS or Marketplace, download the source archive of the latest
+[GitHub release](https://github.com/MacSiem/ha-vacuum-water-monitor/releases/latest), copy the
+folder `custom_components/ha_vacuum_water_monitor` to `/config/custom_components/`, restart
+Home Assistant and add the integration.
+
 ## Check your model and help improve the consumption database
 
 We are building **Vacuum Consumption Data**, a separate open dataset for model-specific
@@ -223,11 +244,24 @@ the card does not invent an area-to-time conversion. The Diagnostics section sho
 adapter, resolved profile, signal roles, estimate source, uncertainty and calibration
 anchor.
 
+### Labelled time estimate for Tapo over Matter (5.16)
+
+A Tapo RV50 Pro Omni connected only through Matter reports when it mops, but not how
+much floor it covered. Until 5.15 its remaining water therefore stayed unknown. From
+5.16 the integration charges each active mopping minute at a **labelled estimate**:
+the model's typical water per m² multiplied by a typical 1.2 m² mopped per minute
+(about 8 ml per minute for this model). The uncertainty shown is at least ±75 % until
+three tanks are calibrated, and Diagnostics shows the method as *active time estimate*.
+It is not a measurement. Press **The tank is empty now** when the tank runs dry: the
+calibration it records takes precedence over the estimate, and a measured rate you enter
+always wins. A robot that also has the TapoVac integration linked keeps the TapoVac data
+instead and does not use this estimate.
+
 ### Private nominal time learning (5.12)
 
-For a robot such as Tapo over Matter that exposes a recognized mop-cleaning mode but no usable area/duration counter or calibrated time rate, a confirmed full tank starts private observation. An exact empty indication for the tracked reservoir, or the existing Tank empty action, completes the sample. Only observed active floor-mopping minutes contribute exposure; idle, vacuum-only and dock washing do not. Dock water nevertheless belongs to total tank depletion, so the result is a whole-cycle tank-depletion estimate per active mopping minute, not a measured floor flow.
+For a robot such as Tapo over Matter that exposes a recognized mop-cleaning mode but no usable area/duration counter or calibrated time rate, a confirmed full tank starts private observation. An exact empty indication for the tracked reservoir, or **The tank is empty now**, completes the sample. Only observed active floor-mopping minutes contribute exposure; idle, vacuum-only and dock washing do not. Dock water nevertheless belongs to total tank depletion, so the result is a whole-cycle tank-depletion estimate per active mopping minute, not a measured floor flow.
 
-An automatic empty signal must explicitly describe the tracked reservoir. A generic Matter robot error does not establish that the station’s clean-water tank is empty; the manual Tank empty action remains available for that confirmation.
+An automatic empty signal must explicitly describe the tracked reservoir. A generic Matter robot error does not establish that the station’s clean-water tank is empty; the **The tank is empty now** button remains available for that confirmation.
 
 Three consecutive compatible full-to-empty samples are needed before use, with maximum/minimum nominal rate no greater than 1.25. This repeatability policy is not a physical error bound. Before qualification the coefficient and remaining estimate stay unknown, while progress is visible in Diagnostics. The nominal rate uses the configured tank capacity and an explicit 5% assumed residual at empty; that residual is not a measured level. Independent physical accuracy is not established. A qualified rate is applied only from the next confirmed full tank, avoiding retroactive changes to recorded usage.
 
@@ -297,27 +331,6 @@ Version **5.13.1** (screens captured on 5.13.0-beta.3) with synthetic device dat
 ![Water panel — Polish, 320 px](docs/screenshots/5.13/water-pl-mobile.png)
 
 The previous [5.12.0 QA gallery](docs/screenshots/5.12/README.md) remains available for historical reference.
-
-## Installation
-
-1. In Home Assistant 2026.11 and later, open [Marketplace](https://www.home-assistant.io/integrations/marketplace/) and search for **Vacuum Water Monitor**. On earlier supported versions, use HACS.
-2. Install the integration. If it is not listed, add `https://github.com/MacSiem/ha-vacuum-water-monitor` as a custom repository in the **Integration** category.
-3. Restart Home Assistant.
-4. Go to Settings → Devices & services → Add integration, then search for
-   **Vacuum Water Monitor**.
-
-The integration registers the bundled Lovelace card automatically — you do not need to add
-a Lovelace resource manually.
-
-**New installation.** The steps above are the whole installation, whichever category HACS or
-Marketplace shows. Where an installation still lists Vacuum Water Monitor as a **Dashboard**
-(an entry added before 5.0), the download contains the card only; its data comes from the
-integration, see [Nothing to do when you update](#nothing-to-do-when-you-update).
-
-Without HACS or Marketplace, download the source archive of the latest
-[GitHub release](https://github.com/MacSiem/ha-vacuum-water-monitor/releases/latest), copy the
-folder `custom_components/ha_vacuum_water_monitor` to `/config/custom_components/`, restart
-Home Assistant and add the integration.
 
 ## Quick start
 
@@ -394,7 +407,7 @@ Settings entities on each robot's device:
 | Tank size | number (mL, config) | The usable clean-water tank; setting it overrides the model database |
 | Refill from dock automatically | switch (config) | Only for docks that report their clean tank empty and refilled |
 | Refilled | button | Confirms a full tracked tank; duplicate healthy refills within 10 minutes are suppressed. An incomplete balance can be rebaselined after a real full refill. |
-| Tank empty | button | Confirms the tracked reservoir is empty when no verified automatic empty signal is available. Learning still requires a qualified complete cycle. |
+| The tank is empty now | button | Only for robots without their own empty-tank signal. Confirms the tracked reservoir is empty; the card shows the same button at the top of its water view, with Undo for 30 seconds. Learning still requires a qualified complete cycle. |
 
 **Diagnostics:** Settings → Devices & services → Vacuum Water Monitor → ⋮ → *Download
 diagnostics* gives a local file with health, detected signals and recent history. User-assigned
@@ -462,8 +475,12 @@ the same early warning.
 
 ### Extra sensor hooks
 
-These optional keys let you wire additional entities into the water accounting
-(used by both the card and the server-side integration):
+These optional keys let you wire additional entities into the water accounting.
+From 5.16 opening a dashboard no longer copies card YAML into the integration:
+the card's YAML chooses which robots that card shows. Values saved by earlier
+versions stay in use. To assign a signal for the integration's sensors, use
+**Signal mapping** under the card's *Settings* (see [Mapping signals by hand](#mapping-signals-by-hand)).
+
 
 | Option | Example | What it does |
 |---|---|---|

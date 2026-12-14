@@ -132,9 +132,20 @@ An explicitly bound `water_volume_sensor` with matching `water_volume_reservoir`
 
 `physical_learning_resolution` exposes status, measured basis, scope, reason, sample count, pending count and coefficient. The physical level remains authoritative for the live balance, including when it is unavailable. To use the fit after intentionally removing that binding, set `physical_learning_source_sensor` in the configured device to the exact former sensor entity, observe the binding removal, then confirm a full refill. Only a fully known matching context, same reservoir and area binding, and a completed session within the three-sample area domain qualify. The ordinary whole-cycle consumer charges the total once; it never treats the coefficient as an interval or individual-action dose. Existing personal and compatible approved public profiles take precedence. No configuration transition or refill is inferred from a sensor becoming unavailable. DIY external counters are projections and do not yet establish the required continuous same-reservoir observation contract. A measured source and repetition alone do not establish an independent physical error bound.
 
+### Labelled active-time estimate (5.16)
+
+When no area/duration counter, user time rate, physical level, distance rate or
+TapoVac source applies and the resolved profile has a labelled class estimate per m²,
+active mopping minutes are charged at `usage_ml_per_m2 × 1.2 m²/min`
+(`estimation.time_prior_ml_per_minute`). Evidence is `labeled_estimate`, Diagnostics
+reports `estimate_method: active_time_prior`, and the uncertainty band is at least
+±75 % while fewer than three calibration samples exist. Device calibration from an
+empty boundary, a qualified nominal rate and user rates take precedence; the estimate
+never feeds nominal learning, which keeps observing exposure independently.
+
 ### Private nominal time learning (5.12)
 
-For a robot such as Tapo over Matter that exposes a recognized mop-cleaning mode but no usable area/duration counter or calibrated time rate, a confirmed full tank starts private observation. An exact empty indication for the tracked reservoir, or the existing Tank empty action, completes the sample. Only observed active floor-mopping minutes contribute exposure; idle, vacuum-only and dock washing do not. Dock water nevertheless belongs to total tank depletion, so the result is a whole-cycle tank-depletion estimate per active mopping minute, not a measured floor flow.
+For a robot such as Tapo over Matter that exposes a recognized mop-cleaning mode but no usable area/duration counter or calibrated time rate, a confirmed full tank starts private observation. An exact empty indication for the tracked reservoir, or **The tank is empty now**, completes the sample. Only observed active floor-mopping minutes contribute exposure; idle, vacuum-only and dock washing do not. Dock water nevertheless belongs to total tank depletion, so the result is a whole-cycle tank-depletion estimate per active mopping minute, not a measured floor flow.
 
 Three consecutive compatible full-to-empty samples are needed before use, with maximum/minimum nominal rate no greater than 1.25. After activation, three consecutive mutually compatible divergent samples are required to replace the last accepted rate; a single outlier leaves it intact. The existing `nominal_time_resolution` diagnostic includes `reason` and `pending_count`, and candidates remain local across restarts. The replacement applies at the next confirmed full tank. This repeatability policy is not a physical error bound. Before qualification the coefficient and remaining estimate stay unknown, while progress is visible in Diagnostics. The nominal rate uses the configured tank capacity and an explicit 5% assumed residual at empty; that residual is not a measured level. Independent physical accuracy is not established. A qualified rate is applied only from the next confirmed full tank, avoiding retroactive changes to recorded usage.
 

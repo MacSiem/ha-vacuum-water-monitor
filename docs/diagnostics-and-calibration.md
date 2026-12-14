@@ -179,7 +179,7 @@ For a supported current mop mode with a known tracked capacity but no usable are
 
 Diagnostics shows `unavailable`, `provisional` or `active`, accepted sample count, nominal basis, residual assumption and private scope. Unknown modes, unavailable observations, setting/capacity changes, partial refills and active observation gaps over 180 seconds reject the open sample. Completed compatible samples are retained locally. Unexposed settings remain explicit unknowns; repeatability cannot prove that an unexposed setting never changed.
 
-A generic Matter robot empty alarm does not establish that an inferred station clean-water tank is empty. In that case **Tank empty** remains available for the user’s confirmation of the tracked reservoir. Automatic anchors still require the same-reservoir contract.
+A generic Matter robot empty alarm does not establish that an inferred station clean-water tank is empty. In that case **The tank is empty now** remains available for the user’s confirmation of the tracked reservoir. Automatic anchors still require the same-reservoir contract.
 
 The full bank stays in the local Store and authenticated household `get_state`; live events and sensor attributes contain the small `nominal_time_resolution` summary without raw sample history. Nothing is uploaded or added to the shared dataset automatically.
 

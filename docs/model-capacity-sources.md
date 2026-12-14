@@ -21,7 +21,8 @@ capacity and H50 Pro dirty capacity remain unknown where source review did not s
 an exact default. Earlier docs listing approximate values or cross-model rates are superseded.
 
 To add a profile, identify its exact source/model/region, record the claim and access date,
-keep all unknowns explicit, then run the validator, JSON Schema and generator check.
+keep all unknowns explicit, then run the validator, JSON Schema and catalog contract check (the card receives the
+catalog from the integration; nothing is generated into the card).
 Do not copy a model's rate or reservoir to a similarly named product.
 
 ```

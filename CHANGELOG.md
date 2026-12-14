@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.16.0 (Unreleased)
+
+Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
+
+**Refilled and The tank is empty now, right on the water card (#26)**
+- The water card shows **Refilled** at the top, next to the ring, without opening anything. Robots that cannot tell by themselves that the tank ran dry (for example the Ecovacs T90 Pro Omni) also get **The tank is empty now** there, the same robots that have this button on their device page.
+- After either button, **Undo** stays available for 30 seconds and puts back the previous state. Undoing The tank is empty now also removes what that tank taught the calibration. Undo is refused once the robot has used water since, and the card says so.
+- One press sends one request, also when the button is tapped twice. The card confirms in your language ("Zapisano dolanie…", "Refill saved…") instead of a short "Done!".
+- The button entity is now called **The tank is empty now** / **Zbiornik jest teraz pusty**, and in Polish **Dolano** instead of "Dolane", matching the card. Existing entities keep their entity IDs; on a new installation the empty-tank button's entity ID follows the new name (for example `button.<robot>_the_tank_is_empty_now`), so check automations that you copy from an older setup.
+- Household members who may view but not act see the buttons greyed out with the reason; permissions are unchanged.
+
+**Easier to read on a phone**
+- Below about 450 px the ring and the buttons come first, the details follow.
+- Icons replace emoji, no text is smaller than 12 px, and buttons are at least 44 px tall.
+- When the level is shown as a range, the ring shows the middle of that range instead of a full ring next to "3.1–5.0 L".
+- The forecast note says what is missing: "The forecast appears after 3 mopping runs (recorded: 1 of 3)" / "Prognoza pojawi się po 3 sprzątaniach z mopem (zapisane: 1 z 3)".
+- Long words are no longer split in the middle; only long entity names and codes wrap anywhere.
+
+**Tapo RV50 Pro Omni over Matter (#10)**
+- With Matter only, the robot reports when it mops but not how much floor it covered, so the remaining water stayed unknown. Now each mopping minute is counted at a labelled estimate (about 8 ml per minute: the typical 7 ml/m² for its mop pads times a typical 1.2 m² per minute), shown with at least ±75 % uncertainty. Press **The tank is empty now** when it runs dry; that calibration takes precedence, and your own rate always wins.
+- With the TapoVac integration linked, the robot keeps using the TapoVac data and does not use this estimate.
+
+**A lighter card**
+- The card file is about half the size (954 KB → 518 KB). The model list no longer ships inside it: the integration sends the models of your robots when the card opens and the full list when you open the model database in Settings. Models are recognised only by the integration.
+- An open card updates only when one of its own robots changes, not on every change elsewhere in Home Assistant.
+- Opening a dashboard no longer saves the card's YAML into the integration. The YAML chooses which robots the card shows; values saved by earlier versions stay. Assign signals in the card's Settings (Signal mapping).
+- The sidebar panel loads a versioned script, so after an update it never keeps an old copy.
+
 ## 5.15.0 (2026-12-13)
 
 Everything from 5.15.0-beta.1 to beta.6 in one stable release. Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
