@@ -201,6 +201,8 @@ def robot_health(
         "calibration_samples": samples,
         "calibration_factor": estimate.get("calibration_factor"),
         "can_calibrate": can_calibrate,
+        # The same rule as the robot's "The tank is empty now" button entity.
+        "manual_empty_button": not has_empty_signal(effective) and not plumbed_supply,
         "refill_method": method,
         "auto_refill_supported": not plumbed_supply and supports_auto_refill(effective),
         "auto_refill": method == "dock_auto",

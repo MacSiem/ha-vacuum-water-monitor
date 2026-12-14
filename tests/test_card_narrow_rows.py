@@ -11,7 +11,7 @@ class NarrowRows(unittest.TestCase):
         self.source = CARD.read_text()
 
     def test_last_tank_event_row_stacks_label_above_value(self):
-        self.assertIn('<div class="row row-long"><span class="row-label">\\uD83D\\uDD04 ${refillLabel}</span>', self.source)
+        self.assertIn('<div class="row row-long"><span class="row-label">${_vwmIcon(\'refresh\')} ${refillLabel}</span>', self.source)
         self.assertIn(".card .row.row-long { flex-direction:column;", self.source)
 
     def test_value_keeps_a_minimum_width_and_wraps_by_word(self):

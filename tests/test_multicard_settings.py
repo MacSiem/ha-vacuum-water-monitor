@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MultiCardSettingsTests(unittest.TestCase):
-    def test_two_authored_cards_preserve_both_devices_without_write_loop(self):
+    def test_two_authored_cards_open_without_writing_settings(self):
         script = r"""
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
@@ -57,10 +57,10 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
    await new Promise(r=>setTimeout(r,25));
  }
  await new Promise(r=>setTimeout(r,100));
- assert.deepEqual(state.settings.configured_devices.map(d=>d.vacuum_entity).sort(),['vacuum.a','vacuum.b']);
+ // 5.16.0: opening a dashboard never writes settings; the YAML only picks the robots shown.
+ assert.deepEqual(state.settings.configured_devices,[]);assert.equal(writes.length,0);
  assert.equal(state.settings.robot_links['vacuum.keep'],'distinct');
  assert.equal(state.tank_states['vacuum.a'].used_ml,123);assert.equal(state.tank_states['vacuum.b'].used_ml,456);
- assert(writes.length<=4,'automatic writes must converge');
  // A real incoming state event must preserve an open draft while the card rerenders.
  cards[0]._activeTab='settings';cards[0]._lastHtml='';cards[0]._render();
  let draft=cards[0].shadowRoot.querySelector('details.contribution-form');

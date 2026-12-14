@@ -402,7 +402,8 @@ async def _async_register_standalone_panel(hass: HomeAssistant) -> None:
     await panel_custom.async_register_panel(
         hass, frontend_url_path=_PANEL_URL_PATH, webcomponent_name="vwm-standalone-panel",
         sidebar_title="Vacuum Water Monitor", sidebar_icon="mdi:water-percent",
-        module_url=f"/{DOMAIN}/vwm-panel.js", require_admin=False,
+        # Versioned like the card, so an update never keeps an old panel script.
+        module_url=f"/{DOMAIN}/vwm-panel.js?v={VERSION}", require_admin=False,
         config={"card_url": current_card_url(hass)},
     )
     bucket["_standalone_panel_registered"] = True

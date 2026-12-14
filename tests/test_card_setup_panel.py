@@ -180,10 +180,12 @@ class CardSetupPanelTests(unittest.TestCase):
         self.assertIn("Typical error of recent tanks: \u00b14.2%", html)
         self.assertIn("Wystarczy na ok. 4 sprzątania (ok. 6.5 dni)", self.out["okPl"])
 
-    def test_partial_fill_and_tank_empty_button(self):
+    def test_partial_fill_hint_points_to_the_water_card_action(self):
+        # 5.16.0: The tank is empty now sits in the water card's action block,
+        # not inside the collapsed setup checks.
         html = self.out["partial"]
         self.assertIn("for example a partly filled tank", html)
-        self.assertIn('data-setup="mark-empty"', html)
+        self.assertNotIn('data-setup="mark-empty"', html)
         self.assertNotIn("confirm-full", html)
 
     def test_missing_last_tank_error_is_not_reported_as_zero(self):
