@@ -17,7 +17,7 @@ global.customElements = { get(n) { return classes[n]; }, define(n, c) { classes[
 global.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 global.history = { replaceState() {} }; global.location = { pathname: '/' }; global.window = global;
 global.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } };
-vm.runInThisContext(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js', 'utf8'));
+vm.runInThisContext(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js', 'utf8'));require('./tests/catalog_preload.cjs')(classes['ha-vacuum-water-monitor']);
 const Card = classes['ha-vacuum-water-monitor'];
 const reports = JSON.parse(process.argv[1]);
 (async () => {

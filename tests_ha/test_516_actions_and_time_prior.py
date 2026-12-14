@@ -215,3 +215,26 @@ async def test_linked_matter_and_tapovac_adv_never_use_the_time_estimate(hass, h
     # Recorded for the report: what the linked owner shows without your own rate.
     print("LINKED", {k: report.get(k) for k in ("remaining_percent", "estimate_basis", "uncertainty_percent")},
           [c["id"] for c in report["checks"]], tank.get("last_accounting_reason"), tank.get("used_ml"))
+
+
+async def test_profile_catalog_serves_the_robots_models_and_the_whole_list(hass, hass_ws_client):
+    """D: the card embeds no model list; the integration resolves and serves it."""
+    _matter_rv50(hass)
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    listed = await _ws(client, {"type": f"{DOMAIN}/list_vacuums"})
+    key = next(v for v in listed["result"]["vacuums"] if v["entity_id"] == VACUUM)["profile_key"]
+    assert key == "tapo_rv50_pro_omni"
+    named = await _ws(client, {"type": f"{DOMAIN}/profile_catalog", "keys": [key, "tapo_rv50_pro", "nonsense"]})
+    assert named["success"], named
+    result = named["result"]
+    assert result["complete"] is False
+    assert set(result["profiles"]) == {"generic", key}
+    assert result["aliases"] == {key: key, "tapo_rv50_pro": key}
+    assert result["profiles"][key]["profile_descriptor"]["profile_key"] == key
+    everything = await _ws(client, {"type": f"{DOMAIN}/profile_catalog"})
+    assert everything["result"]["complete"] is True
+    assert len(everything["result"]["profiles"]) > 100
+    assert all("profile_descriptor" not in entry for entry in everything["result"]["profiles"].values())
+    too_many = await _ws(client, {"type": f"{DOMAIN}/profile_catalog", "keys": ["x"] * 51})
+    assert not too_many["success"]

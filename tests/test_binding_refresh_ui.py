@@ -13,7 +13,7 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  for(const lang of ['en','pl'])for(const kind of ['measurement','measurement_minimal','reprofile','settings']){
   const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/'});
-  dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));
+  dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));require('./tests/catalog_preload.cjs')(dom.window);
   const id='vacuum.robot',card=dom.window.document.createElement('ha-vacuum-water-monitor'),calls=[];
   card.setConfig({vacuum_entity:id,water_total_ml:4000});
   const settings={sharing_intro_choice:'not_now'};

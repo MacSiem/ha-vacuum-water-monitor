@@ -799,6 +799,20 @@ def _vacuum_list(hass: HomeAssistant, stored: dict[str, Any]) -> dict[str, Any]:
     return {"vacuums": vacuums, "balance_links": settings.get("robot_links") or {}}
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/profile_catalog",
+    vol.Optional("keys"): vol.All([str], vol.Length(max=50)),
+})
+@websocket_api.async_response
+@_authorize("water", "read")
+async def _ws_profile_catalog(hass, connection, msg):
+    """Model catalog for the card: named models when it loads, all on request."""
+    from .profile_catalog import client_catalog
+    keys = msg.get("keys")
+    result = await hass.async_add_executor_job(client_catalog, keys)
+    connection.send_result(msg["id"], result)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/get_state"})
 @websocket_api.async_response
 @_authorize("water", "read")
@@ -1290,6 +1304,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         _ws_get_feature_access,
         _ws_set_feature_access,
         _ws_list_vacuums,
+        _ws_profile_catalog,
         _ws_get_state,
         _ws_set_settings,
         _ws_refresh_bindings,

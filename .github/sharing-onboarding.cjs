@@ -57,7 +57,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(sr.getElementById('cal-share-enabled').checked,false,'interest does not enable packet preview or sharing');
   assert.equal(sr.getElementById('cal-share-consent').checked,false);
   assert.equal(sr.getElementById('cal-download').disabled,true);
-  assert.deepEqual(calls.map(c=>c.type),['ha_vacuum_water_monitor/set_settings','ha_vacuum_water_monitor/set_settings']);
+  assert.deepEqual(calls.filter(c=>!c.type.endsWith('/profile_catalog')).map(c=>c.type),['ha_vacuum_water_monitor/set_settings','ha_vacuum_water_monitor/set_settings']);
   sr.getElementById('cal-share-enabled').click();sr.getElementById('cal-preview').click();await settle();
   assert.equal(sr.getElementById('cal-export-preview').hidden,false);
   assert.equal(JSON.parse(sr.getElementById('cal-export-preview').value).publication_consent,false);

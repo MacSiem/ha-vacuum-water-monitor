@@ -92,6 +92,8 @@ async function smokeHostileIcons(target) {
   try {
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     el.setConfig({
       type: 'custom:' + target.tag,
@@ -143,6 +145,8 @@ async function smokeEmptyFirstRun(target) {
     const { window } = dom;
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     el.setConfig({ type: 'custom:' + target.tag });
     window.document.body.appendChild(el);
@@ -172,6 +176,8 @@ async function smokeDraftAndCalibration(target) {
   try {
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     const hass = mockHass({
       states: {
@@ -184,7 +190,7 @@ async function smokeDraftAndCalibration(target) {
         calls.push(message);
         if (message.type.endsWith('/get_state')) return { settings, tank_states: {} };
         if (message.type.endsWith('/list_vacuums')) {
-          return { vacuums: [{ entity_id: 'vacuum.a170', name: 'Qrevo 5AE' }] };
+          return { vacuums: [{ entity_id: 'vacuum.a170', name: 'Qrevo 5AE', profile_key: 'roborock_qrevo_5ae', tracked_capacity_ml: 4000, tracked_reservoir: 'dock_clean' }] };
         }
         if (message.type.endsWith('/set_settings')) {
           if (rejectSettingsSave) throw new Error('simulated Store failure');
@@ -212,17 +218,19 @@ async function smokeDraftAndCalibration(target) {
     await el._ensureServerState();
     await delay(0);
 
+    // 5.16.0: the integration recognises models (profile_key); the card follows
+    // it and an explicit brand_profile, and never guesses from an entity id.
     const modelCases = [
-      [{ vacuum_entity: 'vacuum.a170' }, 4000],
+      [{ vacuum_entity: 'vacuum.a170', profile_key: 'roborock_qrevo_5ae' }, 4000],
       [{ vacuum_entity: 'vacuum.living_room', brand_profile: 'roborock.vacuum.a170' }, 4000],
-      [{ vacuum_entity: 'vacuum.a245' }, 4000], // Sourced clean-water capacity (notebookcheck review + Roborock FAQ), 5.7
-      [{ vacuum_entity: 'vacuum.xiaomi_h50' }, 4000],
-      [{ vacuum_entity: 'vacuum.xiaomi_robot_vacuum_h50_pro' }, 4000],
-      [{ vacuum_entity: 'vacuum.tapo_rv50_pro_omni' }, 5000]
+      [{ vacuum_entity: 'vacuum.x', profile_key: 'roborock_qrevo_curv_2_flow' }, 4000], // Sourced clean-water capacity (notebookcheck review + Roborock FAQ), 5.7
+      [{ vacuum_entity: 'vacuum.x', profile_key: 'tapo_rv50_pro_omni' }, 5000],
+      [{ vacuum_entity: 'vacuum.xiaomi_h50' }, 0],
+      [{ vacuum_entity: 'vacuum.tapo_rv50_pro_omni' }, 0]
     ];
     for (const [device, expected] of modelCases) {
-      const actual = el._calcDeviceData(device).totalMl;
-      if (actual !== expected) throw new Error(`model alias ${JSON.stringify(device)} resolved ${actual}, expected ${expected}`);
+      const actual = el._calcDeviceData(device).totalMl || 0;
+      if (actual !== expected) throw new Error(`model ${JSON.stringify(device)} resolved ${actual}, expected ${expected}`);
     }
 
     el._config.brand_profile = undefined;
@@ -406,6 +414,8 @@ async function smokeBackendDescriptorsAndTruthfulAccounting(target) {
   try {
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     const hass = mockHass({
       states: {
@@ -511,6 +521,8 @@ async function smokeRoundOneDescriptorContracts(target) {
   try {
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     const hass = mockHass({
       states: {
@@ -605,7 +617,7 @@ async function smokeRoundOneDescriptorContracts(target) {
     el._serverState.settings.custom_calibration = {};
     const oldBackendHtml = el._buildWaterTab({ vacuum_entity: 'vacuum.a170' }, el._calcDeviceData({ vacuum_entity: 'vacuum.a170' }));
     el._serverState.settings.custom_calibration = calibrationBeforeOldBackend;
-    if (!oldBackendHtml.includes('4.0 L')) throw new Error('old-backend model fallback is not rendered');
+    if (oldBackendHtml.includes('4.0 L')) throw new Error('the card guessed a model from the entity id');
   } finally { window.close(); }
 }
 
@@ -629,6 +641,8 @@ async function smokeFinalFixContracts(target) {
   try {
     stub(window);
     window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
     const el = window.document.createElement(target.tag);
     const hass = mockHass({
       states: {
@@ -740,6 +754,8 @@ async function smokeHistoryAccessibleNames(target) {
       const { window } = dom;
       stub(window);
       window.eval(fs.readFileSync(target.file, 'utf8'));
+    // 5.16.0: the integration serves the model catalog; load what it would send.
+    require(path.join(__dirname, '..', 'tests', 'catalog_preload.cjs'))(window);
       const el = window.document.createElement(target.tag);
       el.setConfig({ type: 'custom:' + target.tag, devices: [{ vacuum_entity: 'vacuum.qa', name: 'QA' }] });
       el.hass = mockHass({ language, locale: { language }, states: {'vacuum.qa': {entity_id:'vacuum.qa',state:'docked',attributes:{friendly_name:'QA'}}} });

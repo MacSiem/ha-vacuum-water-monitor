@@ -203,3 +203,59 @@ console.log(JSON.stringify({enumerated,same:one===two,charge:two!==three}));
         init = (ROOT / "custom_components/ha_vacuum_water_monitor/__init__.py").read_text()
         self.assertIn('module_url=f"/{DOMAIN}/vwm-panel.js?v={VERSION}"', init)
         self.assertIn('config={"card_url": current_card_url(hass)}', init)
+
+
+class CardCatalogTests(unittest.TestCase):
+    def test_model_entries_arrive_before_the_first_ready_render_and_the_list_on_demand(self):
+        script = r"""
+const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
+const full=require('./tests/catalog_preload.cjs').catalog();
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+ const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/'}),w=dom.window;
+ w.eval(fs.readFileSync(process.env.CARD_JS,'utf8'));
+ const source=fs.readFileSync(process.env.CARD_JS,'utf8');
+ assert(!source.includes('roborock_qrevo_5ae'),'no model list ships in the card');
+ const id='vacuum.qrevo',yes={visible:true,read:true,execute:true},calls=[];
+ const hass={language:'en',user:{id:'u',is_admin:true,is_active:true},states:{[id]:{entity_id:id,state:'docked',attributes:{}}},
+  connection:{subscribeMessage:async()=>()=>{}},callWS:async m=>{calls.push(structuredClone(m));
+   if(m.type.endsWith('/get_state'))return {settings:{sharing_intro_choice:'not_now'},tank_states:{[id]:{initialized:true,used_ml:0,last_reset_ts:1}}};
+   if(m.type.endsWith('/list_vacuums'))return {vacuums:[{entity_id:id,name:'Qrevo',identity_group:id,profile_key:'roborock_qrevo_5ae',tracked_capacity_ml:4000}],balance_links:{}};
+   if(m.type.endsWith('/get_feature_access'))return {capabilities:{water:yes,settings:yes,measurements:yes},resources:{[id]:{water:yes,settings:yes,measurements:yes}}};
+   if(m.type.endsWith('/health'))return {robots:[]};
+   if(m.type.endsWith('/profile_catalog')){
+     if(!m.keys)return {profiles:Object.fromEntries(Object.entries(full.profiles).map(([k,v])=>[k,{...v,profile_descriptor:undefined}])),aliases:{},complete:true};
+     const profiles={generic:full.profiles.generic},aliases={};
+     for(const k of m.keys){const c=full.aliases[k];if(c){profiles[c]=full.profiles[c];aliases[k]=c;}}
+     return {profiles,aliases,complete:false};
+   }
+   throw Error(m.type);
+  }};
+ const card=w.document.createElement('ha-vacuum-water-monitor');
+ card.setConfig({devices:[{vacuum_entity:id}],show_support:false});
+ let firstReadyHtml=null;const render=card._render.bind(card);
+ card._render=(...a)=>{const r=render(...a);if(card._serverReady&&firstReadyHtml===null)firstReadyHtml=card.shadowRoot.innerHTML;return r;};
+ card.hass=hass;w.document.body.append(card);await pause(150);
+ const named=calls.filter(c=>c.type.endsWith('/profile_catalog'));
+ assert.equal(named.length,1);assert.deepEqual(named[0].keys,['roborock_qrevo_5ae']);
+ assert.match(firstReadyHtml,/Roborock Qrevo 5AE/i,'the model name is there on the first ready render');
+ card.setActiveTab('database');
+ assert.match(card.shadowRoot.textContent,/Loading the model list/);
+ await pause(80);
+ const all=calls.filter(c=>c.type.endsWith('/profile_catalog')&&!c.keys);
+ assert.equal(all.length,1);
+ assert(card.shadowRoot.querySelectorAll('tr').length>100);
+ assert.doesNotMatch(card.shadowRoot.textContent,/Loading the model list/);
+ console.log('ok');dom.window.close();
+})().catch(e=>{console.error(e.stack||e);process.exit(1)});
+"""
+        env = {**os.environ, "CARD_JS": str(CARD)}
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_card_does_not_guess_models_from_entity_ids(self):
+        source = CARD.read_text(encoding="utf-8")
+        self.assertNotIn("const MODEL_ALIASES", source)
+        resolver = source.split("  _resolveProfileKey(device) {", 1)[1].split("\n  }\n", 1)[0]
+        self.assertNotIn("vacuum_entity", resolver)
+        self.assertLess(CARD.stat().st_size, 560_000)

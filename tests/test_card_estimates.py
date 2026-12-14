@@ -26,7 +26,7 @@ global.HTMLElement = class { constructor() { this.tagName = 'HA-VACUUM-WATER-MON
 global.customElements = { get(n) { return classes[n]; }, define(n, c) { classes[n] = c; } };
 global.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 global.history = { replaceState() {} }; global.location = { pathname: '/' }; global.window = global; global.CustomEvent = class {};
-vm.runInThisContext(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js', 'utf8'));
+vm.runInThisContext(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js', 'utf8'));require('./tests/catalog_preload.cjs')(classes['ha-vacuum-water-monitor']);
 const Card = classes['ha-vacuum-water-monitor']; const card = new Card();
 card._serverState = { settings: { calibration_sharing: { enabled: true } }, tank_states: {} };
 const cases = JSON.parse(process.argv[1]);

@@ -5,8 +5,11 @@ class FrontendCatalogTests(unittest.TestCase):
     def test_card_rates_are_always_labelled_and_capacities_match_backend(self):
         root=Path(__file__).parents[1]
         catalog=json.loads((root/'custom_components/ha_vacuum_water_monitor/model_profiles.json').read_text())['profiles']
-        source=(root/'ha-vacuum-water-monitor.js').read_text()
-        client=json.loads(re.search(r'const CALIBRATION_DATA = (\{.*?\n\});',source,re.S)[1])
+        import importlib,sys,types
+        package=types.ModuleType('vwm_catalog_test_pkg');package.__path__=[str(root/'custom_components/ha_vacuum_water_monitor')]
+        sys.modules.setdefault('vwm_catalog_test_pkg',package)
+        # 5.16.0: the integration serves the catalog; the card embeds only 'generic'.
+        client=importlib.import_module('vwm_catalog_test_pkg.profile_catalog').build_client_catalog()
         for key,value in client.items():
             if value.get('water_per_m2') or value.get('mop_wash_ml'):
                 self.assertTrue(value.get('estimate_basis'),key)

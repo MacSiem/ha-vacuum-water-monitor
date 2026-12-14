@@ -12,7 +12,7 @@ class CustomCalibrationScopeTests(unittest.TestCase):
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/'});
- dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));
+ dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));require('./tests/catalog_preload.cjs')(dom.window);
  const ids=['vacuum.a','vacuum.b'], calls=[];
  let settings={configured_devices:[],user_devices:[],custom_calibration:{default:{wash_volume_ml:77}},sharing_intro_choice:'not_now'};
  const vacuums=ids.map(id=>({entity_id:id,name:id,identity_group:id,balance_owner:id}));

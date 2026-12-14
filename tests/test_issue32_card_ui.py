@@ -11,7 +11,7 @@ class MatterCardTests(unittest.TestCase):
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{for(const lang of ['en','pl']) {
  const dom=new JSDOM('<body></body>',{runScripts:'dangerously',url:'http://localhost/'});
- dom.window.eval(fs.readFileSync('ha-vacuum-water-monitor.js','utf8'));
+ dom.window.eval(fs.readFileSync('ha-vacuum-water-monitor.js','utf8'));require('./tests/catalog_preload.cjs')(dom.window);
  const id='vacuum.matter', card=dom.window.document.createElement('ha-vacuum-water-monitor');
  card.setConfig({vacuum_entity:id}); let count=0, resolve;
  const original={sharing_intro_choice:'not_now',custom_calibration:{[id]:{tracked_capacity_ml:4321}}};

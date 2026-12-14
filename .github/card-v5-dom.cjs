@@ -203,7 +203,7 @@ test('Tapo minute attributes render as minutes and unverified area units stay hi
 async function linkedFixture(language='en',authored={}) {
  const f=fixture(language,{devices:[{vacuum_entity:'vacuum.tapo',...authored}]});
  const {card}=f;delete card._ensureServerState;delete card._getDevices;
- let settings={robot_links:{},configured_devices:JSON.parse(JSON.stringify(card._configuredDevicesFromConfig()))};
+ let settings={robot_links:{},configured_devices:JSON.parse(JSON.stringify(card._config.devices.map(d=>card._withAuthoredProvenance(d,Object.keys(d)))))};
  let subscriber;let lists=0;
  const descriptors=()=>[
   {entity_id:'vacuum.tapo',name:'TapoVac',integration_adapter:'tapo_rv30',signals:settings.robot_links['vacuum.matter']==='vacuum.tapo'?{cleaning_mode_entity:'select.matter_program'}:{}},

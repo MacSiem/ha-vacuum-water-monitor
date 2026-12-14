@@ -12,7 +12,7 @@ class MultiCardSettingsTests(unittest.TestCase):
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/'});
- dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));
+ dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));require('./tests/catalog_preload.cjs')(dom.window);
  const listeners=[], writes=[]; let deliver=true;
  let state={settings:{configured_devices:[],robot_links:{'vacuum.keep':'distinct'},warning_threshold:20,critical_threshold:10},
    tank_states:{'vacuum.a':{used_ml:123},'vacuum.b':{used_ml:456}}};
@@ -91,7 +91,7 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/'});
- dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));
+ dom.window.eval(fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8'));require('./tests/catalog_preload.cjs')(dom.window);
  const id='vacuum.robot',calls=[];
  let settings={configured_devices:[],user_devices:[{vacuum_entity:id,name:'Old name',reset_door_sensor:'binary_sensor.old_lid',config_provenance:{authored_fields:['vacuum_entity','name','reset_door_sensor']}}],refill_settings:{},refill_config:{},sharing_intro_choice:'not_now'};
  const hass={language:'en',locale:{language:'en'},user:{is_admin:true},states:{
