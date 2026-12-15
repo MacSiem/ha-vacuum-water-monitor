@@ -3521,7 +3521,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   // ── GAUGE SVG ─────────────────────────────────────────────────────────────
 
-  _buildGaugeSVG(percent, color, size = 110, midRange = false) {
+  _buildGaugeSVG(percent, color, size = 110) {
     const r = 42, cx = 55, cy = 55;
     const circumference = 2 * Math.PI * r;
     const clampedPct = Math.max(0, Math.min(100, percent || 0));
@@ -3540,7 +3540,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
           ${percent !== null ? Math.round(clampedPct) + '%' : '--'}
         </text>
         <text x="${cx}" y="${cy + 15}" text-anchor="middle" fill="var(--vwm-text-secondary, #6b7280)" font-size="12" font-family="Inter,sans-serif">${_esc(this._setupText().remaining.toLocaleLowerCase(this._lang))}</text>
-      </svg>${midRange ? `<span class="gauge-caption">${this._lang === 'pl' ? 'środek zakresu' : 'middle of the range'}</span>` : ''}`;
+      </svg>`;
   }
 
   _buildBatteryBar(charge) {
@@ -3652,7 +3652,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _supplyPresentation(device, data) {
-    if (data.externalMode) return {report:null, known:false, band:null, range:() => null};
+    if (data.externalMode) return {report:null, known:false, band:null, range:() => null, waterRange:() => null};
     const report = this._healthFor(device);
     const uncertainty = report?.uncertainty_percent ?? data.uncertaintyPercent;
     const band = typeof uncertainty === 'number' && Number.isFinite(uncertainty) && uncertainty >= 0 ? uncertainty / 100 : null;
@@ -3664,7 +3664,17 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const format = n => n.toLocaleString(this._lang === 'pl' ? 'pl-PL' : 'en-US', {minimumFractionDigits:digits,maximumFractionDigits:digits});
       return `${format(digits ? lower : Math.floor(lower))}–${format(digits ? upper : Math.ceil(upper))}`;
     };
-    return {report, known, band, range};
+    // The uncertainty belongs to the water used, as in the backend: remaining
+    // spans total - used x (1 +- band). Without a known tank size there is no range.
+    const waterRange = (remaining, capacity) => {
+      if (band == null || typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || !(capacity > 0) || !Number.isFinite(capacity)) return null;
+      const used = Math.max(0, capacity - remaining);
+      const lower = Math.max(0, capacity - used * (1 + band));
+      const upper = Math.min(capacity, capacity - used * (1 - band));
+      const format = n => n.toLocaleString(this._lang === 'pl' ? 'pl-PL' : 'en-US', {minimumFractionDigits:2,maximumFractionDigits:2});
+      return format(lower) === format(upper) ? format(lower) : `${format(lower)}–${format(upper)}`;
+    };
+    return {report, known, band, range, waterRange};
   }
 
   _buildSupplyAnswer(device, data) {
@@ -3679,10 +3689,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
         : (this._lang === 'pl' ? 'Brak prognozy dla zewnętrznego źródła wody. Bilans pochodzi ze skonfigurowanego źródła zewnętrznego.' : 'Forecast unavailable for an external water source. The balance comes from the configured external source.');
       return `<section class="supply-answer"><h3>${this._waterText('Will the water last?')}</h3><p>${explanation}</p></section>`;
     }
-    const {report, known, band, range} = this._supplyPresentation(device, data);
+    const {report, known, band, range, waterRange} = this._supplyPresentation(device, data);
     const supply = report?.supply;
     // An empty tank is exactly 0 L; a 0–0 range adds nothing.
-    const water = known && !data.waterEmpty ? range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
+    const water = known && !data.waterEmpty ? waterRange(data.remainingL, data.totalMl / 1000) : null;
     let answer = `<p>${this._waterText('Forecast unavailable: tank balance or consumption profile is unknown.')}</p>`;
     if (data.waterEmpty) answer = `<p data-refill-needed>${this._waterText('Refill the tank to resume the forecast.')}</p>`;
     else if (known) {
@@ -3817,18 +3827,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }, 1000);
   }
 
-  // The ring shows one number. With an uncertainty range it is the middle of
-  // the range shown next to it, so a full ring never sits beside "3.1–5.0 L".
+  // The ring shows the point estimate; the range next to it carries the uncertainty.
   _gaugePercent(device, data) {
     const percent = Number(data.percentRemaining);
-    if (!Number.isFinite(percent)) return null;
-    const presentation = this._supplyPresentation(device, data);
-    const total = Number(data.totalMl) / 1000;
-    if (!presentation.known || presentation.band == null || !(total > 0) || !Number.isFinite(Number(data.remainingL))) return percent;
-    const value = Number(data.remainingL);
-    const lower = Math.max(0, value * (1 - presentation.band));
-    const upper = Math.min(total, value * (1 + presentation.band));
-    return Math.max(0, Math.min(100, ((lower + upper) / 2) / total * 100));
+    return Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null;
   }
 
   _buildWaterTab(device, data) {
@@ -3839,11 +3841,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // the state says what to do; no "unknown" next to the EMPTY badge.
     const gaugePercent = data.waterEmpty ? (data.totalMl > 0 ? 0 : null)
       : data.totalMl > 0 && data.percentRemaining != null ? this._gaugePercent(device, data) : null;
-    const gaugeSvg = gaugePercent != null ? this._buildGaugeSVG(gaugePercent, status.color, 110, !data.waterEmpty && gaugePercent !== Number(data.percentRemaining)) : '';
+    const gaugeSvg = gaugePercent != null ? this._buildGaugeSVG(gaugePercent, status.color, 110) : '';
     const emptyNote = data.waterEmpty ? `<p class="tank-empty" role="status" data-tank-empty>${this._waterText('Tank empty — press Refilled after filling')}</p>` : '';
 
     const presentation = this._supplyPresentation(device, data);
-    const waterRange = presentation.known && !data.waterEmpty ? presentation.range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
+    const waterRange = presentation.known && !data.waterEmpty ? presentation.waterRange(data.remainingL, data.totalMl / 1000) : null;
     const remainingText = waterRange ? `${waterRange} L` : data.remainingL != null ? `${this._formatUi().number(Number(data.remainingL), {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const usedText = data.usedMl != null ? `${this._formatUi().number(Number(data.usedMl)/1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const partialUsedRow = data.partialUsedMl != null
@@ -6468,7 +6470,6 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card ha-icon.vwm-i { --mdc-icon-size:18px; width:18px; height:18px; flex:0 0 auto; vertical-align:-3px; }
 .card .vwm-top { display:flex; align-items:center; gap:16px; margin-bottom:14px; }
 .card .vwm-top .gauge-wrap { flex:0 0 auto; }
-.card .gauge-caption { font-size:12px; color:var(--bento-text-secondary,#64748b); text-align:center; }
 .card .vwm-actions { flex:1 1 12rem; min-width:0; display:grid; gap:6px; }
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .card .vwm-act { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:1 1 10rem; min-height:44px; min-width:44px; padding:8px 14px; border-radius:10px; font:inherit; font-size:14px; font-weight:600; line-height:1.25; text-align:center; white-space:normal; overflow-wrap:break-word; cursor:pointer; border:1px solid var(--bento-border,#cbd5e1); background:var(--secondary-background-color,#f1f5f9); color:var(--primary-text-color,#111827); }

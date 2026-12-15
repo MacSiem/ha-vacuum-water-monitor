@@ -24,7 +24,7 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 **Easier to read on a phone**
 - Below about 450 px the ring and the buttons come first, the details follow.
 - Icons replace emoji, no text is smaller than 12 px, and buttons are at least 44 px tall.
-- When the level is shown as a range, the ring shows the middle of that range instead of a full ring next to "3.1–5.0 L".
+- The water range follows the uncertainty of the water used, as the integration computes it: with 0.37 L used of 4 L at ±50 % the card shows 3.45–3.82 L (no longer 1.82–4.00 L), and near empty the range reaches 0 L. The ring shows the estimate itself.
 - The forecast note says what is missing: "The forecast appears after 3 mopping runs (recorded: 1 of 3)" / "Prognoza pojawi się po 3 sprzątaniach z mopem (zapisane: 1 z 3)".
 - Long words are no longer split in the middle; only long entity names and codes wrap anywhere.
 

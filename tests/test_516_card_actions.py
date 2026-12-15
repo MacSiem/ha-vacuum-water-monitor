@@ -156,23 +156,37 @@ class CardSourceTests(unittest.TestCase):
         self.assertIn("The forecast appears after 3 mopping runs (recorded: {n} of 3)", self.source)
         self.assertIn("Prognoza pojawi się po 3 sprzątaniach z mopem (zapisane: {n} z 3)", self.source)
 
-    def test_ring_shows_the_middle_of_the_displayed_range(self):
+    def test_water_range_carries_the_uncertainty_of_the_water_used(self):
         script = r"""
 const {JSDOM}=require('jsdom'),fs=require('fs');
-const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously'});dom.window.eval(fs.readFileSync(process.env.CARD_JS,'utf8'));
-const card=dom.window.document.createElement('ha-vacuum-water-monitor');
-card._supplyPresentation=()=>({known:true,band:0.5});
-const full=card._gaugePercent({},{percentRemaining:100,totalMl:4000,remainingL:4});
-card._supplyPresentation=()=>({known:true,band:null});
-const exact=card._gaugePercent({},{percentRemaining:80,totalMl:4000,remainingL:3.2});
-console.log(JSON.stringify({full,exact}));
+const out={};
+for(const file of [process.env.CARD_JS, process.env.WWW_JS]){
+ const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously'});dom.window.eval(fs.readFileSync(file,'utf8'));
+ const card=dom.window.document.createElement('ha-vacuum-water-monitor');card._lang='pl';card._healthFor=()=>null;
+ const rows=[];
+ for(const used of [369,3600,0]){
+  const data={initialized:true,remainingL:(4000-used)/1000,totalMl:4000,profileKey:'roller',uncertaintyPercent:50,percentRemaining:(4000-used)/40};
+  const root=dom.window.document.createElement('div');root.innerHTML=card._buildSupplyAnswer({vacuum_entity:'vacuum.r'},data);
+  rows.push({used,range:card._supplyPresentation({},data).waterRange(data.remainingL,4),answer:root.querySelector('[data-water-range]')?.textContent||null,gauge:card._gaugePercent({},data)});
+ }
+ out[file===process.env.CARD_JS?'root':'www']=rows;
+}
+console.log(JSON.stringify(out));
 """
-        env = {**os.environ, "CARD_JS": str(CARD)}
+        env = {**os.environ, "CARD_JS": str(ROOT / "ha-vacuum-water-monitor.js"), "WWW_JS": str(CARD)}
         out = json.loads(subprocess.run(["node", "-e", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=True).stdout.strip().splitlines()[-1])
-        # 4 L with +-50 % shows 2-4 L; the ring sits at 3 L, not at 100 %.
-        self.assertAlmostEqual(out["full"], 75.0)
-        self.assertEqual(out["exact"], 80)
-
+        self.assertEqual(out["root"], out["www"])
+        low, high, empty = out["root"]
+        # Roller +-50 %, 369 ml used of 4 L: 4 - 0.369 x 1.5 .. 4 - 0.369 x 0.5; the ring is the point estimate.
+        self.assertEqual(low["range"], "3,45–3,82")
+        self.assertIn("3,45–3,82 L", low["answer"])
+        self.assertAlmostEqual(low["gauge"], 90.775)
+        # Near empty the range reaches zero: the risk is not understated.
+        self.assertEqual(high["range"], "0,00–2,20")
+        self.assertAlmostEqual(high["gauge"], 10.0)
+        # Nothing used: no spread.
+        self.assertEqual(empty["range"], "4,00")
+        self.assertEqual(empty["gauge"], 100.0)
 
 class CardPerformanceTests(unittest.TestCase):
     def test_signature_reads_only_the_robots_this_card_shows(self):
