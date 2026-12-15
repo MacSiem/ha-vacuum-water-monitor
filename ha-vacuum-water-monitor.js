@@ -6079,7 +6079,7 @@ target:
 :host(.bento-dark) .intro-banner .intro-dismiss:hover { background: #27272f; color: #fafaf9; }
 
 
-        .water-alert { border:1px solid var(--error-color,#ef4444); background:rgba(239,68,68,.06); padding:14px; border-radius:12px; overflow-wrap:break-word; }
+        .water-alert { border:1px solid var(--error-color,#ef4444); background:rgba(239,68,68,.06); padding:14px; border-radius:12px; overflow-wrap:break-word; margin-bottom:12px; }
         .water-alert ul { padding-left:20px; } .water-alert li { margin:8px 0; } .water-alert small { color:var(--secondary-text-color,#64748b); }
         .water-alert button { min-height:44px; color:inherit; background:var(--bento-card); border:1px solid var(--bento-border); border-radius:8px; padding:8px 12px; }
         * { box-sizing: border-box; }

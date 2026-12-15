@@ -73,3 +73,33 @@ async def test_household_default_keeps_water_actions_but_no_settings(hass, hass_
         assert not response["success"] and response["error"]["code"] == "unauthorized", payload["type"]
     assert (await storage.async_get_state())["settings"] == before
     assert (await _call(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VACUUM}))["success"]
+
+
+async def test_explicit_household_grant_from_515_survives_the_update(hass, hass_ws_client, hass_admin_user, hass_storage):
+    """A 5.15 install whose administrator explicitly let household members change settings
+    and measurements keeps that grant: only the unconfigured default became admin-only."""
+    member = await hass.auth.async_create_user("Member", group_ids=[GROUP_ID_USER])
+    hass_storage[DOMAIN] = {"version": 1, "minor_version": 1, "key": DOMAIN, "data": {"settings": {"feature_access": {
+        "schema": 1, "features": {
+            "settings": {"execute": {"mode": "household"}},
+            "measurements": {"execute": {"mode": "selected_users", "user_ids": [member.id]}},
+        }}}}}
+    storage = await _setup(hass)
+    hass_admin_user.groups = [await hass.auth.async_get_group(GROUP_ID_USER)]
+    assert not hass_admin_user.is_admin
+    client = await hass_ws_client(hass)
+    access = (await _call(client, {"type": f"{DOMAIN}/get_feature_access"}))["result"]
+    assert access["capabilities"]["settings"]["execute"] is True
+    assert access["capabilities"]["measurements"]["execute"] is False
+    response = await _call(client, {"type": f"{DOMAIN}/set_settings", "partial": True,
+                                    "patch": {"intro_dismissed": {VACUUM: True}}})
+    assert response["success"], response
+    assert (await storage.async_get_settings())["intro_dismissed"] == {VACUUM: True}
+    policy = await storage.async_get_access_policy()
+    assert policy["features"]["settings"]["execute"] == {"mode": "household"}
+    assert policy["features"]["measurements"]["execute"]["user_ids"] == [member.id]
+    refresh = await hass.auth.async_create_refresh_token(member, client_id="https://member.invalid/")
+    selected = await hass_ws_client(hass, hass.auth.async_create_access_token(refresh))
+    access = (await _call(selected, {"type": f"{DOMAIN}/get_feature_access"}))["result"]
+    assert access["capabilities"]["measurements"]["execute"] is True
+    assert access["capabilities"]["settings"]["execute"] is True
