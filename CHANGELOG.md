@@ -21,6 +21,9 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Updating keeps the access you had: household members who could change settings and measurements before still can, with no steps from you. Rules left at "Default" are saved as "Household", which is what "Default" meant before 5.16.0. Other rules and automations without a user are unchanged.
 - On a new install, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can change this in Settings → User access.
 
+**Vacuum-then-mop modes are no longer counted as dry**
+- In a sequential mode (for example Dreame "mopping after sweeping", Matter "Vacuum then Mop") the robot was charged 0 ml and the tank stayed full. Now, for every integration (before: Ecovacs only), such a run makes the level unknown unless the robot reports its current phase: a "mopping" status is counted at the usual rate, a "sweeping" status is dry. The card says why and what to do: choose the simultaneous mode, or press Refilled after filling the tank. TapoVac-ADV reports no mopping phase, so a linked Tapo in a sequential mode also stays unknown.
+
 **Easier to read on a phone**
 - Below about 450 px the ring and the buttons come first, the details follow.
 - Icons replace emoji, no text is smaller than 12 px, and buttons are at least 44 px tall.

@@ -4011,6 +4011,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       && !(data.lastAccountingInterruption.resolved_ts > 0) ? data.lastAccountingInterruption : null;
     const reasons = Array.isArray(interruption?.reasons) ? interruption.reasons.map(String) : [];
     const groups = [
+      [['sequential_phase_unobserved'], 'in a vacuum-then-mop mode the robot does not report which phase is running', 'w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa'],
       [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania'],
       [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć'],
       [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania'],
@@ -4031,6 +4032,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (since ? `Water level unknown since ${since}` : 'Water level unknown');
     const action = unconfirmed
       ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : 'If the tank is full now, press Refilled.')
+      : first === 'sequential_phase_unobserved'
+        ? (pl ? 'Wybierz tryb jednoczesny (odkurzanie i mop razem) albo naciśnij Dolano po napełnieniu zbiornika.' : 'Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.')
       : (pl ? 'Po napełnieniu zbiornika naciśnij Dolano.' : 'After you fill the tank, press Refilled.');
     return `<p class="balance-unknown" role="status" data-balance-unknown="${_esc(unconfirmed ? 'refill_unconfirmed' : first || 'unknown')}">${_esc(`${head}: ${reason}. ${action}`)}</p>`;
   }

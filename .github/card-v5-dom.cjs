@@ -316,6 +316,19 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
   }
  }
 });
+test('a sequential mode says why the balance is unknown and what to do, PL and EN',()=>{
+ for(const [lang,text] of [
+  ['en','in a vacuum-then-mop mode the robot does not report which phase is running. Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.'],
+  ['pl','w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa. Wybierz tryb jednoczesny (odkurzanie i mop razem) albo naciśnij Dolano po napełnieniu zbiornika.']]) {
+  const {dom,card,device,data}=fixture(lang);
+  Object.assign(data,{stateReason:'accounting_incomplete',initialized:true,
+    lastAccountingInterruption:{ts:Date.UTC(2026,11,16,9,0,0),reasons:['sequential_phase_unobserved'],source:'unknown'}});
+  card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
+  const note=card.shadowRoot.querySelector('[data-balance-unknown="sequential_phase_unobserved"]');
+  assert.ok(note&&note.textContent.includes(text),note?.textContent);
+  dom.window.close();
+ }
+});
 test('unknown balance names signal loss, an unconfirmed refill and an unknown reason plainly',()=>{
  const cases=[
   [{reasons:['gap_not_bridged','area_gap_resumed']},"the robot's signals were unavailable for too long during cleaning",'After you fill the tank, press Refilled.'],

@@ -160,6 +160,20 @@ _ACTIVE_CLEANING_STATES = {
     "room_cleaning",
     "mop_cleaning",
 }
+# Explicit current-phase statuses (Dreame state, Roborock status). In a
+# sequential plan ("vacuum then mop") only these say which phase runs.
+_MOP_PHASE_STATES = {
+    "mopping",
+    "zone_mopping",
+    "zoned_mopping",
+    "segment_mopping",
+    "robot_status_mopping",
+    "clean_mop_mopping",
+    "segment_clean_mop_mopping",
+    "zoned_clean_mop_mopping",
+    "mop_cleaning",
+}
+_DRY_PHASE_STATES = {"sweeping", "vacuuming"}
 _MOP_DISABLED_MODES = {
     "off",
     "vacuum",
@@ -973,17 +987,26 @@ def _tick_device_pass(
         and _is_mop_active(cleaning_mode, mop_mode, None, None, mop_intensity=mop_intensity,
             intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
             require_evidence=True, attachment_is_evidence=False) and mop_active)
-    # Ecovacs work_mode is a selected plan and its stats are aggregate. In a
-    # vacuum-then-mop plan neither the pad nor the water setting identifies
-    # which phase is currently running. A false mop_active here means unknown,
-    # not proof that the whole interval is dry.
-    ecovacs_sequential_unknown = bool(
-        device.get("integration_adapter") == "ecovacs" and cleaning_mode
-        and any(part in cleaning_mode.split("_") for part in ("then", "after"))
-        and _is_cleaning(vac_state, curr_status, cleaning_active)
-        and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
-        and mop_attached is not False and water_box_attached is not False)
-    if ecovacs_sequential_unknown:
+    # A sequential plan ("vacuum then mop", "mopping after sweeping") does not
+    # say which phase is running; the selected mode, pad and water setting
+    # describe the plan, not the current phase. An explicit current-phase
+    # status decides: a mopping status is positive evidence (counted at the
+    # usual rate), a sweeping status is dry. Without one the interval is
+    # unknown, never a silent 0 ml.
+    sequential_plan = bool(cleaning_mode and any(part in cleaning_mode.split("_") for part in ("then", "after")))
+    sequential_phase_unknown = False
+    if (sequential_plan and _is_cleaning(vac_state, curr_status, cleaning_active)
+            and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
+            and mop_attached is not False and water_box_attached is not False):
+        if curr_status in _MOP_PHASE_STATES and not tapovac:
+            # Water off or a dry mop mode still vetoes the mopping status.
+            mop_active = not (_intensity_water_state(mop_intensity) is False
+                              or mop_mode in _MOP_DISABLED_MODES or "vacuum_only" in (mop_mode or ""))
+        elif curr_status in _DRY_PHASE_STATES:
+            mop_active = False
+        else:
+            sequential_phase_unknown = True
+    if sequential_phase_unknown:
         state.update(accounting_incomplete=True, session_accounting_valid=False,
                      session_exposure_complete=False, session_water_broken=True)
         _record_accounting(state, "unknown", None, None, "sequential_phase_unobserved")
@@ -1823,7 +1846,7 @@ def _tick_device_pass(
             _record_accounting(state, "area", None, evidence, "initial_area_exposure_unobserved")
     if used_locked_value and state.get("session_start_ts"):
         state["session_exposure_complete"] = False
-    if ecovacs_sequential_unknown and state.get("session_start_ts"):
+    if sequential_phase_unknown and state.get("session_start_ts"):
         state.update(session_accounting_valid=False, session_exposure_complete=False, session_water_broken=True)
     split_volume = split_resolution = None
     split_sensor = device.get("water_volume_sensor")
