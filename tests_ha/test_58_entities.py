@@ -921,6 +921,9 @@ async def test_policy_narrowing_before_full_replacement_does_not_remove_b(hass, 
     token = await hass.auth.async_create_refresh_token(member, client_id="https://r5-test.invalid/")
     client = await hass_ws_client(hass, hass.auth.async_create_access_token(token))
     admin = await hass_ws_client(hass)
+    # 5.16.0: settings are admin-only by default; this member starts with an explicit wide grant.
+    await admin.send_json_auto_id({"type": f"{DOMAIN}/set_feature_access", "policy": {"schema": 1, "features": {"settings": {"execute": {"mode": "household"}}}}})
+    assert (await admin.receive_json())["success"]
     ready, release = asyncio.Event(), asyncio.Event()
     original = storage.async_set_settings
     async def pause(patch, **kwargs):

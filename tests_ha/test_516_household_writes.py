@@ -1,0 +1,75 @@
+"""5.16.0: a household member (non-admin) cannot write settings or measurements by default;
+without the water permission they cannot press any water action either. Reads stay read-only."""
+from homeassistant.auth.const import GROUP_ID_USER
+from .test_ha_runtime import DOMAIN, VACUUM, _setup
+
+SETTINGS_WRITES = [
+    {"type": f"{DOMAIN}/set_settings", "patch": {"intro_dismissed": {VACUUM: True}}},
+    {"type": f"{DOMAIN}/set_settings", "partial": True, "import_missing": True,
+     "patch": {"configured_devices": [{"vacuum_entity": VACUUM, "water_used_input": "input_number.x"}]}},
+    {"type": f"{DOMAIN}/refresh_bindings"},
+    {"type": f"{DOMAIN}/remove_user_device", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/reprofile", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/dismiss_intro", "tag": "intro"},
+    {"type": f"{DOMAIN}/set_refill_settings", "vacuum_entity": VACUUM, "auto_refill": True},
+    {"type": f"{DOMAIN}/set_device_options", "vacuum_entity": VACUUM, "options": {}},
+    {"type": f"{DOMAIN}/set_robot_link", "vacuum_entity": VACUUM, "target": "distinct"},
+    {"type": f"{DOMAIN}/set_measurement_plan", "vacuum_entity": VACUUM, "plan": {}},
+    {"type": f"{DOMAIN}/save_measurement", "vacuum_entity": VACUUM, "session_index": 0, "session_ts": 1, "measurement": {}},
+    {"type": f"{DOMAIN}/set_feature_access", "policy": {"schema": 1, "features": {}}},
+]
+WATER_WRITES = [
+    {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/mark_empty", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VACUUM, "token": "x"},
+]
+READS = [
+    {"type": f"{DOMAIN}/get_state"}, {"type": f"{DOMAIN}/list_vacuums"},
+    {"type": f"{DOMAIN}/health"}, {"type": f"{DOMAIN}/profile_catalog"},
+    {"type": f"{DOMAIN}/profile_catalog", "keys": ["roborock_s8_maxv_ultra"]},
+]
+
+
+async def _call(client, payload):
+    await client.send_json_auto_id(payload)
+    return await client.receive_json()
+
+
+async def test_household_cannot_write_settings_and_reads_change_nothing(hass, hass_ws_client, hass_admin_user):
+    storage = await _setup(hass)
+    admin = await hass_ws_client(hass)
+    # Water actions only for administrators: the household member has no permission at all.
+    assert (await _call(admin, {"type": f"{DOMAIN}/set_feature_access", "policy": {
+        "schema": 1, "features": {"water": {"execute": {"mode": "admin"}}}}}))["success"]
+    hass_admin_user.groups = [await hass.auth.async_get_group(GROUP_ID_USER)]
+    assert not hass_admin_user.is_admin
+    client = await hass_ws_client(hass)
+    before = await storage.async_get_state()
+    access = (await _call(client, {"type": f"{DOMAIN}/get_feature_access"}))["result"]
+    assert access["capabilities"]["settings"]["execute"] is False
+    assert access["capabilities"]["measurements"]["execute"] is False
+    assert access["capabilities"]["water"]["execute"] is False
+    assert access["capabilities"]["settings"]["read"] is True
+    for payload in SETTINGS_WRITES + WATER_WRITES:
+        response = await _call(client, payload)
+        assert not response["success"], payload["type"]
+        assert response["error"]["code"] == "unauthorized", (payload["type"], response["error"])
+    for payload in READS:
+        response = await _call(client, payload)
+        assert response["success"], (payload, response)
+    assert await storage.async_get_state() == before
+
+
+async def test_household_default_keeps_water_actions_but_no_settings(hass, hass_ws_client, hass_admin_user):
+    storage = await _setup(hass)
+    hass_admin_user.groups = [await hass.auth.async_get_group(GROUP_ID_USER)]
+    client = await hass_ws_client(hass)
+    access = (await _call(client, {"type": f"{DOMAIN}/get_feature_access"}))["result"]
+    assert access["capabilities"]["water"]["execute"] is True
+    assert access["capabilities"]["settings"]["execute"] is False
+    before = (await storage.async_get_state())["settings"]
+    for payload in SETTINGS_WRITES:
+        response = await _call(client, payload)
+        assert not response["success"] and response["error"]["code"] == "unauthorized", payload["type"]
+    assert (await storage.async_get_state())["settings"] == before
+    assert (await _call(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VACUUM}))["success"]

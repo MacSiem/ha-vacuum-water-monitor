@@ -1856,7 +1856,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       : validTabs.has(savedNavigation._activeTab) ? savedNavigation._activeTab : 'water';
     const hashTab = (location.hash || '').split('/').pop();
     if (!config.default_tab && (location.hash || '').startsWith('#' + this._toolId + '/') && validTabs.has(hashTab)) this._activeTab = hashTab;
-    if (this._activeTab === 'database') this._pendingSettingsAnchor = 'model';
+    if (this._activeTab === 'database') { this._pendingSettingsAnchor = 'model'; this._modelDbOpen = true; }
     this._activeTab = this._canonicalTab(this._activeTab);
     this._activeDeviceIdx = Number.isInteger(savedNavigation._activeDeviceIdx) && savedNavigation._activeDeviceIdx >= 0
       ? savedNavigation._activeDeviceIdx : 0;
@@ -2178,6 +2178,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   _sharingIntroText() {
     return this._lang === 'pl' ? {
       question: 'Chcesz dowiedzieć się więcej o opcjonalnym udostępnianiu pomiarów?',
+      link: 'Opcjonalne udostępnianie pomiarów',
       title: 'Opcjonalny wkład do wspólnej bazy pomiarów',
       purpose: 'Potwierdzone pomiary mogą pomóc ulepszyć szacunki dla różnych robotów i ustawień. Udostępnianie jest domyślnie wyłączone. Odmowa nie ogranicza monitorowania wody ani lokalnej kalibracji.',
       summary: 'Nic nie wysyłamy automatycznie. Przed ręcznym udostępnieniem zobaczysz dokładny pakiet i udzielisz osobnej zgody na jego publikację.',
@@ -2192,6 +2193,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       error: 'Nie udało się zapisać wyboru. Spróbuj ponownie; monitorowanie wody nadal działa.',
     } : {
       question: 'Would you like to learn about optional measurement sharing?',
+      link: 'Optional measurement sharing',
       title: 'Optional contribution to the shared measurement database',
       purpose: 'Confirmed measurements can help improve estimates for different robots and settings. Sharing starts OFF. Declining does not limit water tracking or local calibration.',
       summary: 'Nothing is sent automatically. Before sharing manually, you will see the exact packet and give separate consent to its publication.',
@@ -2212,7 +2214,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const choice = this._serverState?.settings?.sharing_intro_choice;
     if (!inSettings && ['not_now', 'learn_more'].includes(choice)) return '';
     const L = this._sharingIntroText();
-    return `<section id="${inSettings ? 'vwm-sharing-information' : 'vwm-sharing-intro'}" class="section-block" aria-label="${_esc(L.title)}" tabindex="-1">
+    const body = this._buildSharingIntroBody(inSettings, choice, L);
+    // 5.16.0: on the main view the question is one collapsed line below the robot.
+    return inSettings ? body : `<details id="vwm-sharing-intro" class="vwm-sharing-line"${this._sharingIntroOpen ? ' open' : ''}><summary>${_esc(L.link)}</summary>${body}</details>`;
+  }
+
+  _buildSharingIntroBody(inSettings, choice, L) {
+    return `<section id="${inSettings ? 'vwm-sharing-information' : 'vwm-sharing-question'}" class="section-block" aria-label="${_esc(L.title)}" tabindex="-1">
       <div class="section-title">${_esc(['not_now', 'learn_more'].includes(choice) ? L.title : L.question)}</div>
       <p>${_esc(L.purpose)}</p><p>${_esc(L.summary)}</p>
       <details id="vwm-sharing-explanation"${inSettings ? ' open' : ''}><summary>${_esc(L.details)}</summary>
@@ -2241,7 +2249,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       this.shadowRoot.querySelectorAll('[data-sharing-choice]').forEach(button => { button.disabled = false; });
       return false;
     }
-    if (choice === 'learn_more') this._activeTab = 'settings';
+    if (choice === 'learn_more') { this._activeTab = 'settings'; (this._settingsOpen = this._settingsOpen || new Set()).add('calibration'); }
     this._lastHtml = '';
     this._render();
     if (choice === 'learn_more') {
@@ -5269,6 +5277,26 @@ class HAVacuumWaterMonitor extends HTMLElement {
     div.innerHTML = '<input type="text" placeholder="tryb" style="flex:1;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-name" aria-label="Mopping mode name"><input type="number" placeholder="ml/m\u00B2" style="width:60px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-val" aria-label="Measured ml per square metre"><span onclick="this.parentElement.remove()" style="cursor:pointer;color:var(--bento-text-muted);font-size:14px">\u00D7</span>';
     container.appendChild(div);
   }
+  // 5.16.0: the full model list is collapsed and searchable; it loads only when opened.
+  _buildModelDatabaseDetails() {
+    const pl = this._lang === 'pl';
+    const open = !!this._modelDbOpen;
+    return `<details id="vwm-model-db" class="vwm-model-db"${open ? ' open' : ''}><summary>${_vwmIcon('book-open-variant')} ${pl ? 'Lista modeli' : 'Model list'}</summary>
+      ${open ? `<label class="vwm-model-search">${pl ? 'Szukaj modelu' : 'Search models'} <input type="search" id="vwm-model-search" autocomplete="off" value="${_esc(this._modelSearch || '')}" placeholder="${pl ? 'np. Roborock S8' : 'e.g. Roborock S8'}"></label>${this._buildDatabaseTab()}` : ''}
+    </details>`;
+  }
+
+  _filterModelRows(root) {
+    const query = String(this._modelSearch || '').trim().toLowerCase();
+    let shown = 0;
+    root.querySelectorAll('tr[data-model-search]').forEach(row => {
+      const match = !query || row.dataset.modelSearch.includes(query);
+      row.hidden = !match; if (match) shown++;
+    });
+    const status = root.getElementById ? root.getElementById('vwm-model-count') : null;
+    if (status) status.textContent = this._lang === 'pl' ? `Pokazane modele: ${shown}` : `Models shown: ${shown}`;
+  }
+
   _buildDatabaseTab() {
     this._ensureFullCatalog();
     const models = Object.entries(CALIBRATION_DATA);
@@ -5304,7 +5332,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const isActive = activeProfileKey === key;
       const rowBg = isActive ? 'background:rgba(59,130,246,0.06)' : '';
 
-      return `<tr style="${rowBg}">
+      return `<tr style="${rowBg}" data-model-search="${_esc(String([m.label, key, m.mop_type || ''].join(' ')).toLowerCase())}">
         <td style="${cellSt}">
           <div style="font-weight:600;font-size:12px">${m.label}${isActive ? ` <span style="color:#3b82f6;font-size:12px">${_vwmIcon('check-circle-outline')} ${this._waterText("active")}</span>` : ''}</div>
           <div style="font-size:12px;color:var(--vwm-text-muted,#9ca3af);margin-top:2px">${_esc(m.mop_type || (m.mop_system && m.mop_system !== 'unknown' ? String(m.mop_system).replace(/_/g, ' ') : this._waterText("mop system unknown")))}</div>
@@ -5371,6 +5399,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <div class="section-block">
           <div class="section-title">${_vwmIcon('book-open-variant')} ${this._waterText("Robot configuration database")}</div>
           ${VWM_CATALOG.complete ? '' : `<p class="vwm-hint" role="status">${VWM_CATALOG.failedAt && !VWM_CATALOG.loading ? (this._lang === 'pl' ? 'Nie uda\u0142o si\u0119 wczyta\u0107 listy modeli; spr\u00F3buj ponownie za chwil\u0119.' : 'The model list could not be loaded; try again in a minute.') : (this._lang === 'pl' ? 'Wczytywanie listy modeli\u2026' : 'Loading the model list\u2026')}</p>`}
+          <p id="vwm-model-count" role="status" aria-live="polite" class="vwm-hint"></p>
           <div style="overflow-x:auto;margin-top:8px;border:1px solid var(--vwm-border,#e5e7eb);border-radius:10px">
             <table style="width:100%;border-collapse:collapse;font-size:12px">
               <thead>
@@ -5480,8 +5509,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <p>${this._waterText('The automation has its own threshold; changing these defaults does not change existing reminders.')}</p></div>`;
   }
 
+  // 5.16.0: Settings opens with section headings only; a section stays open once opened.
+  _settingsGroupOpen(id, devices) {
+    this._settingsOpen = this._settingsOpen || new Set();
+    return this._settingsOpen.has(id) || (id === 'robots' && !(devices || []).length);
+  }
+
   _buildSettingsTab(device, data) {
     const devices = this._getDevices();
+    const canEdit = this._featureAllowed('settings', 'execute', device);
 
     // --- Device discovery section ---
     const discovered = this._autoDiscoverVacuums();
@@ -5498,7 +5534,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
           <span class="disc-id">${_esc(v.entity_id)}</span>
           <span class="disc-state" style="color:${v.state === 'cleaning' ? '#22c55e' : '#6b7280'}">${_esc(this._sanitize(v.state))}</span>
           ${v.battery ? `<span class="disc-bat">${_vwmIcon('battery')} ${_esc(v.battery)}%</span>` : ''}
-          <button class="maint-add-btn disc-add-btn" data-entity="${_esc(v.entity_id)}" style="padding:3px 10px;font-size:12px">${this._waterText("+ Add")}</button>
+          ${!canEdit ? '' : `<button class="maint-add-btn disc-add-btn" data-entity="${_esc(v.entity_id)}" style="padding:3px 10px;font-size:12px">${this._waterText("+ Add")}</button>`}
         </div>`).join('')}
       </div>` : '';
 
@@ -5511,8 +5547,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
           <div style="font-size:12px;color:var(--bento-text-secondary)">${this._waterText("Device management, tank reset methods and automations.")}</div>
         </div>
 
+        ${canEdit ? '' : `<p class="vwm-readonly-note" role="note">${_vwmIcon('lock-outline')} ${this._lang === 'pl' ? 'Tylko administrator może zmieniać te ustawienia. Możesz je przeglądać.' : 'Only an administrator can change these settings. You can view them.'}</p>`}
         <nav class="settings-toc" aria-label="${this._waterText('Settings sections')}">${[['robots','Robots'],['refill','Refilling'],['thresholds','Thresholds and reminders'],['signals','Signals'],['calibration','Calibration and measurements'],['model','Model and capacity']].map(([id,label]) => `<a href="#vwm-settings-${id}" data-settings-anchor="${id}">${this._waterText(label)}</a>`).join('')}</nav>
-        <section id="vwm-settings-robots" tabindex="-1"><h3>${this._waterText('Robots')}</h3>
+        <section id="vwm-settings-robots" tabindex="-1"><details class="vwm-settings-group" data-settings-group="robots"${this._settingsGroupOpen('robots', devices) ? ' open' : ''}><summary><h3>${this._waterText('Robots')}</h3></summary>
         <!-- Device management -->
         <div style="background:var(--vwm-overlay-light,rgba(0,0,0,0.03));border:1.5px solid var(--vwm-border,#e5e7eb);border-radius:14px;padding:16px;margin-bottom:16px">
           <div style="font-size:14px;font-weight:700;color:var(--bento-text);margin-bottom:4px;display:flex;align-items:center;gap:8px">
@@ -5524,17 +5561,17 @@ class HAVacuumWaterMonitor extends HTMLElement {
           ${userDevsHtml}
           ${fullTankTip}
           ${discoveredHtml}
-          <div class="section-block" style="margin-top:12px">
+          ${canEdit ? `<div class="section-block" style="margin-top:12px">
             <div class="section-title">${this._waterText("Manual vacuum addition")}</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
               <input type="text" id="manual-vacuum-entity" placeholder="vacuum.roborock_s7" style="flex:1;min-width:200px;padding:8px 12px;border:1.5px solid var(--bento-border,#e2e8f0);border-radius:8px;font-size:13px;background:var(--bento-card,#fff);color:var(--bento-text,#1e293b)">
               <button class="btn-primary" id="btn-add-manual-vacuum" style="padding:8px 16px;white-space:nowrap">${this._waterText("+ Add")}</button>
             </div>
             <p style="margin:6px 0 0;font-size:12px;color:var(--bento-text-secondary,#64748B)">${this._waterText("Enter vacuum entity_id if auto-discovery didn't find it")}</p>
-          </div>
+          </div>` : ''}
         </div>
 
-        </section><section id="vwm-settings-refill" tabindex="-1"><h3>${this._waterText('Refilling')}</h3>
+        </details></section><section id="vwm-settings-refill" tabindex="-1"><details class="vwm-settings-group" data-settings-group="refill"${this._settingsGroupOpen('refill', devices) ? ' open' : ''}><summary><h3>${this._waterText('Refilling')}</h3></summary>
         <!-- Refill methods -->
         <div style="background:var(--vwm-overlay-light,rgba(0,0,0,0.03));border:1.5px solid var(--vwm-border,#e5e7eb);border-radius:14px;padding:16px">
           <div style="font-size:14px;font-weight:700;color:var(--bento-text);margin-bottom:4px;display:flex;align-items:center;gap:8px">
@@ -5546,14 +5583,14 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
           ${this._buildRefillMethodCard(device, data)}
         </div>
-        </section>
-        <section id="vwm-settings-thresholds" tabindex="-1"><h3>${this._waterText('Thresholds and reminders')}</h3>${this._buildThresholdSettings ? this._buildThresholdSettings(data) : ''}</section>
-        <section id="vwm-settings-signals" tabindex="-1"><h3>${this._waterText('Signals')}</h3>${this._buildSignalSummary(device)}</section>
-        ${this._featureAllowed('measurements', 'visible', device) && this._featureAllowed('measurements', 'read', device) ? `<section id="vwm-settings-calibration" tabindex="-1"><h3>${this._waterText('Calibration and measurements')}</h3>
+        </details></section>
+        <section id="vwm-settings-thresholds" tabindex="-1"><details class="vwm-settings-group" data-settings-group="thresholds"${this._settingsGroupOpen('thresholds', devices) ? ' open' : ''}><summary><h3>${this._waterText('Thresholds and reminders')}</h3></summary>${this._buildThresholdSettings ? this._buildThresholdSettings(data) : ''}</details></section>
+        <section id="vwm-settings-signals" tabindex="-1"><details class="vwm-settings-group" data-settings-group="signals"${this._settingsGroupOpen('signals', devices) ? ' open' : ''}><summary><h3>${this._waterText('Signals')}</h3></summary>${this._buildSignalSummary(device)}</details></section>
+        ${this._featureAllowed('measurements', 'visible', device) && this._featureAllowed('measurements', 'read', device) ? `<section id="vwm-settings-calibration" tabindex="-1"><details class="vwm-settings-group" data-settings-group="calibration"${this._settingsGroupOpen('calibration', devices) ? ' open' : ''}><summary><h3>${this._waterText('Calibration and measurements')}</h3></summary>
           <p data-learning-status>${this._waterText('Learning status')}: ${this._waterText('Learned tanks')} <b>${Math.max(0, Number(data.calibrationSamples) || 0)}</b> · ${this._waterText('Correction factor')} <b>×${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}</b></p>
           ${this._buildCalibrationInfo(device, data)}${this._buildCustomMeasurements(device, data)}${this._buildPrivateMeasurements(device)}${this._buildCalibrationSharingSection(device, data)}
-        </section>` : ''}
-        <section id="vwm-settings-model" tabindex="-1"><h3>${this._waterText('Model and capacity')}</h3><button type="button" onclick="this.getRootNode().host._reprofileDevice()">${this._waterText("Refresh detected profile")}</button><div id="vwm-reprofile-status" role="status" aria-live="polite">${this._reprofileStatus && this._reprofileStatus.owner === device?.vacuum_entity ? _esc(this._reprofileStatus.text) : ''}</div><p>${this._waterText("Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.")}</p>${this._buildSetupPanel(device, this._healthFor(device))}${this._buildDatabaseTab()}</section>
+        </details></section>` : ''}
+        <section id="vwm-settings-model" tabindex="-1"><details class="vwm-settings-group" data-settings-group="model"${this._settingsGroupOpen('model', devices) ? ' open' : ''}><summary><h3>${this._waterText('Model and capacity')}</h3></summary><button type="button" onclick="this.getRootNode().host._reprofileDevice()">${this._waterText("Refresh detected profile")}</button><div id="vwm-reprofile-status" role="status" aria-live="polite">${this._reprofileStatus && this._reprofileStatus.owner === device?.vacuum_entity ? _esc(this._reprofileStatus.text) : ''}</div><p>${this._waterText("Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.")}</p>${this._buildSetupPanel(device, this._healthFor(device))}${this._buildModelDatabaseDetails()}</details></section>
         ${this._buildFeatureAccessEditor()}
         <p>${this._waterText('Card appearance and sensor overrides remain in the dashboard YAML editor.')}</p>
       </div>`;
@@ -5908,7 +5945,7 @@ target:
 
   _buildDeviceTabs(devices) {
     if (devices.length <= 1) return '';
-    return `<div class="device-tabs">
+    return `<div class="device-tabs${devices.length > 4 ? ' many' : ''}" role="group" aria-label="${this._lang === 'pl' ? 'Roboty' : 'Robots'}">
       ${devices.map((d, i) => `<button class="dtab ${i === this._activeDeviceIdx ? 'dtab-active' : ''}" data-didx="${i}">${_vwmEmojiIcon(this._deviceIcon(d.icon))} ${_esc(this._sanitize(d.name || 'Device ' + (i+1)))}</button>`).join('')}
     </div>`;
   }
@@ -6098,6 +6135,17 @@ target:
         .status-badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; letter-spacing: 0.3px; }
         /* Device tabs */
         .device-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+        .device-tabs.many { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 4px; scrollbar-width: thin; }
+        .device-tabs.many .dtab { flex: 0 0 auto; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: start; }
+        .vwm-sharing-line { margin: 12px 0 0; }
+        .vwm-settings-group > summary { display: list-item; cursor: pointer; min-height: 44px; padding: 6px 0; box-sizing: border-box; }
+        .vwm-settings-group > summary h3 { display: inline; margin: 0; font-size: 16px; }
+        .vwm-model-db { margin-top: 12px; }
+        .vwm-model-db > summary { display: list-item; cursor: pointer; min-height: 44px; padding: 10px 0; box-sizing: border-box; font-weight: 600; }
+        .vwm-model-search { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 14px; }
+        .vwm-model-search input { padding: 8px 12px; border: 1.5px solid var(--bento-border,#e2e8f0); border-radius: 8px; font-size: 14px; background: var(--bento-card,#fff); color: var(--bento-text,#1e293b); }
+        .vwm-readonly-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--secondary-background-color,#f1f5f9); color: var(--primary-text-color,#111827); font-size: 14px; }
+        .vwm-sharing-line > summary { display: list-item; cursor: pointer; color: var(--primary-color, #1d4ed8); font-size: 14px; padding: 10px 0; min-height: 44px; box-sizing: border-box; }
         .dtab { background: var(--bento-primary-light); color: var(--bento-text-secondary); border: 1px solid var(--bento-border); border-radius: 20px; padding: 4px 12px; font-size: 12px; cursor: pointer; font-family: var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui)); transition: all 0.2s; }
         .dtab-active { background: rgba(99,102,241,0.2); color: #818cf8; border-color: rgba(99,102,241,0.4); }
         /* Tab navigation */
@@ -6416,13 +6464,13 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         <div class="card-title">${_esc(this._config.title)}${cfg.compact && this._compactExpanded ? `<button type="button" id="vwm-collapse">${this._lang === 'pl' ? 'Zwiń kartę' : 'Collapse card'}</button>` : ''}</div>
         ${this._bindingRefreshState ? `<div data-vwm-refresh-status role="status">${this._bindingRefreshState === 'failed' ? this._bindingRefreshMessage() : (this._lang === 'pl' ? 'Powiązania odświeżono.' : 'Bindings refreshed.')} ${this._bindingRefreshState === 'failed' ? `<button type="button" data-vwm-refresh-retry>${this._lang === 'pl' ? 'Odśwież ponownie' : 'Retry refresh'}</button>` : ''}</div>` : ''}
         ${this._integrationInfoVisible(cfg) ? this._integrationInfoHtml() : ''}
-        ${cfg.show_help !== false && !cardOnly && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
-        ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
         ${cardOnly || (cfg.compact && !this._compactExpanded && !blockedConfiguredRobot && !(this._serverState?.registry_identity_conflicts || []).length) ? '' : this._duplicateNoticeHtml()}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceTabsHtml}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceHeader}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : tabNav}
         <div id="vwm-tab-panel" ${cfg.compact && !this._compactExpanded ? 'role="region" aria-label="'+(this._lang==='pl'?'Woda':'Water')+'"' : 'role="tabpanel" aria-labelledby="vwm-tab-'+this._activeTab+'"'}>${tabContent}</div>
+        ${cfg.show_help !== false && !cardOnly && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
+        ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
 
         ${this._hass?.user?.is_admin && this._config.show_support !== false && !supportDismissed() && !(cfg.compact && !this._compactExpanded) ? ownDonateFooter(this._lang) : ''}
 
@@ -6562,8 +6610,10 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       } catch (err) { if (status) status.textContent = this._lang === 'pl' ? 'Nie zapisano dostępu. Sprawdź dane i uprawnienia.' : 'Access was not saved. Check the inputs and permissions.'; }
     });
     if (!this._featureAllowed('water', 'execute', device)) sr.querySelectorAll('[data-vwm-act], [data-setup="confirm-full"]').forEach(button => { button.disabled = true; });
-    if (!this._featureAllowed('settings', 'execute', device)) sr.querySelectorAll('.dup-btn, #hist-log-btn, .maint-done-btn, .maint-del-btn, #vwm-tab-panel .maint-add-btn:not(#cal-save), #vwm-settings-robots input, #vwm-settings-robots button, #vwm-settings-refill input, #vwm-settings-refill select, #vwm-settings-refill button, #vwm-settings-signals input, #vwm-settings-signals select, #vwm-settings-signals button, #vwm-settings-model button').forEach(control => { control.disabled = true; });
-    if (!this._featureAllowed('measurements', 'execute', device)) sr.querySelectorAll('#vwm-settings-calibration input, #vwm-settings-calibration select, #vwm-settings-calibration button').forEach(control => { control.disabled = true; });
+    const readOnlyReason = this._lang === 'pl' ? 'Tylko administrator może to zmienić.' : 'Only an administrator can change this.';
+    const lock = control => { control.disabled = true; if (!control.title) control.title = readOnlyReason; control.setAttribute('aria-description', readOnlyReason); };
+    if (!this._featureAllowed('settings', 'execute', device)) sr.querySelectorAll('.dup-btn, #hist-log-btn, .maint-done-btn, .maint-del-btn, #vwm-tab-panel .maint-add-btn:not(#cal-save), #vwm-settings-robots input, #vwm-settings-robots button, #vwm-settings-refill input, #vwm-settings-refill select, #vwm-settings-refill button, #vwm-settings-signals input, #vwm-settings-signals select, #vwm-settings-signals button, #vwm-settings-model button').forEach(lock);
+    if (!this._featureAllowed('measurements', 'execute', device)) sr.querySelectorAll('#vwm-settings-calibration input, #vwm-settings-calibration select, #vwm-settings-calibration button').forEach(lock);
     const chartTip=sr.querySelector('[data-chart-tooltip]');
     sr.querySelectorAll('[data-chart-tip]').forEach(point=>{const show=()=>{if(chartTip)chartTip.textContent=point.dataset.chartTip;};point.addEventListener('focus',show);point.addEventListener('pointerenter',show);point.addEventListener('click',show);});
     sr.querySelector('[data-chart-selector]')?.addEventListener('change',event=>{if(chartTip)chartTip.textContent=event.target.value;});
@@ -6599,7 +6649,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
           this._render({ preserveDraft: true });
           return;
         }
-        if (action === 'open-signals') { this.setActiveTab('settings'); return; }
+        if (action === 'open-signals') { this.setActiveTab('settings'); this._pendingSettingsAnchor = 'signals'; this._lastHtml = ''; this._render(); return; }
         let value;
         if (action === 'save-capacity' || action === 'reset-capacity') {
           const input = sr.getElementById('vwm-capacity-input');
@@ -6687,9 +6737,30 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     }));
     sr.querySelectorAll('[data-settings-anchor]').forEach(link => link.addEventListener('click', event => {
       event.preventDefault(); const section = sr.getElementById('vwm-settings-' + link.dataset.settingsAnchor);
+      const group = section?.querySelector('details.vwm-settings-group'); if (group && !group.open) group.open = true;
       section?.scrollIntoView?.({block:'start'}); section?.focus();
     }));
-    if (this._pendingSettingsAnchor) { const section = sr.getElementById('vwm-settings-' + this._pendingSettingsAnchor); section?.scrollIntoView?.({block:'start'}); section?.focus(); this._pendingSettingsAnchor = null; }
+    const modelDb = sr.getElementById('vwm-model-db');
+    modelDb?.addEventListener('toggle', () => {
+      if (modelDb.open === !!this._modelDbOpen) return;
+      this._modelDbOpen = modelDb.open;
+      if (modelDb.open) this._ensureFullCatalog();
+      this._lastHtml = ''; this._render({ preserveDraft: true });
+      if (modelDb.open) this.shadowRoot.getElementById('vwm-model-search')?.focus({preventScroll:true});
+    });
+    const modelSearch = sr.getElementById('vwm-model-search');
+    if (modelSearch) { this._filterModelRows(sr); modelSearch.addEventListener('input', () => { this._modelSearch = modelSearch.value; this._filterModelRows(sr); }); }
+    sr.querySelectorAll('details.vwm-settings-group').forEach(group => group.addEventListener('toggle', () => {
+      this._settingsOpen = this._settingsOpen || new Set();
+      if (group.open) this._settingsOpen.add(group.dataset.settingsGroup); else this._settingsOpen.delete(group.dataset.settingsGroup);
+    }));
+    if (this._pendingSettingsAnchor) { const section = sr.getElementById('vwm-settings-' + this._pendingSettingsAnchor); const group = section?.querySelector('details.vwm-settings-group'); if (group) { group.open = true; (this._settingsOpen = this._settingsOpen || new Set()).add(this._pendingSettingsAnchor); } section?.scrollIntoView?.({block:'start'}); section?.focus(); this._pendingSettingsAnchor = null; }
+    sr.getElementById('vwm-sharing-intro')?.addEventListener('toggle', event => { this._sharingIntroOpen = event.target.open; });
+    const activeChip = sr.querySelector('.device-tabs.many .dtab-active');
+    if (activeChip && activeChip.parentElement) {
+      const strip = activeChip.parentElement;
+      if (activeChip.offsetLeft + activeChip.offsetWidth > strip.scrollLeft + strip.clientWidth || activeChip.offsetLeft < strip.scrollLeft) strip.scrollLeft = Math.max(0, activeChip.offsetLeft - 8);
+    }
     // Device tabs
     sr.querySelectorAll('.dtab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -6997,6 +7068,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 
   setActiveTab(tabId) {
     this._pendingSettingsAnchor = tabId === 'database' ? 'model' : null;
+    if (tabId === 'database') this._modelDbOpen = true;
     this._activeTab = this._canonicalTab(tabId);
     try { localStorage.setItem('ha-tools-vacuum-water-monitor-settings', JSON.stringify({_activeTab:this._activeTab, _activeDeviceIdx:this._activeDeviceIdx})); } catch (_) {}
     this._render();

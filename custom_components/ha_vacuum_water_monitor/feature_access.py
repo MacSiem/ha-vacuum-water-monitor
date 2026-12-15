@@ -13,8 +13,10 @@ _MAX_BYTES = 64 * 1024
 _MAX_DEPTH = 64
 _CATALOG = {
     'water': {'visible': 'household', 'read': 'household', 'execute': 'household'},
-    'settings': {'visible': 'household', 'read': 'household', 'execute': 'household'},
-    'measurements': {'visible': 'household', 'read': 'household', 'execute': 'household'},
+    # 5.16.0: by default only administrators change settings and measurements;
+    # household members read them and keep the water actions. Admins may widen this.
+    'settings': {'visible': 'household', 'read': 'household', 'execute': 'admin'},
+    'measurements': {'visible': 'household', 'read': 'household', 'execute': 'admin'},
 }
 _MODES = frozenset(('inherit', 'household', 'admin', 'selected_users'))
 _ERROR = 'invalid_feature_access'
