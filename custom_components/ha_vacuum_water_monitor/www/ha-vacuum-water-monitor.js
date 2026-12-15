@@ -6327,15 +6327,19 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-act:disabled { cursor:default; opacity:.65; }
 .card .vwm-act:focus-visible { outline:3px solid var(--primary-color,#1d4ed8); outline-offset:2px; }
 .card .vwm-act.vwm-undo { flex:0 1 auto; background:transparent; }
-.card .vwm-action-status { margin:0; min-height:1.25em; font-size:13px; line-height:1.4; color:var(--bento-text-secondary,#475569); }
+.card .vwm-action-status { margin:0; font-size:13px; line-height:1.4; color:var(--bento-text-secondary,#475569); }
+.card .vwm-action-status:empty { display:none; }
 .card .vwm-action-status.error { color:var(--error-color,#b91c1c); }
 .card .vwm-actions.compact { flex:1 1 100%; }
 .card .vwm-compact-actions .vwm-actions .vwm-act, .card .vwm-tile-action .vwm-act { border-radius:999px; }
+.card .vwm-compact-actions { align-items:flex-start; }
+.card .vwm-compact-actions .vwm-actions.compact { flex:1 1 12rem; }
+.card .vwm-compact-actions > [data-r6-details] { flex:0 0 auto; white-space:nowrap; }
 .card button, .card summary, .card select, .card input:not([type="checkbox"]):not([type="radio"]) { min-height:44px; }
 .card button { min-width:44px; }
 .card .vwm-link { display:inline-flex; align-items:center; min-height:44px; }
 .card .tab-btn ha-icon.vwm-i { --mdc-icon-size:20px; width:20px; height:20px; }
-@container (max-width:449px){.card .vwm-top{flex-direction:column;align-items:stretch}.card .vwm-top .gauge-wrap{align-self:center}.card .vwm-action-buttons{flex-direction:column}.card .vwm-act{flex:1 1 auto;width:100%}}
+@container (max-width:449px){.card .vwm-top{flex-direction:column;align-items:stretch}.card .vwm-top .gauge-wrap{align-self:center}.card .vwm-top .vwm-actions{flex:0 0 auto}.card .vwm-action-buttons{flex-direction:column}.card .vwm-act{flex:0 0 auto;width:100%}}
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
