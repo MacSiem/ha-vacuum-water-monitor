@@ -3208,6 +3208,31 @@ class HAVacuumWaterMonitor extends HTMLElement {
       }));
   }
 
+  // The user's own rate, if one is entered: the empty-tank correction still
+  // scales it, so the details name both (audit J5 P1-3).
+  _userRateSummary(device) {
+    let custom = {};
+    try { custom = this._effectiveCustomCalibration(device) || {}; } catch (e) { return null; }
+    for (const [key, unit] of [['usage_ml_per_m2', 'ml/m\u00B2'], ['usage_ml_per_active_minute', 'ml/min']]) {
+      const raw = custom[key];
+      const values = raw && typeof raw === 'object' ? Object.values(raw) : [raw];
+      const rates = [...new Set(values.map(Number).filter(value => Number.isFinite(value) && value > 0))];
+      if (rates.length) return { value: rates.length === 1 ? rates[0] : null, unit };
+    }
+    return null;
+  }
+
+  _userRateCorrectionText(data) {
+    if (!(Number(data?.calibrationSamples) > 0) || !data.userRate) return '';
+    const pl = this._lang === 'pl';
+    const number = value => this._formatUi().number(Number(value), {maximumFractionDigits:2});
+    const factor = number(data.calibrationFactor || 1);
+    const rate = data.userRate.value != null ? `${number(data.userRate.value)} ${data.userRate.unit}` : '';
+    return pl
+      ? `${rate ? `Twoja stawka ${rate}` : 'Twoje stawki'} \u00D7 korekta ${factor} z pomiaru pustego zbiornika`
+      : `${rate ? `Your rate ${rate}` : 'Your rates'} \u00D7 correction ${factor} from the empty-tank measurement`;
+  }
+
   _calcDeviceData(device) {
     device = this._withBackendDescriptor(device);
     // The descriptor is authoritative when available. The old client catalog
@@ -3454,6 +3479,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       bridgedGaps: Number.isFinite(Number(tankState.bridged_gaps)) ? Number(tankState.bridged_gaps) : 0,
       calibrationFactor: Number.isFinite(Number(tankState.calibration_factor)) ? Number(tankState.calibration_factor) : 1,
       calibrationSamples: Number.isFinite(Number(tankState.calibration_samples)) ? Number(tankState.calibration_samples) : 0,
+      userRate: this._userRateSummary(device),
       estimatedM2PerActiveMinute: Number.isFinite(Number(device.estimated_m2_per_active_minute)) ? Number(device.estimated_m2_per_active_minute) : null,
       waterAnchorSource: tankState.water_anchor_source || null,
       waterAnchorKind: tankState.water_anchor_kind || null,
@@ -4276,7 +4302,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (Number(data.bridgedGaps) > 0) rows.push(['Signal gaps bridged', String(Number(data.bridgedGaps))]);
     const refills = (data.refillHistory || []).slice(0, 5);
     if (refills.length) rows.push(['Recent refills', refills.map(r => `${this._formatReset(r.ts)} (${this._waterText(VWM_REFILL_SOURCE_LABEL[r.source] || r.source)})`).join(', ')]);
-    if (Number(data.calibrationSamples) > 0) rows.push(['Device calibration', `${Number(data.calibrationSamples)} ${Number(data.calibrationSamples) === 1 ? 'tank' : 'tanks'} / correction \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
+    const userRateText = this._userRateCorrectionText(data);
+    if (userRateText) rows.push([this._lang === 'pl' ? 'Twoja stawka i korekta' : 'Your rate and correction', userRateText]);
+    else if (Number(data.calibrationSamples) > 0) rows.push(['Device calibration', `${Number(data.calibrationSamples)} ${Number(data.calibrationSamples) === 1 ? 'tank' : 'tanks'} / correction \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
     if (data.waterAnchorSource || data.waterAnchorKind || data.waterAnchorConfidence) rows.push(['Water anchor', [data.waterAnchorSource, data.waterAnchorKind, data.waterAnchorConfidence].filter(Boolean).join(' / ')]);
     if ((data.tankLevel != null || data.dockTankLevel != null) && !data.tankSemanticsConfirmed) {
       rows.push(['Tank percentages', `available (${[data.tankLevel, data.dockTankLevel].filter(value => value != null).join(' / ')}), not used automatically until the model confirms clean/dirty semantics`]);
@@ -5646,7 +5674,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <section id="vwm-settings-thresholds" tabindex="-1"><details class="vwm-settings-group" data-settings-group="thresholds"${this._settingsGroupOpen('thresholds', devices) ? ' open' : ''}><summary><h3>${this._waterText('Thresholds and reminders')}</h3></summary>${this._buildThresholdSettings ? this._buildThresholdSettings(data) : ''}</details></section>
         <section id="vwm-settings-signals" tabindex="-1"><details class="vwm-settings-group" data-settings-group="signals"${this._settingsGroupOpen('signals', devices) ? ' open' : ''}><summary><h3>${this._waterText('Signals')}</h3></summary>${this._buildSignalSummary(device)}</details></section>
         ${this._featureAllowed('measurements', 'visible', device) && this._featureAllowed('measurements', 'read', device) ? `<section id="vwm-settings-calibration" tabindex="-1"><details class="vwm-settings-group" data-settings-group="calibration"${this._settingsGroupOpen('calibration', devices) ? ' open' : ''}><summary><h3>${this._waterText('Calibration and measurements')}</h3></summary>
-          <p data-learning-status>${this._waterText('Learning status')}: ${this._waterText('Learned tanks')} <b>${Math.max(0, Number(data.calibrationSamples) || 0)}</b> · ${this._waterText('Correction factor')} <b>×${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}</b></p>
+          <p data-learning-status>${this._waterText('Learning status')}: ${this._waterText('Learned tanks')} <b>${Math.max(0, Number(data.calibrationSamples) || 0)}</b> · ${this._waterText('Correction factor')} <b>×${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}</b></p>${this._userRateCorrectionText(data) ? `<p data-user-rate-correction>${_esc(this._userRateCorrectionText(data))}</p>` : ''}
           ${this._buildCalibrationInfo(device, data)}${this._buildCustomMeasurements(device, data)}${this._buildPrivateMeasurements(device)}${this._buildCalibrationSharingSection(device, data)}
         </details></section>` : ''}
         <section id="vwm-settings-model" tabindex="-1"><details class="vwm-settings-group" data-settings-group="model"${this._settingsGroupOpen('model', devices) ? ' open' : ''}><summary><h3>${this._waterText('Model and capacity')}</h3></summary><button type="button" onclick="this.getRootNode().host._reprofileDevice()">${this._waterText("Refresh detected profile")}</button><div id="vwm-reprofile-status" role="status" aria-live="polite">${this._reprofileStatus && this._reprofileStatus.owner === device?.vacuum_entity ? _esc(this._reprofileStatus.text) : ''}</div><p>${this._waterText("Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.")}</p>${this._buildSetupPanel(device, this._healthFor(device))}${this._buildModelDatabaseDetails()}</details></section>

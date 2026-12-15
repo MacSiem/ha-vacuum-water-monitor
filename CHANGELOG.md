@@ -21,6 +21,11 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Updating keeps the access you had: household members who could change settings and measurements before still can, with no steps from you. Rules left at "Default" are saved as "Household", which is what "Default" meant before 5.16.0. Other rules and automations without a user are unchanged.
 - On a new install, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can change this in Settings → User access.
 
+**Your own rate and the empty-tank correction**
+- A correction learned from a real empty tank still scales a rate you entered (it makes the estimate more accurate). The card now says so: Settings → Calibration and measurements and the details show "Your rate 8 ml/m² × correction 1.33 from the empty-tank measurement" (PL: "Twoja stawka 8 ml/m² × korekta 1,33 z pomiaru pustego zbiornika"). README, docs/tapovac.md and the runtime contract no longer promise that your rate "always wins".
+- An empty-tank press that implies a factor of exactly 2.0 (for example at half a tank) is now treated as an outlier, as intended, and no longer enters the calibration window.
+- README (5.12 section) and the runtime contract: before private time learning qualifies, a robot with a labelled class estimate is charged at the 5.16 active-time estimate; only without one does the remaining water stay unknown.
+
 **Water level without a conversion factor**
 - For a water level the model has no factor for (Roborock "custom", "smart_mode"), Calibration and estimate details no longer claim that "the average level is used". Nothing is counted for such a level, so the card says (PL/EN) that the remaining water is unknown until the next refill, and suggests a fixed water level or your own rate in Settings.
 

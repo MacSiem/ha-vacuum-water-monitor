@@ -316,6 +316,18 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
   }
  }
 });
+test('your own rate is shown with the empty-tank correction that scales it, PL and EN',()=>{
+ for(const [lang,want] of [['pl','Twoja stawka 8 ml/m² × korekta 1,33 z pomiaru pustego zbiornika'],['en','Your rate 8 ml/m² × correction 1.33 from the empty-tank measurement']]) {
+  const {dom,card,device}=fixture(lang);
+  card._serverState={settings:{custom_calibration:{'entity:vacuum.demo':{usage_ml_per_m2:{default:8}}}},tank_states:{}};
+  const userRate=card._userRateSummary(device);
+  assert.deepEqual({...userRate},{value:8,unit:'ml/m²'});
+  card.shadowRoot.innerHTML=card._buildDiagnostics({calibrationSamples:3,calibrationFactor:1.3333,userRate,calibrationHistory:[],refillHistory:[]});
+  assert.ok(card.shadowRoot.textContent.includes(want),`${lang}: ${card.shadowRoot.textContent.slice(0,300)}`);
+  assert.equal(card._userRateCorrectionText({calibrationSamples:0,calibrationFactor:1,userRate}),'','no correction learned yet');
+  dom.window.close();
+ }
+});
 test('an unmapped water level says the balance is unknown, not that an average is used, PL and EN',()=>{
  for(const [lang,want] of [['en','this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.'],['pl','ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.']]) {
   const {dom,card}=fixture(lang);

@@ -253,11 +253,13 @@ the model's typical water per m² multiplied by a typical 1.2 m² mopped per min
 (about 8 ml per minute for this model). The uncertainty shown is at least ±75 % until
 three tanks are calibrated, and Diagnostics shows the method as *active time estimate*.
 It is not a measurement. Press **The tank is empty now** when the tank runs dry: the
-calibration it records takes precedence over the estimate, and a measured rate you enter
-always wins. A robot that also has the TapoVac integration linked (**Link** in the card)
+calibration it records takes precedence over the estimate. A rate you enter replaces the
+estimate; a correction learned from a real empty tank still scales your rate, and the card
+shows both (for example "Your rate 8 ml/m² × correction 1.33 from the empty-tank
+measurement" in Settings → Calibration and measurements). A robot that also has the TapoVac integration linked (**Link** in the card)
 does not use this time estimate: TapoVac reports the cleaned area, so from installation
 each m² is charged at the labelled rotating-pad estimate (7 ml/m², 120 ml per mop wash,
-±50 %), with the same precedence for calibration and your own rate.
+±50 %); your own rate replaces that estimate and an empty-tank correction scales either.
 
 ### Private nominal time learning (5.12)
 
@@ -265,7 +267,7 @@ For a robot such as Tapo over Matter that exposes a recognized mop-cleaning mode
 
 An automatic empty signal must explicitly describe the tracked reservoir. A generic Matter robot error does not establish that the station’s clean-water tank is empty; the **The tank is empty now** button remains available for that confirmation.
 
-Three consecutive compatible full-to-empty samples are needed before use, with maximum/minimum nominal rate no greater than 1.25. This repeatability policy is not a physical error bound. Before qualification the coefficient and remaining estimate stay unknown, while progress is visible in Diagnostics. The nominal rate uses the configured tank capacity and an explicit 5% assumed residual at empty; that residual is not a measured level. Independent physical accuracy is not established. A qualified rate is applied only from the next confirmed full tank, avoiding retroactive changes to recorded usage.
+Three consecutive compatible full-to-empty samples are needed before use, with maximum/minimum nominal rate no greater than 1.25. This repeatability policy is not a physical error bound. Before qualification the private coefficient is not used; from 5.16 a robot whose model has a labelled class estimate per m² is charged at the labelled active-time estimate in the meantime (see above), otherwise the remaining water stays unknown. Progress is visible in Diagnostics. The nominal rate uses the configured tank capacity and an explicit 5% assumed residual at empty; that residual is not a measured level. Independent physical accuracy is not established. A qualified rate is applied only from the next confirmed full tank, avoiding retroactive changes to recorded usage.
 
 An unavailable signal, unsupported mode, active observation gap over 180 seconds, setting/capacity change or partial refill rejects the open sample. Completed compatible samples stay local and survive supported Home Assistant backups/restarts/upgrades. Data is never automatically uploaded or promoted into a community physical profile. Authored measured profiles and direct volume measurements retain priority. A full refill alone supplies no consumption rate. Matter labels are supplied by the device: unsupported/localized labels and a vacuum-then-mop plan do not prove the current mop phase.
 
