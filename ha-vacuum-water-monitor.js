@@ -313,6 +313,13 @@ const VWM_WATER_TEXT_PL = {
 
   "Water needs attention": "Sprawdź wodę",
   "Tracked tank: empty anchor": "Śledzony zbiornik: kotwica pustego zbiornika",
+  "Tank empty": "Zbiornik pusty",
+  "Tank empty — press Refilled after filling": "Zbiornik pusty — po napełnieniu naciśnij Dolano",
+  "Refill the tank to resume the forecast.": "Napełnij zbiornik, aby wznowić prognozę.",
+  "The level is a VWM estimate, not a physical volume measurement.": "Poziom to szacunek VWM, nie fizyczny pomiar objętości.",
+  "Only a qualified full cycle can update nominal learning.": "Tylko pełny, zakwalifikowany cykl może aktualizować naukę nominalną.",
+  "Marked with “The tank is empty now”": "Oznaczono przyciskiem „Zbiornik jest teraz pusty”",
+  "Station signal": "Sygnał stacji",
   "Tracked tank: low-water anchor": "Śledzony zbiornik: kotwica niskiego poziomu",
   "VWM estimate": "Szacunek VWM",
   "Critical water level": "Krytyczny poziom wody",
@@ -3562,7 +3569,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
         : `<span class="unknown-time">${this._waterText('Time unavailable')}</span>`;
       reasons.push(`<li data-alert-reason="${key}"><b>${this._waterText(label)}</b><br><small data-alert-source>${this._waterText('Source')}: ${_esc(state?.attributes?.friendly_name || this._waterText(source))} · ${time}</small></li>`);
     };
-    if (data.waterEmpty) add('empty', 'Tracked tank: empty anchor', null, 'VWM estimate', tank.last_empty_anchor_ts);
+    if (data.waterEmpty) {
+      const source = tank.water_anchor_source;
+      const fromButton = source === 'user_empty';
+      add('empty', 'Tank empty', fromButton ? null : source, fromButton ? 'Marked with “The tank is empty now”' : 'Station signal', tank.last_empty_anchor_ts);
+    }
     if (data.waterLow) add('low', 'Tracked tank: low-water anchor', null, 'VWM estimate', tank.last_empty_anchor_ts);
     if (data.waterShortage) add('shortage', 'Station reports water shortage', device.water_shortage_sensor, 'Station water-shortage sensor');
     if (data.dockCleanWaterProblem) add('clean', data.dockCleanWaterState === 'missing' ? 'Clean water tank removed' : 'Clean water tank empty or not installed', device.dock_clean_water_sensor, 'Clean-water sensor');
@@ -3575,8 +3586,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ? `<p data-alert-bound>${_esc(this._lang === 'pl'
         ? `Szacunek pokazuje ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, ale w granicach swojej niepewności zbiornik może mieć już tylko ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Ostrzeżenia liczą się od tej ostrożnej wartości.`
         : `The estimate shows ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, but within its uncertainty the tank may already be down to ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Warnings count from this cautious value.`)}</p>` : '';
-    return `<section class="water-alert section-block" role="status" aria-live="polite"><b>${_vwmIcon('alert-outline')} ${this._waterText('Water needs attention')}</b><ul>${reasons.join('')}</ul>${lowBound}
-      ${(data.waterEmpty || data.waterLow) ? `<p>${this._waterText('Level anchored by an estimate; this is not a physical volume measurement.')} ${this._waterText('The empty signal anchors the estimated level. Only a qualified full cycle can update nominal learning; it is not a physical volume measurement.')}${data.waterLow && data.percentRemaining != null ? ` ${data.percentRemaining}%` : ''}</p>` : ''}
+    // A confirmed empty tank on its own gets a plain title; its row then only names the source.
+    const onlyEmpty = data.waterEmpty && reasons.length === 1;
+    const reasonList = onlyEmpty ? [reasons[0].replace(/^(<li data-alert-reason="empty">)<b>[^<]*<\/b><br>/, '$1')] : reasons;
+    return `<section class="water-alert section-block" role="status" aria-live="polite"><b>${_vwmIcon('alert-outline')} ${this._waterText(onlyEmpty ? 'Tank empty' : 'Water needs attention')}</b><ul>${reasonList.join('')}</ul>${lowBound}
+      ${(data.waterEmpty || data.waterLow) ? `<p>${this._waterText('The level is a VWM estimate, not a physical volume measurement.')}${data.waterEmpty ? ' ' + this._waterText('Only a qualified full cycle can update nominal learning.') : ''}${data.waterLow && data.percentRemaining != null ? ` ${data.percentRemaining}%` : ''}</p>` : ''}
       <p>${data.externalMode ? (this._lang === 'pl' ? 'Sprawdź zbiorniki i obsłuż dolanie we własnej automatyzacji licznika.' : 'Check the tanks and handle refills in your counter automation.') : this._waterText(data.dockDirtyWaterProblem && !data.waterEmpty && !data.waterLow && !data.waterShortage && !data.dockCleanWaterProblem && !(data.percentRemaining != null && this._warnPercent(data) <= this._config.critical_threshold) ? 'Check the listed tanks. Empty the dirty-water tank or put it back in place.' : 'Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.')}</p>
       <button type="button" data-water-action>${this._waterText('Check the tanks')}</button></section>`;
   }
@@ -3667,10 +3681,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     const {report, known, band, range} = this._supplyPresentation(device, data);
     const supply = report?.supply;
-    const water = known ? range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
+    // An empty tank is exactly 0 L; a 0–0 range adds nothing.
+    const water = known && !data.waterEmpty ? range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
     let answer = `<p>${this._waterText('Forecast unavailable: tank balance or consumption profile is unknown.')}</p>`;
-    if (known) {
-      if (data.waterEmpty || data.remainingL === 0) answer = `<p data-refill-needed>${this._waterText('Refill needed — the tracked tank is empty.')}</p>`;
+    if (data.waterEmpty) answer = `<p data-refill-needed>${this._waterText('Refill the tank to resume the forecast.')}</p>`;
+    else if (known) {
+      if (data.remainingL === 0) answer = `<p data-refill-needed>${this._waterText('Refill needed — the tracked tank is empty.')}</p>`;
       else if (supply?.reason === 'remaining_unknown') answer = `<p>${this._waterText('Forecast unavailable: tank balance or consumption profile is unknown.')}</p>`;
       else if (!supply || Number(supply.basis_runs || 0) < 3) {
         const message = supply?.context_changed ? 'Settings changed; the forecast returns after 3 mopping runs with these settings (recorded: {n} of 3)' : 'The forecast appears after 3 mopping runs (recorded: {n} of 3)';
@@ -3684,7 +3700,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     return `<section class="supply-answer"><h3>${this._waterText('Will the water last?')}</h3>${answer}
       ${water ? `<p data-water-range>${this._setupText().remaining}: <b>${water} L</b></p>` : ''}
-      <small>${this._waterText('Estimated range; not a physical volume measurement.')}${known && band != null ? ` ±${this._formatUi().number(band*100, {maximumFractionDigits:2})}%` : ''}</small>
+      ${data.waterEmpty ? '' : `<small>${this._waterText('Estimated range; not a physical volume measurement.')}${known && band != null ? ` ±${this._formatUi().number(band*100, {maximumFractionDigits:2})}%` : ''}</small>`}
       <button class="vwm-link" data-open-confidence>${this._waterText('How certain is the estimate?')}</button></section>`;
   }
 
@@ -3819,11 +3835,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const L = this._setupText();
     const cfg = {...this._config, compact:this._variant() !== 'full'};
     const status = this._getStatus(data, cfg);
-    const gaugePercent = data.totalMl > 0 && data.percentRemaining != null ? this._gaugePercent(device, data) : null;
-    const gaugeSvg = gaugePercent != null ? this._buildGaugeSVG(gaugePercent, status.color, 110, gaugePercent !== Number(data.percentRemaining)) : '';
+    // After a confirmed empty tank (button or station signal) the ring shows 0 % and
+    // the state says what to do; no "unknown" next to the EMPTY badge.
+    const gaugePercent = data.waterEmpty ? (data.totalMl > 0 ? 0 : null)
+      : data.totalMl > 0 && data.percentRemaining != null ? this._gaugePercent(device, data) : null;
+    const gaugeSvg = gaugePercent != null ? this._buildGaugeSVG(gaugePercent, status.color, 110, !data.waterEmpty && gaugePercent !== Number(data.percentRemaining)) : '';
+    const emptyNote = data.waterEmpty ? `<p class="tank-empty" role="status" data-tank-empty>${this._waterText('Tank empty — press Refilled after filling')}</p>` : '';
 
     const presentation = this._supplyPresentation(device, data);
-    const waterRange = presentation.known ? presentation.range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
+    const waterRange = presentation.known && !data.waterEmpty ? presentation.range(data.remainingL, 2, data.totalMl > 0 ? data.totalMl/1000 : Infinity) : null;
     const remainingText = waterRange ? `${waterRange} L` : data.remainingL != null ? `${this._formatUi().number(Number(data.remainingL), {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const usedText = data.usedMl != null ? `${this._formatUi().number(Number(data.usedMl)/1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const partialUsedRow = data.partialUsedMl != null
@@ -3917,8 +3937,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ? (presentation.range(runEstimate) || this._formatUi().number(runEstimate,{maximumFractionDigits:1})) : null;
       const percent = data.percentRemaining != null && Number.isFinite(Number(data.percentRemaining))
         ? Math.max(0, Math.min(100, Number(data.percentRemaining))) : null;
-      const unknown = this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown';
-      const forecastText = forecast ? `${this._waterText('About')} ${forecast} ${this._waterText('cleanings')}`
+      const unknown = data.waterEmpty ? this._waterText('Tank empty') : this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown';
+      const forecastText = data.waterEmpty ? this._waterText('Refill the tank to resume the forecast.')
+        : forecast ? `${this._waterText('About')} ${forecast} ${this._waterText('cleanings')}`
         : (this._lang === 'pl' ? 'Prognoza niedostępna' : 'Forecast unavailable');
       const runs = Number(presentation.report?.supply?.cleanings_left);
       const warnPercent = percent == null ? null : Math.max(0, Math.min(100, Number(this._warnPercent(data))));
@@ -3942,7 +3963,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <div class="vwm-tile-action">${compactRefill}</div></div>`;
       const name=device.name || device.device_name || device.vacuum_entity || '';
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
-      const confidence=presentation.known && presentation.band!=null ? (this._lang==='pl'?'Szacunek · niepewność ±':'Estimate · uncertainty ±')+this._formatUi().number(presentation.band*100,{maximumFractionDigits:1})+'%' : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
+      const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : presentation.known && presentation.band!=null ? (this._lang==='pl'?'Szacunek · niepewność ±':'Estimate · uncertainty ±')+this._formatUi().number(presentation.band*100,{maximumFractionDigits:1})+'%' : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
       const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(this._formatUi().number(data.remainingL,{minimumFractionDigits:1,maximumFractionDigits:2}))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(this._formatUi().number(data.totalMl/1000,{maximumFractionDigits:2})):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
@@ -3952,11 +3973,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     return `
       <div class="tab-content">
-        ${noWaterTracking ? `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>${actionsHtml}` : `
+        ${noWaterTracking ? `${emptyNote || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`}${actionsHtml}` : `
         <div class="vwm-top">
           <div class="gauge-wrap">
             ${vacStateChip}
-            ${gaugeSvg || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`}
+            ${gaugeSvg}${emptyNote || (gaugeSvg ? '' : `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`)}
           </div>
           ${actionsHtml}
         </div>`}
@@ -3966,7 +3987,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ${noWaterTracking ? '' : `
         <div class="device-body">
           <div class="details">
-            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? `${this._waterText('Unknown')}${data.totalMl > 0 ? ' / '+this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})+' L' : ''}` : `${remainingText} / ${this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})} L`}</span></div>
+            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? `${this._waterText(data.waterEmpty ? 'Tank empty' : 'Unknown')}${data.totalMl > 0 ? ' / '+this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})+' L' : ''}` : `${remainingText} / ${this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})} L`}</span></div>
             <div class="row"><span class="row-label">${_vwmIcon('water-outline')} ${L.used}</span><span class="row-val">${usedText}</span></div>
             ${partialUsedRow}
             ${extraRows}
@@ -6079,6 +6100,7 @@ target:
 :host(.bento-dark) .intro-banner .intro-dismiss:hover { background: #27272f; color: #fafaf9; }
 
 
+        .tank-empty { margin:8px auto; font-weight:600; text-align:center; color:var(--vwm-crit-text-computed,#b91c1c); overflow-wrap:break-word; max-width:16rem; }
         .water-alert { border:1px solid var(--error-color,#ef4444); background:rgba(239,68,68,.06); padding:14px; border-radius:12px; overflow-wrap:break-word; margin-bottom:12px; }
         .water-alert ul { padding-left:20px; } .water-alert li { margin:8px 0; } .water-alert small { color:var(--secondary-text-color,#64748b); }
         .water-alert button { min-height:44px; color:inherit; background:var(--bento-card); border:1px solid var(--bento-border); border-radius:8px; padding:8px 12px; }

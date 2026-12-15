@@ -24,6 +24,26 @@ test('unknown state replaces the empty ring in PL and EN',()=>{
   dom.window.close();
  }
 });
+test('a confirmed empty tank reads as empty with the next step, with and without a known capacity, PL and EN',()=>{
+ for(const [lang,state,forecast,refill] of [['pl','Zbiornik pusty — po napełnieniu naciśnij Dolano','Napełnij zbiornik, aby wznowić prognozę.','Dolano'],['en','Tank empty — press Refilled after filling','Refill the tank to resume the forecast.','Refilled']]) {
+  for(const capacity of [4000,0]) for(const compact of [false,true]) {
+   const {dom,card,device,data,sr}=fixture(lang,compact?{compact:true}:{});
+   device.water_total_ml=capacity||undefined;
+   Object.assign(data,{totalMl:capacity,initialized:true,waterEmpty:true,remainingL:capacity?0:null,percentRemaining:capacity?0:null,usedMl:capacity||null,stateReason:'water_empty'});
+   card._render();
+   const text=sr.textContent;
+   assert.doesNotMatch(text,/Tank state unknown|Stan zbiornika nieznany|empty anchor|kotwic|Forecast unavailable|Prognoza niedostępna/,`${lang} capacity=${capacity} compact=${compact}`);
+   assert.ok(sr.querySelector('.refill-btn')?.textContent.includes(refill));
+   if(!compact){
+    assert.ok(sr.querySelector('[data-tank-empty]')?.textContent.includes(state),`${lang} capacity=${capacity} state`);
+    assert.equal(Boolean(sr.querySelector('.gauge-wrap svg')),capacity>0,'ring at 0% only when the capacity is known');
+    assert.ok(text.includes(forecast),`${lang} forecast`);
+    assert.equal((text.match(/not a physical volume measurement|nie fizyczny pomiar objętości|fizycznym pomiarem objętości|fizyczny pomiar objętości/g)||[]).length,1,`${lang} capacity=${capacity} one disclaimer`);
+   }
+   dom.window.close();
+  }
+ }
+});
 test('missing rate is visible and refill does not claim to repair it',()=>{
  const {dom,card,data,sr}=fixture('en',{compact:true});
  sr.querySelector('#vwm-expand').click();
