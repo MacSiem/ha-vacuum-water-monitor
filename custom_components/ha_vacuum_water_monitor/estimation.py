@@ -218,7 +218,7 @@ def update_calibration(
         return window, current, False, "calibration_sample_out_of_range", None
     value = math.log(observed_factor)
     if len(window) >= 3:
-        if abs(value - median(window)) > OUTLIER_LOG_RATIO:
+        if abs(value - median(window)) >= OUTLIER_LOG_RATIO:
             return window, current, False, "calibration_sample_outlier", None
         window = (window + [value])[-CALIBRATION_WINDOW:]
         return window, math.exp(median(window)), True, None, None
