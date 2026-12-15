@@ -21,6 +21,9 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Updating keeps the access you had: household members who could change settings and measurements before still can, with no steps from you. Rules left at "Default" are saved as "Household", which is what "Default" meant before 5.16.0. Other rules and automations without a user are unchanged.
 - On a new install, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can change this in Settings → User access.
 
+**Water level without a conversion factor**
+- For a water level the model has no factor for (Roborock "custom", "smart_mode"), Calibration and estimate details no longer claim that "the average level is used". Nothing is counted for such a level, so the card says (PL/EN) that the remaining water is unknown until the next refill, and suggests a fixed water level or your own rate in Settings.
+
 **Refill at the dock: one clear question**
 - After the dock reports a refill (Roborock, Dreame, Ecovacs) without a lid or tank-removal signal, the level stays unknown, because a refill can be partial. The water card now asks at the top "Refill detected — is the tank full?" / "Wykryto dolanie — czy zbiornik jest pełny?" with **Yes, it is full** (same as Refilled, with Undo; household members with water access can use it) and **I always refill to full** (for people who may change settings): it confirms this refill, keeps the water counted since then, and later dock refills count as full automatically.
 - Repairs shows "refill detected — confirm whether the tank is full" instead of a paused count with "reason_unavailable". The confirmation texts no longer promise that the dock starts counting on its own.

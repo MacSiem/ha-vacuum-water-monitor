@@ -165,6 +165,8 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
         self.assertIn("waiting for the next tank", diag)
         self.assertIn("An unusual tank result waits for the next tank to confirm it", diag)
         self.assertIn("smart_mode", diag)
+        self.assertIn("the remaining water is unknown until the next refill", diag)
+        self.assertNotIn("average level is used", diag)
         self.assertIn("Signal gaps bridged", diag)
         self.assertIn("tank lid", diag)
 

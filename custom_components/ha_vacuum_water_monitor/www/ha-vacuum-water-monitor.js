@@ -4272,7 +4272,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const tanks = (data.calibrationHistory || []).slice(0, 5);
     if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(', ')]);
     if (data.calibrationPending) rows.push(['Calibration check', 'An unusual tank result waits for the next tank to confirm it']);
-    if (data.intensityUnmapped) rows.push(['Water level', `\u201C${data.intensityUnmapped}\u201D has no own factor; the average level is used`]);
+    if (data.intensityUnmapped) rows.push(['Water level', `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]);
     if (Number(data.bridgedGaps) > 0) rows.push(['Signal gaps bridged', String(Number(data.bridgedGaps))]);
     const refills = (data.refillHistory || []).slice(0, 5);
     if (refills.length) rows.push(['Recent refills', refills.map(r => `${this._formatReset(r.ts)} (${this._waterText(VWM_REFILL_SOURCE_LABEL[r.source] || r.source)})`).join(', ')]);
@@ -4359,6 +4359,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
       'Transfer source': [pl ? 'Źródło przepływu' : 'Transfer source', pl ? 'Źródło przypisane; identyfikator w zgłoszeniu' : 'Source assigned; identifier in report'],
       'Integration adapter': [pl ? 'Połączenie z integracją' : 'Integration connection', pl ? 'Adapter rozpoznany; nazwa w zgłoszeniu' : 'Adapter recognized; name in report'],
       'Mop system': [pl ? 'Rodzaj mopa' : 'Mop system', code(data.mopSystem)],
+      // The engine counts nothing for an unmapped level; the balance is incomplete until the next refill.
+      ...(data.intensityUnmapped ? {'Water level': [pl ? 'Poziom wody' : 'Water level', pl
+        ? `\u201E${data.intensityUnmapped}\u201D: ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.`
+        : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]} : {}),
     };
     if (specific[label]) return specific[label];
     // Only code-shaped values are hidden. Numbers and bounded interruption evidence stay readable.

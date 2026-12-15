@@ -316,6 +316,16 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
   }
  }
 });
+test('an unmapped water level says the balance is unknown, not that an average is used, PL and EN',()=>{
+ for(const [lang,want] of [['en','this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.'],['pl','ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.']]) {
+  const {dom,card}=fixture(lang);
+  card.shadowRoot.innerHTML=card._buildDiagnostics({intensityUnmapped:'smart_mode',calibrationHistory:[],refillHistory:[]});
+  const text=card.shadowRoot.textContent;
+  assert.ok(text.includes(want),`${lang}: ${text.slice(0,400)}`);
+  assert.ok(!/average level|średni poziom/i.test(text),lang);
+  dom.window.close();
+ }
+});
 test('an unconfirmed dock refill asks at the top; "always full" only for people who may change settings',()=>{
  for(const [lang,q,yes,always] of [['en','Refill detected — is the tank full?','Yes, it is full','I always refill to full'],['pl','Wykryto dolanie — czy zbiornik jest pełny?','Tak, pełny','Zawsze dolewam do pełna']]) {
   for(const settings of [true,false]) {
