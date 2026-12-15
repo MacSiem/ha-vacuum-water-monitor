@@ -851,6 +851,7 @@ async def _ws_get_state(
         vol.Required("patch"): dict,
         vol.Optional("partial", default=False): bool,
         vol.Optional("expected"): dict,
+        vol.Optional("import_missing", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -876,7 +877,11 @@ async def _ws_set_settings(
             return
         entry = entries[0]
     try:
-        if "expected" in msg:
+        before = (await _storage(hass).async_get_state()).get("settings") if msg.get("import_missing") else None
+        if msg.get("import_missing"):
+            # One-time YAML import: only robots without saved settings; never overwrites.
+            settings = await _storage(hass).async_set_settings(msg["patch"], import_missing=True)
+        elif "expected" in msg:
             settings = await _storage(hass).async_set_settings(msg["patch"], partial=msg.get("partial", False), expected=msg["expected"])
         elif msg.get("partial"):
             settings = await _storage(hass).async_set_settings(msg["patch"], partial=True)
@@ -890,6 +895,9 @@ async def _ws_set_settings(
         if options != entry.options:
             hass.config_entries.async_update_entry(entry, options=options)
     bindings_refreshed = None
+    if msg.get("import_missing") and settings == before:
+        connection.send_result(msg["id"], {"settings": settings, "bindings_refreshed": None, "imported": False})
+        return
     if any(key in msg["patch"] for key in ("configured_devices", "user_devices", "robot_links",
                                            "signal_overrides", "custom_calibration", "refill_config", "device_options")):
         bindings_refreshed = await _refresh_bindings(hass)

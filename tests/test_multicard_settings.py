@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MultiCardSettingsTests(unittest.TestCase):
-    def test_two_authored_cards_open_without_writing_settings(self):
+    def test_authored_cards_import_their_yaml_once_and_never_overwrite(self):
         script = r"""
 const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
@@ -34,6 +34,10 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
     if(m.type.endsWith('/set_settings')){
       writes.push(structuredClone(m.patch));if(writes.length>10)throw Error('settings write loop');
       const patch=structuredClone(m.patch);
+      if(m.import_missing){ // backend contract: only robots without saved settings, never overwritten
+       patch.configured_devices=patch.configured_devices.filter(item=>!(state.settings.configured_devices||[]).some(d=>d.vacuum_entity===item.vacuum_entity));
+       if(!patch.configured_devices.length)return {settings:structuredClone(state.settings),imported:false};
+      }
       if(m.partial){
        for(const key of ['configured_devices','user_devices'])if(patch[key]){
         const merged=structuredClone(state.settings[key]||[]);
@@ -57,8 +61,18 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
    await new Promise(r=>setTimeout(r,25));
  }
  await new Promise(r=>setTimeout(r,100));
- // 5.16.0: opening a dashboard never writes settings; the YAML only picks the robots shown.
- assert.deepEqual(state.settings.configured_devices,[]);assert.equal(writes.length,0);
+ // 5.16.0: each robot without saved settings imports its card's YAML once.
+ assert.equal(writes.length,2);
+ assert.deepEqual(state.settings.configured_devices.map(d=>[d.vacuum_entity,d.water_total_ml]),[['vacuum.a',1000],['vacuum.b',2000]]);
+ // A second card for robot A with different YAML never overwrites it, and sends nothing.
+ const other=dom.window.document.createElement('ha-vacuum-water-monitor');
+ other.setConfig({vacuum_entity:'vacuum.a',water_total_ml:5000});other.hass=hass;dom.window.document.body.append(other);
+ await new Promise(r=>setTimeout(r,80));
+ assert.equal(writes.length,2);assert.equal(state.settings.configured_devices[0].water_total_ml,1000);
+ // Re-opening the first card writes nothing either.
+ cards[0]._serverReady=false;await cards[0]._ensureServerState(true);await new Promise(r=>setTimeout(r,30));
+ assert.equal(writes.length,2);
+ other.remove();
  assert.equal(state.settings.robot_links['vacuum.keep'],'distinct');
  assert.equal(state.tank_states['vacuum.a'].used_ml,123);assert.equal(state.tank_states['vacuum.b'].used_ml,456);
  // A real incoming state event must preserve an open draft while the card rerenders.

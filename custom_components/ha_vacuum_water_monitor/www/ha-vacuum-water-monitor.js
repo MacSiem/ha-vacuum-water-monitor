@@ -2006,9 +2006,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
         await this._loadCatalog();
         if (accessEpoch !== this._accessEpoch || !this.isConnected) return;
         this._applyServerSettings();
-        // Opening a dashboard never writes settings (5.16.0): the card's YAML
-        // only chooses which robots this card shows. Robot settings are saved
-        // from the Settings tab or the integration.
+        // Opening a dashboard never overwrites settings (5.16.0). A robot the
+        // integration has no settings for yet imports this card's YAML once.
+        await this._importYamlOnce();
+        if (accessEpoch !== this._accessEpoch || !this.isConnected) return;
         this._subscribeServerEvents();
         this._refreshHealth(true);
         this._serverReady = true;
@@ -2385,6 +2386,75 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   // Adds catalog entries as the integration sends them (also used by tests).
   static loadCatalog(result) { vwmMergeCatalog(result); }
+
+  _configuredDevicesFromConfig() {
+    if (!this._config) return [];
+    if (this._config.devices && Array.isArray(this._config.devices)) {
+      return this._config.devices.filter(d => !this._isAmbiguousConfiguredVacuum(d)).map(d => this._withAuthoredProvenance(
+        d,
+        d?.config_provenance?.authored_fields || Object.keys(d || {}).filter(key => key !== 'config_provenance')
+      ));
+    }
+    const single = {};
+    const keys = [
+      'device_name','water_volume_sensor','water_volume_reservoir','water_anchor_reservoir','refill_on_clear','water_sensor','water_used_sensor','water_used_input','water_total_ml',
+      'vacuum_entity','dock_error_sensor','filter_sensor','last_session_sensor',
+      'last_reset_entity','main_brush_sensor','side_brush_sensor','filter_time_sensor',
+      'sensor_dirty_sensor','dock_brush_sensor','dock_strainer_sensor',
+      'dock_clean_water_sensor','dock_dirty_water_sensor','water_shortage_sensor','water_error_sensor',
+      'mop_attached_sensor','water_box_attached_sensor','mop_drying_sensor','area_sensor','mopped_distance_sensor','duration_sensor','area_unit_entity','cleaning_active_sensor',
+      'last_clean_start','last_clean_end','charge_sensor','status_sensor',
+      'reset_door_sensor','mop_mode_entity','mop_intensity_entity','cleaning_mode_entity','usage_ml_per_m2','usage_ml_per_m','usage_ml_per_active_minute','rate_signal','calibration_scope','dock_variant',
+      'water_per_m2','intensity_factor','wash_volume_ml','mop_wash_ml','icon',
+      'brand_profile','tracked_capacity_ml','tank_ml','tracked_reservoir','signals',
+      'accounting_evidence','evidence','uncertainty_percent','profile_locked','profile_override','locked_profile',
+      'area_anomaly_ceiling_m2',
+    ];
+    const authored = this._authoredConfigKeys || new Set();
+    keys.forEach(k => { if (authored.has(k)) single[k] = this._config[k]; });
+    if (!Object.keys(single).length || !single.vacuum_entity || this._isAmbiguousConfiguredVacuum(single)) return [];
+    return [this._withAuthoredProvenance(single, [...authored].filter(key => key in single))];
+  }
+
+  _filterExistingVacuums(devices) {
+    if (!this._hass) return devices;
+    return devices.filter(d => !d.vacuum_entity || !!this._hass.states[d.vacuum_entity]);
+  }
+
+  // One-time YAML import (5.16.0): a robot whose settings the integration does
+  // not have yet takes this card's YAML once. Saved settings are never
+  // overwritten, so cards with different YAML cannot change each other.
+  _yamlImportCandidates() {
+    if (this.preview) return [];
+    const saved = [...(this._serverState?.settings?.configured_devices || []), ...(this._serverState?.settings?.user_devices || [])];
+    const identity = new Set(['vacuum_entity', 'config_provenance', 'device_name', 'name', 'icon']);
+    this._yamlImportTried = this._yamlImportTried || new Set();
+    return this._filterExistingVacuums(this._configuredDevicesFromConfig())
+      .filter(device => device?.vacuum_entity && !this._yamlImportTried.has(device.vacuum_entity))
+      .filter(device => this._featureAllowed('settings', 'execute', device))
+      .filter(device => {
+        const entry = saved.find(item => item?.vacuum_entity === device.vacuum_entity);
+        if (!entry) return true;
+        if (entry.config_provenance?.yaml_imported) return false;
+        return !Object.entries(entry).some(([key, value]) => !identity.has(key) && value !== null && value !== undefined && value !== '');
+      })
+      .filter(device => Object.keys(device).some(key => !identity.has(key)));
+  }
+
+  async _importYamlOnce() {
+    const devices = this._yamlImportCandidates();
+    if (!devices.length) return;
+    devices.forEach(device => this._yamlImportTried.add(device.vacuum_entity));
+    try {
+      const saved = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_settings`, patch: { configured_devices: devices }, partial: true, import_missing: true });
+      if (saved?.settings) {
+        this._serverState.settings = saved.settings;
+        this._applyServerSettings();
+      }
+    } catch (err) {
+      console.warn('[ha-vacuum-water-monitor] one-time YAML import skipped:', err?.message || err);
+    }
+  }
 
   static getStubConfig() {
     // Keep the stub minimal: a brand_profile here used to leak the profile's

@@ -254,8 +254,10 @@ the model's typical water per m² multiplied by a typical 1.2 m² mopped per min
 three tanks are calibrated, and Diagnostics shows the method as *active time estimate*.
 It is not a measurement. Press **The tank is empty now** when the tank runs dry: the
 calibration it records takes precedence over the estimate, and a measured rate you enter
-always wins. A robot that also has the TapoVac integration linked keeps the TapoVac data
-instead and does not use this estimate.
+always wins. A robot that also has the TapoVac integration linked (**Link** in the card)
+does not use this time estimate: TapoVac reports the cleaned area, so from installation
+each m² is charged at the labelled rotating-pad estimate (7 ml/m², 120 ml per mop wash,
+±50 %), with the same precedence for calibration and your own rate.
 
 ### Private nominal time learning (5.12)
 
@@ -281,7 +283,7 @@ status, entity-key, unit and fail-closed matrix is documented in
 | Xiaomi Miio | current clean area/time, mop/tank attachment and no-water/shortage | HA Core's generic Xiaomi `water_level` sensor is not a vacuum entity and is deliberately excluded. |
 | Xiaomi Home / Xiaomi MIoT (custom) | status, cleaning area/time, mop water-output level, mop status, robot and dock tank status | These integrations name entities after canonical MIoT properties rather than a Home Assistant `translation_key`, so roles are matched on the property and the longest match always wins. H50/H50 Pro have no published consumption rate. A labelled catalog prior can use applicable area/mop/settings signals; a time-only path needs a matching measured time rate. Neither path proves physical accuracy for every firmware or setting. |
 | Ecovacs | stats area/time, water amount, work mode, mop attached and station state | Generic error text is diagnostic only, never a water-volume anchor. |
-| TapoVac-ADV (`tapo_rv30`) | vacuum `clean_area`, `clean_time_min`, `water_level`, `mop_attached`, `status_code`; exact registry-bound area-unit select | After confirming the same robot in the card, automatically uses its Matter programme without YAML. Keep Matter connected. Attachment/settings do not prove mopping. Observed minutes support private full-tank learning; area dosing needs an independently established coefficient. See [setup and limitations](docs/tapovac.md). No confirmed station-volume measurement. |
+| TapoVac-ADV (`tapo_rv30`) | vacuum `clean_area`, `clean_time_min`, `water_level`, `mop_attached`, `status_code`; exact registry-bound area-unit select | After confirming the same robot in the card, automatically uses its Matter programme without YAML. Keep Matter connected. Attachment/settings do not prove mopping. Without your own rate, the cleaned area uses the labelled rotating-pad estimate (7 ml/m², 120 ml per wash, ±50 %); calibration and your own rate take precedence. See [setup and limitations](docs/tapovac.md). No confirmed station-volume measurement. |
 | Matter RVC | vacuum activity, clean mode and operational error when Home Assistant exposes them | Bounded active time requires an explicit, measured ml/min calibration and `clean_mode` proving mopping. The current Tapo RV50 Pro Omni profile has no verified time rate; recognizing the model and mode alone cannot calculate water use. Missing or vacuum-only mode fails closed. |
 | iRobot Roomba/Braava | mission area/time attributes, tank-present and spray mode; tank percentages are discovered | Generic tank percentages are not used as clean water until a model profile confirms their semantics. |
 | SmartThings | water-spray level and cleaning type | Spray level is an intensity, not liters or percent. |
@@ -476,10 +478,11 @@ the same early warning.
 ### Extra sensor hooks
 
 These optional keys let you wire additional entities into the water accounting.
-From 5.16 opening a dashboard no longer copies card YAML into the integration:
-the card's YAML chooses which robots that card shows. Values saved by earlier
-versions stay in use. To assign a signal for the integration's sensors, use
-**Signal mapping** under the card's *Settings* (see [Mapping signals by hand](#mapping-signals-by-hand)).
+From 5.16 the card's YAML is imported into the integration **once**: only for a robot
+the integration has no saved settings for yet, the first time a card with these keys
+opens. After that the integration's settings are used and opening a dashboard never
+overwrites them; a second card with different YAML changes nothing. To change a signal
+later, use **Signal mapping** under the card's *Settings* (see [Mapping signals by hand](#mapping-signals-by-hand)).
 
 
 | Option | Example | What it does |

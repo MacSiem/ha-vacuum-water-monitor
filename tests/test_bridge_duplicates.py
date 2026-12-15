@@ -321,7 +321,7 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
   const id='vacuum.robot', card=dom.window.document.createElement('ha-vacuum-water-monitor');
   card.setConfig({vacuum_entity:id,water_total_ml:4000,compact});
   let subscriber,release,reads=0,lists=0;const calls=[];
-  const settings={robot_links:{[id]:'distinct'}};
+  const settings={robot_links:{[id]:'distinct'},configured_devices:[{vacuum_entity:id,water_total_ml:4000}]};
   const stale={settings:{},tank_states:{},ambiguous_vacuum_ids:[id]};
   const latest={settings,tank_states:{[id]:{initialized:true,used_ml:12,last_reset_ts:7}},ambiguous_vacuum_ids:[]};
   const descriptors={balance_links:settings.robot_links,vacuums:[{entity_id:id,name:'Robot',identity_group:id,balance_owner:id}]};

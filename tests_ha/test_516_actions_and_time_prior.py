@@ -238,3 +238,55 @@ async def test_profile_catalog_serves_the_robots_models_and_the_whole_list(hass,
     assert all("profile_descriptor" not in entry for entry in everything["result"]["profiles"].values())
     too_many = await _ws(client, {"type": f"{DOMAIN}/profile_catalog", "keys": ["x"] * 51})
     assert not too_many["success"]
+
+
+async def test_linked_matter_and_tapovac_adv_work_out_of_the_box(hass, hass_ws_client, freezer):
+    """#10 Link without your own rate: TapoVac area x the labelled rotating-pad prior, one wash dose."""
+    native = MockConfigEntry(domain="tapo_rv30", title="Synthetic TapoVac")
+    native.add_to_hass(hass)
+    devices, registry = dr.async_get(hass), er.async_get(hass)
+    robot = devices.async_get_or_create(config_entry_id=native.entry_id,
+        identifiers={("tapo_rv30", "adv2")}, manufacturer="Tapo", model="RV50 Pro Omni")
+    registry.async_get_or_create("vacuum", "tapo_rv30", native.entry_id + "_vacuum", device_id=robot.id,
+        config_entry=native, suggested_object_id="tapo")
+    registry.async_get_or_create("select", "tapo_rv30", native.entry_id + "_area_unit", device_id=robot.id,
+        config_entry=native, suggested_object_id="tapo_unit")
+    hass.states.async_set("select.tapo_unit", "m²")
+    _matter_rv50(hass)
+
+    def update(area, code=1):
+        hass.states.async_set("vacuum.tapo", "cleaning" if code in (1, 15) else "docked", {"status_code": code,
+            "clean_area": area, "clean_time_min": area, "water_level": "medium", "mop_attached": True})
+    update(0, code=5)
+    storage = await _setup(hass)
+    client = await hass_ws_client(hass)
+    assert (await _ws(client, {"type": f"{DOMAIN}/set_settings", "patch": {"robot_links": {VACUUM: "vacuum.tapo"}}}))["success"]
+    await settle(hass)
+    listed = (await _ws(client, {"type": f"{DOMAIN}/list_vacuums"}))["result"]["vacuums"]
+    native_desc = next(v for v in listed if v["entity_id"] == "vacuum.tapo")
+    assert native_desc["profile_key"] == "tapo_rv50_pro_omni"
+    assert native_desc.get("estimate_basis") == "class_prior", native_desc.get("estimate_basis")
+    assert (await _ws(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": "vacuum.tapo"}))["success"]
+    update(0, code=5)
+    await settle(hass)
+    for minute in range(0, 21):
+        freezer.tick(timedelta(minutes=1))
+        update(minute)
+        await settle(hass)
+    for _ in range(3):  # the dock washes the mop: "Washing Mop" (code 15) over several updates
+        freezer.tick(timedelta(seconds=30))
+        update(20, code=15)
+        await settle(hass)
+    freezer.tick(timedelta(seconds=30))
+    update(20, code=5)
+    await settle(hass)
+    tank = (await storage.async_get_state())["tank_states"]["vacuum.tapo"]
+    assert not tank.get("accounting_incomplete"), tank.get("last_accounting_reason")
+    assert not tank.get("time_prior_active")
+    usage = tank.get("usage_by_category") or {}
+    floor = 20 * 7  # 20 m2 at the rotating-pad prior (medium 7 ml/m2)
+    assert abs(tank["used_ml"] - (floor + 120)) < 1, (tank["used_ml"], usage, tank.get("last_accounting_reason"))
+    client = await hass_ws_client(hass)
+    report = await _health(client, "vacuum.tapo")
+    assert report.get("remaining_percent") is not None
+    assert report.get("estimate_basis") == "class_prior"

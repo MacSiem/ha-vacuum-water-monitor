@@ -66,7 +66,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  }
  const before=calls.filter(x=>x.endsWith('/reset_tank')).length;
  const saved=w.document.createElement('ha-vacuum-water-monitor');saved.setConfig({variant:'compact',title:'My saved card',devices:[{vacuum_entity:id,name:'Saved name',custom_option:'preserved'}]});saved.hass=hass;await pause(30);assert.equal(patches.length,0,'detached authored saved card has not persisted');w.document.body.append(saved);await pause(120);
- assert.equal(patches.length,0,'5.16.0: opening a saved card never writes settings');assert.equal(settings.foreign_setting,'keep');assert.match(saved.shadowRoot.textContent,/My saved card/);
+ assert.equal(patches.length,1,'5.16.0: a robot without saved settings imports its YAML once');assert.equal(patches[0].import_missing,true);assert.deepEqual(Object.keys(patches[0].patch),['configured_devices']);assert.equal(settings.foreign_setting,'keep');assert.match(saved.shadowRoot.textContent,/My saved card/);
  const css=saved.shadowRoot.querySelector('style').textContent;assert.match(css,/ha-card\s*>\s*\.card\s*\{[^}]*background:\s*transparent\s*!important;[^}]*border:\s*0\s*!important;[^}]*border-radius:\s*0\s*!important;[^}]*box-shadow:\s*none\s*!important/);saved.shadowRoot.querySelector('.refill-btn').click();await pause(50);
  assert.equal(calls.filter(x=>x.endsWith('/reset_tank')).length,before+1,'ordinary saved card still executes');
  saved.remove();dom.window.close();

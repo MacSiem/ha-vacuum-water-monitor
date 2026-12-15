@@ -105,6 +105,48 @@ class _ReportingStore(Store):
 
 
 THRESHOLD_KEYS = ("warning_threshold", "critical_threshold")
+# Keys that only name or label a robot; any other key is a saved setting.
+_IDENTITY_ONLY_DEVICE_KEYS = frozenset({"vacuum_entity", "config_provenance", "device_name", "name", "icon"})
+
+
+def _yaml_import_patch(settings: dict[str, Any], clean: dict[str, Any]) -> dict[str, Any]:
+    """One-time import of a card's YAML robot settings (5.16.0).
+
+    A robot is imported only when the integration has no saved settings for it
+    yet and it was never imported before. Existing values are never replaced,
+    so a second card with different YAML changes nothing.
+    """
+    if set(clean) - {"configured_devices"} or not isinstance(clean.get("configured_devices"), list):
+        raise ValueError("A YAML import may only carry configured devices")
+    result: dict[str, list[dict[str, Any]]] = {}
+    for item in clean["configured_devices"]:
+        if not isinstance(item, dict) or not isinstance(item.get("vacuum_entity"), str):
+            raise ValueError("Each device update needs a vacuum entity")
+        entity = item["vacuum_entity"]
+        target, previous = "configured_devices", None
+        for key in ("configured_devices", "user_devices"):
+            found = next((old for old in settings.get(key) or []
+                          if isinstance(old, dict) and old.get("vacuum_entity") == entity), None)
+            if found is not None:
+                target, previous = key, found
+        if previous is not None:
+            provenance = previous.get("config_provenance")
+            if isinstance(provenance, dict) and provenance.get("yaml_imported"):
+                continue
+            if any(value not in (None, "") for key, value in previous.items() if key not in _IDENTITY_ONLY_DEVICE_KEYS):
+                continue
+        fields = {key: value for key, value in item.items()
+                  if key not in ("config_provenance",) and value not in (None, "")
+                  and (previous is None or previous.get(key) in (None, ""))}
+        if set(fields) <= {"vacuum_entity"}:
+            continue
+        provenance = item.get("config_provenance") if isinstance(item.get("config_provenance"), dict) else {}
+        authored = [field for field in provenance.get("authored_fields") or [] if isinstance(field, str) and field in fields]
+        fields["config_provenance"] = {**provenance, "authored_fields": authored, "yaml_imported": True}
+        result.setdefault(target, []).append(fields)
+    return result
+
+
 _VACUUM_KEYED_SETTINGS = ("refill_config", "refill_settings", "device_options", "local_measurements",
                           "consumption_calibrations", "split_measurements", "measurement_plans", "sessions", "intro_dismissed")
 
@@ -422,7 +464,8 @@ class VacuumWaterStorage:
             settings = data.get("settings") or {}
             return deepcopy(settings["feature_access"] if "feature_access" in settings else {"schema": 1, "features": {}})
 
-    async def async_set_settings(self, patch: dict[str, Any], *, partial: bool = False, expected: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def async_set_settings(self, patch: dict[str, Any], *, partial: bool = False, expected: dict[str, Any] | None = None,
+                                 import_missing: bool = False) -> dict[str, Any]:
         """Apply a shallow settings patch.
 
         Empty-list patches are refused to protect user data from accidental
@@ -491,6 +534,11 @@ class VacuumWaterStorage:
                             if registry.async_get(target) is None:
                                 raise ValueError("Renamed vacuum is not present in the entity registry")
                             item["vacuum_entity"] = target
+            if import_missing:
+                clean = _yaml_import_patch(settings, clean)
+                if not clean:
+                    return _public_state(data)["settings"]
+                partial = True
             if partial:
                 for key in ("configured_devices", "user_devices"):
                     if key not in clean:

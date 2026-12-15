@@ -20,12 +20,12 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 
 **Tapo RV50 Pro Omni over Matter (#10)**
 - With Matter only, the robot reports when it mops but not how much floor it covered, so the remaining water stayed unknown. Now each mopping minute is counted at a labelled estimate (about 8 ml per minute: the typical 7 ml/m² for its mop pads times a typical 1.2 m² per minute), shown with at least ±75 % uncertainty. Press **The tank is empty now** when it runs dry; that calibration takes precedence, and your own rate always wins.
-- With the TapoVac integration linked, the robot keeps using the TapoVac data and does not use this estimate.
+- With the TapoVac integration linked (**Link**), it works right after installation: TapoVac reports the cleaned area, so each m² is charged at the same labelled estimate as other rotating-pad robots (7 ml/m², 120 ml per mop wash, ±50 %), and a mop wash is counted once. No time estimate is used. Calibration and your own rate take precedence.
 
 **A lighter card**
 - The card file is about half the size (954 KB → 518 KB). The model list no longer ships inside it: the integration sends the models of your robots when the card opens and the full list when you open the model database in Settings. Models are recognised only by the integration.
 - An open card updates only when one of its own robots changes, not on every change elsewhere in Home Assistant.
-- Opening a dashboard no longer saves the card's YAML into the integration. The YAML chooses which robots the card shows; values saved by earlier versions stay. Assign signals in the card's Settings (Signal mapping).
+- Opening a dashboard no longer overwrites the integration's settings with the card's YAML. Only a robot the integration has no settings for yet takes the YAML once (for example `water_used_input` or other hooks), so a fresh install with hooks in YAML works. Saved settings are never replaced, and two cards with different YAML cannot overwrite each other. Change signals later in the card's Settings (Signal mapping).
 - The sidebar panel loads a versioned script, so after an update it never keeps an old copy.
 
 ## 5.15.0 (2026-12-13)

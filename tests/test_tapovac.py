@@ -13,6 +13,9 @@ def descriptor(unit="m²", select_patch=None):
 
 def device():
     desc = descriptor()
+    # Your own rate replaces the labelled class prior, as the settings merge does.
+    for key in ("estimate_basis", "estimate_sources", "intensity_factor", "uncertainty_percent", "wash_volume_ml"):
+        desc.pop(key, None)
     return {**desc, **desc["signals"], "vacuum_entity": "vacuum.test",
             "cleaning_mode_entity": "select.mode", "usage_ml_per_m2": {"low": 2, "high": 4},
             "usage_ml_per_active_minute": {"low": 3, "high": 6},
@@ -141,7 +144,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertNotIn("area_unit_entity", result["signals"])
 
     def test_confirmed_matter_link_binds_mode_without_yaml_or_importing_bank(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         native = descriptor()
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter", "identity_group": "bridge",
                   "signals": {"cleaning_mode_entity": "select.bridge_mode"}}
@@ -156,7 +160,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertEqual(linked[0]["area_unit_entity"], "select.area_unit")
 
     def test_mode_binding_is_recomputed_after_unlink_without_mutating_discovery(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         native = descriptor()
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter", "identity_group": "bridge",
                   "signals": {"cleaning_mode_entity": "select.bridge_mode"}}
@@ -170,7 +175,8 @@ class TapoVacTests(unittest.TestCase):
             self.assertNotIn("cleaning_mode_entity", next(d for d in result if d["vacuum_entity"] == "vacuum.test"))
 
     def test_suggested_duplicate_never_authorizes_mode_import(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         native = descriptor()
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter", "possible_duplicate_of": "vacuum.test",
                   "signals": {"cleaning_mode_entity": "select.bridge_mode"}}
@@ -178,7 +184,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertNotIn("cleaning_mode_entity", next(d for d in result if d["vacuum_entity"] == "vacuum.test"))
 
     def test_ambiguous_linked_matter_sources_do_not_pick_a_mode(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         sources = [{"entity_id": "vacuum.bridge"+str(n), "integration_adapter": "matter",
                     "signals": {"cleaning_mode_entity": "select.mode"+str(n)}} for n in (1, 2)]
         settings = {"robot_links": {d["entity_id"]: "vacuum.test" for d in sources}}
@@ -187,7 +194,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertNotIn("cleaning_mode_entity", result[0])
 
     def test_explicit_native_mode_wins_over_linked_mode(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter",
                   "signals": {"cleaning_mode_entity": "select.bridge_mode"}}
         settings = {"robot_links": {"vacuum.bridge": "vacuum.test"},
@@ -195,7 +203,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertEqual(build_vacuum_devices(settings, {}, [descriptor(), matter])[0]["cleaning_mode_entity"], "select.authored")
 
     def test_authored_mop_role_suppresses_automatic_cleaning_role(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter",
                   "signals": {"cleaning_mode_entity": "select.bridge_mode"}}
         for key in ("configured_devices", "user_devices"):
@@ -220,7 +229,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertEqual(result["used_ml"], 0)
 
     def test_unlink_revokes_cached_floor_programme_at_docking(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter",
                   "signals": {"cleaning_mode_entity": "select.mode"}}
         settings = {"robot_links": {"vacuum.bridge": "vacuum.test"}, "configured_devices": [
@@ -237,7 +247,8 @@ class TapoVacTests(unittest.TestCase):
         self.assertEqual(result["used_ml"], 4)
 
     def test_automatic_linked_mode_controls_native_accounting(self):
-        from test_sensor_calculations import build_vacuum_devices
+        from test_sensor_calculations import build_vacuum_devices as _build, apply_custom_calibration
+        build_vacuum_devices = lambda settings, states, found: [apply_custom_calibration(d, settings) for d in _build(settings, states, found)]
         matter = {"entity_id": "vacuum.bridge", "integration_adapter": "matter",
                   "signals": {"cleaning_mode_entity": "select.mode", "area_sensor": "sensor.foreign_area"}}
         settings = {"robot_links": {"vacuum.bridge": "vacuum.test"},
@@ -295,14 +306,17 @@ class TapoVacTests(unittest.TestCase):
         state = observe(dev, state, minutes=1, area=1, now=now+120_000)
         self.assertAlmostEqual(state["used_ml"], 475)
 
-    def test_unconfigured_native_profile_never_imports_class_prior_doses(self):
+    def test_unconfigured_native_profile_uses_the_labelled_area_prior_only(self):
+        # 5.16.0 (#10): TapoVac reports area, so it works out of the box with the
+        # labelled rotating-pad prior per m2 and its wash dose; never a time dose.
         from test_sensor_calculations import build_vacuum_devices, apply_custom_calibration
         dev = apply_custom_calibration(build_vacuum_devices({}, {}, [descriptor()])[0], {})
         self.assertEqual(dev["tracked_capacity_ml"], 5000)
-        self.assertFalse(dev.get("usage_ml_per_m2"))
+        self.assertEqual(dev["usage_ml_per_m2"]["default"], 7)
+        self.assertEqual(dev["wash_volume_ml"], 120)
+        self.assertEqual(dev["estimate_basis"], "class_prior")
+        self.assertEqual(dev["uncertainty_percent"], 50)
         self.assertFalse(dev.get("usage_ml_per_active_minute"))
-        self.assertFalse(dev.get("wash_volume_ml"))
-        self.assertFalse(dev.get("intensity_factor"))
 
     def test_unknown_status_gap_is_not_billed_after_recovery(self):
         dev = device()

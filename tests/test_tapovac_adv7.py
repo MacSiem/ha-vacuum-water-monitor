@@ -9,6 +9,7 @@ def device():
     dict(entity_id='sensor.area',platform='tapo_rv30',unique_id='entry_clean_area',device_id='robot',config_entry_id='entry'),
     dict(entity_id='select.passes',platform='tapo_rv30',unique_id='entry_clean_passes',device_id='robot',config_entry_id='entry')]
  d=_load_discovery().discover_descriptors(e,[dict(id='robot',manufacturer='Tapo',model='RV50 Pro Omni')],{})[0]
+ for k in ('estimate_basis','estimate_sources','intensity_factor','uncertainty_percent','wash_volume_ml'): d.pop(k,None)  # own rate replaces the prior
  return {**d,**d['signals'],'vacuum_entity':'vacuum.test','cleaning_mode_entity':'select.mode','usage_ml_per_m2':{'low':2},'accounting_evidence':'user_calibration'}
 
 def event(d,state=None,*,status='Cleaning',area=0,unit='m²',ts=1_000_000):

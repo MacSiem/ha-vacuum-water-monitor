@@ -358,14 +358,12 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
 
 
 def _adapter_estimate_policy(device: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:
-    """Native Tapo telemetry must not turn a class prior into a water dose."""
+    """Native Tapo (TapoVac) reports cleaned area: it uses the labelled per-m2
+    class prior and wash dose of its mop system, like other models without a
+    published rate (5.16.0, #10). Its active-time counter never becomes a
+    dose; calibration and your own rate still take precedence."""
     if device.get("integration_adapter") == "tapo_rv30" and resolved.get("estimate_basis"):
-        resolved.update(usage_ml_per_m2={}, usage_ml_per_active_minute={}, wash_volume_ml=None,
-                        estimate_basis=None, estimate_sources=[],
-                        accounting_evidence="not_published", evidence="not_published",
-                        capability="calibration_required", uncertainty_percent=None,
-                        rate_signal="mop_intensity")
-        resolved.pop("intensity_factor", None)
+        resolved.update(usage_ml_per_active_minute={}, rate_signal="mop_intensity")
     return resolved
 
 

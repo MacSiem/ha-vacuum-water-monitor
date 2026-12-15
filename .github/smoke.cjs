@@ -681,8 +681,8 @@ async function smokeFinalFixContracts(target) {
     window.document.body.appendChild(el); el.hass = hass;
     await el._ensureServerState(); await delay(0);
 
-    // 5.16.0: the card YAML only chooses the robots shown; opening it never writes settings.
-    if (calls.some(call => call.type.endsWith('/set_settings'))) throw new Error('opening the card wrote settings from YAML');
+    // 5.16.0: a robot without saved settings imports the YAML once, only as an import that never overwrites.
+    if (calls.some(call => call.type.endsWith('/set_settings') && !(call.import_missing && Object.keys(call.patch || {}).join() === 'configured_devices'))) throw new Error('opening the card wrote settings from YAML');
     const stored = el._getDevices().find(d => d.vacuum_entity === 'vacuum.a170');
     if (stored.dock_error_sensor || stored.main_brush_sensor) throw new Error('single-device YAML persisted legacy profile expansion');
     for (const key of ['water_total_ml', 'signals', 'status_sensor', 'usage_ml_per_m2', 'wash_volume_ml', 'accounting_evidence', 'tracked_reservoir', 'profile_locked', 'brand_profile']) {
