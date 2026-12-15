@@ -29,6 +29,46 @@ UNDO_WINDOW_SECONDS = 30
 _UNDO_GRACE_SECONDS = 5
 
 
+# Minor 2 (5.16.0): existing installs keep household write access to settings and
+# measurements after the default became admin-only; see _migrate_access_516.
+STORAGE_MINOR_VERSION = 2
+ACCESS_UNCONFIGURED_KEY = "access_policy_unconfigured"
+
+
+def _migrate_access_516(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep the access an install had before 5.16.0 made settings admin-only.
+
+    Before 5.16.0 the default ("inherit") for changing settings and measurements
+    was household. Rules that relied on it are written explicitly as household;
+    every other rule is left as it was. An install that had no rules at all
+    keeps letting automations without a user act, as it did before.
+    Idempotent: running it again changes nothing.
+    """
+    settings = data.get("settings")
+    if settings is None:
+        settings = data["settings"] = {}
+    if not isinstance(settings, dict):
+        return data
+    policy = settings.get("feature_access")
+    if policy is None:
+        policy = {"schema": 1, "features": {}}
+    features = policy.get("features") if isinstance(policy, dict) else None
+    if not isinstance(features, dict):
+        return data
+    if not features:
+        data[ACCESS_UNCONFIGURED_KEY] = True
+    for feature in ("settings", "measurements"):
+        operations = features.setdefault(feature, {})
+        if not isinstance(operations, dict):
+            continue
+        for rule in operations.values():
+            if isinstance(rule, dict) and rule.get("mode") == "inherit":
+                rule["mode"] = "household"
+        operations.setdefault("execute", {"mode": "household"})
+    settings["feature_access"] = {**policy, "features": features}
+    return data
+
+
 class _ReportingStore(Store):
     """Expose HA Store's swallowed write errors to an immediate saving caller.
 
@@ -66,6 +106,11 @@ class _ReportingStore(Store):
                 if getattr(self, "_data", None) is None:
                     self.async_delay_save(delayed, 60)
             raise
+
+    async def _async_migrate_func(self, old_major_version, old_minor_version, old_data):
+        if old_major_version == 1 and old_minor_version < 2 and isinstance(old_data, dict):
+            return _migrate_access_516(old_data)
+        return old_data
 
     async def async_save(self, data):
         hass = getattr(self, "hass", None)
@@ -244,6 +289,7 @@ def _public_state(data: dict[str, Any]) -> dict[str, Any]:
     """Hide registry identity and held conflict data from ordinary consumers."""
     data = deepcopy(data)
     data.pop("registry_identities", None)
+    data.pop(ACCESS_UNCONFIGURED_KEY, None)
     ambiguous = data.pop("ambiguous_vacuum_identities", {})
     data["ambiguous_vacuum_ids"] = sorted(ambiguous) if isinstance(ambiguous, dict) else []
     orphans = data.pop("identity_orphan_sources", {})
@@ -308,7 +354,7 @@ class VacuumWaterStorage:
         """Bind storage to a Home Assistant instance."""
         self.hass = hass
         self._store: Store[dict[str, Any]] = _ReportingStore(
-            hass, STORAGE_VERSION, STORAGE_KEY
+            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION
         )
         self._store._vwm_owner = self
         self._lock = asyncio.Lock()
@@ -614,6 +660,9 @@ class VacuumWaterStorage:
                 validate_threshold_settings(updated_settings)
             # Publish the entire patch only after validation and persistence succeed.
             updated_data = {**data, "settings": updated_settings}
+            if "feature_access" in clean:
+                # An administrator configured access: from now on the rules decide.
+                updated_data.pop(ACCESS_UNCONFIGURED_KEY, None)
             await self._store.async_save(updated_data)
             self._data = updated_data
             return _public_state(updated_data)["settings"]

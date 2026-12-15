@@ -211,7 +211,10 @@ async def check_access(hass, user_id, feature, operation, entities=(), *, policy
     except ValueError:
         return False
     if user_id is None:
-        return not policy['features']
+        # Rules written only by the 5.16.0 upgrade do not count as configured.
+        storage = hass.data.get(DOMAIN, {}).get(DATA_STORAGE)
+        unconfigured = bool(storage is not None and (storage._data or {}).get('access_policy_unconfigured'))
+        return not policy['features'] or unconfigured
     user = await hass.auth.async_get_user(user_id)
     if user is None or not user.is_active:
         return False

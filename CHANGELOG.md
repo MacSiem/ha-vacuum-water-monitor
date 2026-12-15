@@ -16,8 +16,9 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Settings opens with its section headings (Robots, Refilling, Thresholds, Signals, Calibration, Model and capacity); open the one you need. The model list is collapsed, loads when you open it and has a search box.
 - Secondary text has at least 4.5:1 contrast on the card's tinted panels in light and dark themes.
 
-**Settings are for administrators by default**
-- Without your own access rules, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can give them more in Settings → User access. Automations without a user are not affected.
+**Settings are for administrators on new installs**
+- Updating keeps the access you had: household members who could change settings and measurements before still can, with no steps from you. Rules left at "Default" are saved as "Household", which is what "Default" meant before 5.16.0. Other rules and automations without a user are unchanged.
+- On a new install, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can change this in Settings → User access.
 
 **Easier to read on a phone**
 - Below about 450 px the ring and the buttons come first, the details follow.
