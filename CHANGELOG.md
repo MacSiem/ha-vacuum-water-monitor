@@ -9,7 +9,15 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - After either button, **Undo** stays available for 30 seconds and puts back the previous state. Undoing The tank is empty now also removes what that tank taught the calibration. Undo is refused once the robot has used water since, and the card says so.
 - One press sends one request, also when the button is tapped twice. The card confirms in your language ("Zapisano dolanie…", "Refill saved…") instead of a short "Done!".
 - The button entity is now called **The tank is empty now** / **Zbiornik jest teraz pusty**, and in Polish **Dolano** instead of "Dolane", matching the card. Existing entities keep their entity IDs; on a new installation the empty-tank button's entity ID follows the new name (for example `button.<robot>_the_tank_is_empty_now`), so check automations that you copy from an older setup.
-- Household members who may view but not act see the buttons greyed out with the reason; permissions are unchanged.
+- Household members who may view but not act see the buttons greyed out with the reason.
+
+**Refilled on the first phone screen, a shorter Settings tab**
+- On a 390 × 844 phone, **Refilled** is visible without scrolling in the sidebar panel and on the card. The optional measurement-sharing question is now one collapsed line, "Optional measurement sharing", below the robot, next to **How it works**. With more than four robots, the robot chips form one row that scrolls sideways. In the panel, **Add to dashboard** and **Dashboard backups** moved below the card.
+- Settings opens with its section headings (Robots, Refilling, Thresholds, Signals, Calibration, Model and capacity); open the one you need. The model list is collapsed, loads when you open it and has a search box.
+- Secondary text has at least 4.5:1 contrast on the card's tinted panels in light and dark themes.
+
+**Settings are for administrators by default**
+- Without your own access rules, household members (non-administrators) can view Settings and measurements but not change them: the controls are greyed out with the reason, and adding robots is hidden. The integration refuses every settings and measurement change from them. They keep **Refilled**, **The tank is empty now** and **Undo**. An administrator can give them more in Settings → User access. Automations without a user are not affected.
 
 **Easier to read on a phone**
 - Below about 450 px the ring and the buttons come first, the details follow.

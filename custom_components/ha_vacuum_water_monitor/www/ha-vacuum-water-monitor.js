@@ -48,7 +48,7 @@ function vwmApplyTheme(host) {
   const track=composite(styles.getPropertyValue('--divider-color')||'#dddddd',bg);
   const palette={warn:resolve(styles.getPropertyValue('--hat-warn'),'#fab219'),crit:resolve(styles.getPropertyValue('--hat-crit'),'#d03b3b')};
   const badgeColors={ok:parse('#22c55e'),warn:parse('#f59e0b'),crit:parse('#ef4444'),unknown:parse('#6b7280')};
-  const badgeVars=Object.entries(badgeColors).map(([key,color])=>[`--vwm-badge-${key}`,hex(adjusted(color,blend(color,bg,32/255)))]);
+  const badgeVars=Object.entries(badgeColors).map(([key,color])=>[`--vwm-badge-${key}`,hex(adjusted(color,blend(color,bg,32/255),5.2))]);
   const meterVars=Object.entries({...palette,normal:original}).map(([key,color])=>[`--vwm-meter-${key}`,hex(adjusted(color,track,3))]);
   const tipColor=parse('#3b82f6');
   const tip=adjusted(tipColor,[blend(tipColor,bg,.03),blend(tipColor,bg,.08)]);
@@ -5532,7 +5532,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ${undiscovered.map(v => `<div class="disc-row" style="cursor:pointer" data-entity="${_esc(v.entity_id)}">
           <span class="disc-name"> ${_esc(this._sanitize(v.name))}</span>
           <span class="disc-id">${_esc(v.entity_id)}</span>
-          <span class="disc-state" style="color:${v.state === 'cleaning' ? '#22c55e' : '#6b7280'}">${_esc(this._sanitize(v.state))}</span>
+          <span class="disc-state" style="color:${v.state === 'cleaning' ? 'var(--vwm-badge-ok,#15803d)' : 'var(--secondary-text-color)'}">${_esc(this._sanitize(v.state))}</span>
           ${v.battery ? `<span class="disc-bat">${_vwmIcon('battery')} ${_esc(v.battery)}%</span>` : ''}
           ${!canEdit ? '' : `<button class="maint-add-btn disc-add-btn" data-entity="${_esc(v.entity_id)}" style="padding:3px 10px;font-size:12px">${this._waterText("+ Add")}</button>`}
         </div>`).join('')}
@@ -5609,7 +5609,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <label><input type="checkbox" data-access-limit ${Object.prototype.hasOwnProperty.call(rule, 'entity_ids') ? 'checked' : ''}> ${pl ? 'Ogranicz do wskazanych robotów (pusta lista: żaden)' : 'Limit to listed robots (empty list: none)'}</label>
         <label>${pl ? 'Roboty: entity_id, po przecinku' : 'Robot entity IDs, comma separated'} <input data-access-entities value="${_esc((rule.entity_ids || []).join(', '))}"></label></fieldset>`;
     })).join('');
-    return `<section id="vwm-settings-access"><h3>${pl ? 'Dostęp użytkowników' : 'User access'}</h3><p>${pl ? 'Uprawnienia VWM kontrolują funkcje i dane udostępniane przez VWM. Stany natywnych encji pozostają dostępne zgodnie z uprawnieniami Home Assistanta; brak prawa do odkurzacza nie odbiera automatycznie prawa do jego sensora. Wywołania bez użytkownika działają tylko bez jawnych reguł.' : 'VWM permissions control features and data provided by VWM. Native entity states remain available according to Home Assistant permissions; denying the vacuum does not automatically deny its sensor. Calls without a user work only without explicit rules.'}</p><p>${pl ? 'Po zmianie tożsamości robota lub ponownym użyciu jego entity_id usuń ten identyfikator z danej reguły i zapisz, a następnie dodaj go ponownie i zapisz. Samo ponowne zapisanie starej reguły nie przyznaje dostępu nowemu robotowi.' : 'After a robot identity changes or an entity ID is reused, remove that ID from the affected rule and save, then add it again and save. Saving the old rule alone does not grant access to the new robot.'}</p>${rows}<button type="button" id="vwm-access-save">${pl ? 'Zapisz dostęp' : 'Save access'}</button><p id="vwm-access-status" role="status"></p></section>`;
+    return `<section id="vwm-settings-access"><details class="vwm-settings-group" data-settings-group="access"${this._settingsGroupOpen('access') ? ' open' : ''}><summary><h3>${pl ? 'Dostęp użytkowników' : 'User access'}</h3></summary><p>${pl ? 'Uprawnienia VWM kontrolują funkcje i dane udostępniane przez VWM. Stany natywnych encji pozostają dostępne zgodnie z uprawnieniami Home Assistanta; brak prawa do odkurzacza nie odbiera automatycznie prawa do jego sensora. Wywołania bez użytkownika działają tylko bez jawnych reguł.' : 'VWM permissions control features and data provided by VWM. Native entity states remain available according to Home Assistant permissions; denying the vacuum does not automatically deny its sensor. Calls without a user work only without explicit rules.'}</p><p>${pl ? 'Po zmianie tożsamości robota lub ponownym użyciu jego entity_id usuń ten identyfikator z danej reguły i zapisz, a następnie dodaj go ponownie i zapisz. Samo ponowne zapisanie starej reguły nie przyznaje dostępu nowemu robotowi.' : 'After a robot identity changes or an entity ID is reused, remove that ID from the affected rule and save, then add it again and save. Saving the old rule alone does not grant access to the new robot.'}</p>${rows}<button type="button" id="vwm-access-save">${pl ? 'Zapisz dostęp' : 'Save access'}</button><p id="vwm-access-status" role="status"></p></details></section>`;
   }
 
   _refillChoices(device) {
@@ -5651,14 +5651,14 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const autoDefault = Boolean(device && (device.refill_on_clear || device.refill_on_clear_inferred));
     const autoChecked = typeof choices.auto_refill === 'boolean' ? choices.auto_refill : autoDefault;
 
-    const statusOn = `<span style="color:#22c55e;font-size:12px;font-weight:600">${_vwmIcon('check-circle-outline')} ${this._waterText("On")}</span>`;
+    const statusOn = `<span style="color:var(--vwm-badge-ok,#15803d);font-size:12px;font-weight:600">${_vwmIcon('check-circle-outline')} ${this._waterText("On")}</span>`;
     const statusOff = `<span style="color:var(--vwm-text-muted,#9ca3af);font-size:12px">— ${this._waterText("Off")}</span>`;
     const cardSt = 'margin-bottom:10px;padding:14px;background:var(--vwm-bg,#fff);border-radius:12px;border:1.5px solid var(--vwm-border,#e5e7eb)';
     const labelSt = 'font-weight:700;font-size:13px;margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap';
     const descSt = 'font-size:12px;color:var(--vwm-text-secondary,#6b7280);line-height:1.5;margin-bottom:10px';
     const selectSt = 'width:100%;max-width:100%;min-width:0;padding:8px 12px;border:1.5px solid var(--vwm-border,#e5e7eb);border-radius:8px;font-size:12px;background:var(--vwm-bg,#fff);color:var(--vwm-text,#1e293b);font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui))';
     const btnSt = 'padding:7px 16px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui))';
-    const btnSuccess = btnSt + ';background:rgba(34,197,94,0.12);color:#16a34a;border:1px solid rgba(34,197,94,0.3)';
+    const btnSuccess = btnSt + ';background:rgba(34,197,94,0.12);color:var(--vwm-badge-ok,#15803d);border:1px solid rgba(34,197,94,0.3)';
     const legacyIds = [legacy.buttonAutoId, legacy.sensorAutoId].filter(id => typeof id === 'string' && id);
     const legacyNotice = legacyIds.length ? `
       <div style="${cardSt};border-color:rgba(245,158,11,0.4)">
@@ -6136,7 +6136,7 @@ target:
         /* Device tabs */
         .device-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
         .device-tabs.many { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 4px; scrollbar-width: thin; }
-        .device-tabs.many .dtab { flex: 0 0 auto; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: start; }
+        .device-tabs.many .dtab { flex: 0 0 auto !important; max-width: 14rem; white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal !important; scroll-snap-align: start; }
         .vwm-sharing-line { margin: 12px 0 0; }
         .vwm-settings-group > summary { display: list-item; cursor: pointer; min-height: 44px; padding: 6px 0; box-sizing: border-box; }
         .vwm-settings-group > summary h3 { display: inline; margin: 0; font-size: 16px; }
@@ -6145,7 +6145,7 @@ target:
         .vwm-model-search { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 14px; }
         .vwm-model-search input { padding: 8px 12px; border: 1.5px solid var(--bento-border,#e2e8f0); border-radius: 8px; font-size: 14px; background: var(--bento-card,#fff); color: var(--bento-text,#1e293b); }
         .vwm-readonly-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--secondary-background-color,#f1f5f9); color: var(--primary-text-color,#111827); font-size: 14px; }
-        .vwm-sharing-line > summary { display: list-item; cursor: pointer; color: var(--primary-color, #1d4ed8); font-size: 14px; padding: 10px 0; min-height: 44px; box-sizing: border-box; }
+        .vwm-sharing-line > summary { display: list-item; cursor: pointer; color: var(--primary-text-color, #111827); text-decoration: underline; text-underline-offset: 3px; font-size: 14px; padding: 10px 0; min-height: 44px; box-sizing: border-box; }
         .dtab { background: var(--bento-primary-light); color: var(--bento-text-secondary); border: 1px solid var(--bento-border); border-radius: 20px; padding: 4px 12px; font-size: 12px; cursor: pointer; font-family: var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui)); transition: all 0.2s; }
         .dtab-active { background: rgba(99,102,241,0.2); color: #818cf8; border-color: rgba(99,102,241,0.4); }
         /* Tab navigation */
@@ -6334,7 +6334,9 @@ target:
 .tank-chart-track { background:var(--bento-bg); border-radius:4px; height:14px; } .tank-chart-track i { display:block; height:100%; border-radius:4px; }
 #vwm-confidence table { width:100%; table-layout:fixed; font-size:12px; border-collapse:collapse; } #vwm-confidence th, #vwm-confidence td { padding:8px 4px; text-align:left; overflow-wrap:break-word; border-bottom:1px solid var(--bento-border); }
 .settings-toc { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
-.settings-toc a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border-radius:8px; border:1px solid var(--bento-border); color:var(--bento-primary); }
+.card .btn-primary { background: var(--hat-primary-fill-computed, #4338ca) !important; color: var(--hat-on-primary-computed, #fff) !important; }
+.settings-toc a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border-radius:8px; border:1px solid var(--bento-border); color:#1d4ed8; }
+:host(.bento-dark) .settings-toc a { color:#c7d2fe; }
 [id^="vwm-settings-"] { scroll-margin:12px; min-width:0; overflow-wrap:break-word; margin-bottom:24px; }
 [id^="vwm-settings-"] h3 { font-size:16px; margin:12px 0; }
 input, select, textarea { max-width:100%; min-width:0; }
@@ -6435,6 +6437,12 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 @container (max-width:520px){.device-body{flex-direction:column;align-items:stretch}.gauge-wrap{align-self:center}.details{width:100%}}
 @container (max-width:360px){.card .row-label,.card .row-val{flex-basis:100%;text-align:left}}
 /* 5.16.0: action block at the top (state, ring, actions), icons, touch targets */
+:host { --vwm-secondary-base: var(--secondary-text-color, #57534e); }
+/* 5.16.0: secondary text keeps at least 4.5:1 on the card's tinted panels in light and dark themes. */
+.card { --vwm-secondary: color-mix(in srgb, var(--vwm-secondary-base) 72%, var(--primary-text-color, #111827));
+  --secondary-text-color: var(--vwm-secondary, currentColor);
+  --bento-text-secondary: var(--vwm-secondary, currentColor); --bento-text-muted: var(--vwm-secondary, currentColor);
+  --vwm-text-secondary: var(--vwm-secondary, currentColor); --vwm-text-muted: var(--vwm-secondary, currentColor); }
 .card ha-icon.vwm-i { --mdc-icon-size:18px; width:18px; height:18px; flex:0 0 auto; vertical-align:-3px; }
 .card .vwm-top { display:flex; align-items:center; gap:16px; margin-bottom:14px; }
 .card .vwm-top .gauge-wrap { flex:0 0 auto; }
