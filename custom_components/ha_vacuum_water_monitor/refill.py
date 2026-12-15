@@ -184,6 +184,25 @@ def apply_refill(
     return record
 
 
+def confirm_by_declared_practice(state: dict[str, Any]) -> bool:
+    """The user declares they always refill to full: confirm the current automatic refill.
+
+    Water counted since that refill is kept; only its "full" status changes.
+    """
+    if state.get("cycle_full_confirmed") or state.get("last_reset_source") not in AUTOMATIC_REFILL_SOURCES:
+        return False
+    history = list(state.get("refill_history") or [])
+    state["cycle_full_confirmed"] = True
+    state["refill_full_unconfirmed"] = False
+    state["nominal_time_start_pending"] = (state.get("used_ml") == 0
+        and not state.get("session_start_ts") and not state.get("accounting_incomplete"))
+    state["cycle_full_confirmation_source"] = "declared_full_refill_practice"
+    if history and isinstance(history[0], dict):
+        state["refill_history"] = [{**history[0], "full_confirmed": True,
+                                    "full_reason": "declared_full_refill_practice"}, *history[1:]]
+    return True
+
+
 def confirm_same_refill(
     state: dict[str, Any],
     source: str,

@@ -32,8 +32,25 @@ FIX_RESOLVE_DUPLICATE = "resolve_duplicate"
 FIX_MAP_SIGNAL = "map_signal"  # card only: needs an entity picker
 
 # Checks raised as Home Assistant Repairs issues (the rest are card-only hints).
-REPAIR_CHECKS = frozenset({"awaiting_refill", "accounting_paused", "unknown_capacity",
+REPAIR_CHECKS = frozenset({"awaiting_refill", "accounting_paused", "refill_unconfirmed", "unknown_capacity",
                            "possible_duplicate", "mop_signal_unbound"})
+
+def _active_interruption(tank_state: dict[str, Any]) -> dict[str, Any]:
+    """The recorded accounting interruption, unless a later full refill resolved it."""
+    interruption = tank_state.get("last_accounting_interruption")
+    if not isinstance(interruption, dict) or (interruption.get("resolved_ts") or 0) > 0:
+        return {}
+    return interruption
+
+
+def _refill_unconfirmed_only(tank_state: dict[str, Any]) -> bool:
+    """Unknown only because a dock/lid refill was not confirmed as full."""
+    unconfirmed = (tank_state.get("refill_full_unconfirmed") is True
+        or (tank_state.get("last_reset_source") in {"lid", "dock_cleared", "tank_reinserted"}
+            and tank_state.get("cycle_full_confirmed") is not True))
+    return (unconfirmed and not tank_state.get("water_empty_active")
+            and not tank_state.get("accounting_incomplete") and not _active_interruption(tank_state))
+
 
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
@@ -155,8 +172,11 @@ def robot_health(
             # A refill cannot supply a missing coefficient. Keep the balance
             # unknown and explain calibration instead of repeating a Repair.
             add("missing_usage_rate", "warning", None, reason=rate_reason)
+        elif reason == "accounting_incomplete" and _refill_unconfirmed_only(tank_state):
+            # A dock refill nobody confirmed as full: ask exactly that.
+            add("refill_unconfirmed", "warning", FIX_CONFIRM_FULL, auto_refill=method == "dock_auto")
         elif reason == "accounting_incomplete":
-            interruption = tank_state.get("last_accounting_interruption") or {}
+            interruption = _active_interruption(tank_state)
             reasons = interruption.get("reasons") if isinstance(interruption, dict) else None
             detail = ", ".join(str(r) for r in reasons) if isinstance(reasons, list) and reasons else "reason_unavailable"
             add("accounting_paused", "warning", FIX_CONFIRM_FULL, auto_refill=method == "dock_auto", reason=detail,

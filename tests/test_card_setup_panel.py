@@ -150,7 +150,8 @@ class CardSetupPanelTests(unittest.TestCase):
         self.assertIn("4,000 ml", html)
         self.assertIn("model database", html)
         self.assertIn("±20%", html)
-        self.assertIn("tracking starts by itself after the next refill at the dock", html)
+        self.assertIn("confirm it once, or turn on \"I always refill to full\"", html)
+        self.assertNotIn("tracking starts by itself", html)
 
     def test_missing_rate_explains_calibration_without_a_refill_button(self):
         for lang, title, hint in [("en", "Missing water-use rate", "Confirming a full tank cannot supply this rate"),

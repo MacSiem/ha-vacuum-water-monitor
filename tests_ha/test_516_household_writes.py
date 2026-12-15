@@ -12,6 +12,7 @@ SETTINGS_WRITES = [
     {"type": f"{DOMAIN}/reprofile", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/dismiss_intro", "tag": "intro"},
     {"type": f"{DOMAIN}/set_refill_settings", "vacuum_entity": VACUUM, "auto_refill": True},
+    {"type": f"{DOMAIN}/confirm_full_refill_practice", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/set_device_options", "vacuum_entity": VACUUM, "options": {}},
     {"type": f"{DOMAIN}/set_robot_link", "vacuum_entity": VACUUM, "target": "distinct"},
     {"type": f"{DOMAIN}/set_measurement_plan", "vacuum_entity": VACUUM, "plan": {}},
@@ -103,3 +104,17 @@ async def test_explicit_household_grant_from_515_survives_the_update(hass, hass_
     access = (await _call(selected, {"type": f"{DOMAIN}/get_feature_access"}))["result"]
     assert access["capabilities"]["measurements"]["execute"] is True
     assert access["capabilities"]["settings"]["execute"] is True
+
+
+async def test_admin_always_full_confirms_the_dock_refill(hass, hass_ws_client):
+    """Audit J3-1: "I always refill to full" from the water card confirms the current dock refill."""
+    storage = await _setup(hass)
+    await storage.async_set_tank_state(VACUUM, {"used_ml": 50, "initialized": True, "last_reset_ts": 1,
+        "last_reset_source": "dock_cleared", "refill_full_unconfirmed": True, "cycle_full_confirmed": False})
+    admin = await hass_ws_client(hass)
+    result = (await _call(admin, {"type": f"{DOMAIN}/confirm_full_refill_practice", "vacuum_entity": VACUUM}))["result"]
+    assert result["refill_confirmed"] is True
+    state = await storage.async_get_state()
+    assert state["settings"]["refill_settings"][VACUUM]["full_refill_practice_confirmed"] is True
+    assert state["tank_states"][VACUUM]["cycle_full_confirmed"] is True
+    assert state["tank_states"][VACUUM]["used_ml"] == 50

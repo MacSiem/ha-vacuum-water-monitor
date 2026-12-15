@@ -48,7 +48,7 @@ ISSUE_SYNC_DELAY_SECONDS = 3
 # at most once a minute then (user actions still sync within seconds).
 ISSUE_SYNC_TICK_DELAY_SECONDS = 60
 
-_FIXABLE = {"awaiting_refill", "accounting_paused", "unknown_capacity", "possible_duplicate"}
+_FIXABLE = {"awaiting_refill", "accounting_paused", "refill_unconfirmed", "unknown_capacity", "possible_duplicate"}
 
 
 def storage(hass: HomeAssistant) -> VacuumWaterStorage:

@@ -1163,6 +1163,30 @@ async def _ws_set_refill_settings(
     connection.send_result(msg["id"], {"settings": settings, "bindings_refreshed": refreshed})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/confirm_full_refill_practice",
+        vol.Required("vacuum_entity"): str,
+    }
+)
+@websocket_api.async_response
+@_authorize("settings", "execute")
+async def _ws_confirm_full_refill_practice(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """"I always refill to full" from the water card: later dock refills count as full."""
+    try:
+        result = await _storage(hass).async_confirm_full_refill_practice(msg["vacuum_entity"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_payload", str(err))
+        return
+    refreshed = await _refresh_bindings(hass)
+    _notify_store_updated(hass, {"settings": result["settings"], "tank_states": True})
+    connection.send_result(msg["id"], {**result, "bindings_refreshed": refreshed})
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/health"})
 @websocket_api.async_response
 @_authorize("water", "read")
@@ -1320,6 +1344,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         _ws_reprofile,
         _ws_reset_tank,
         _ws_set_refill_settings,
+        _ws_confirm_full_refill_practice,
         _ws_dismiss_intro,
         _ws_calibration_preview,
         _ws_save_measurement,

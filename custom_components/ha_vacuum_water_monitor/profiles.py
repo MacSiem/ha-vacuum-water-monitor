@@ -422,8 +422,9 @@ def _resolved(record: dict[str, Any], key: str, source: str, confidence: str) ->
     }
     if tracked_reservoir == "dock_clean" and record.get("allow_inferred_dock_anchor", True):
         # The dock's own empty-water state identifies the dock clean tank, and an
-        # empty tank cleared to OK is a full refill (partial refills are not a
-        # supported usage pattern; the Refilled button remains the override).
+        # empty tank cleared to OK is a refill. It may be partial: the level stays
+        # unknown until the user confirms it as full (card, Repairs) or declares
+        # "I always refill to full"; Refilled remains the override.
         resolved["water_anchor_reservoir"] = "dock_clean"
         resolved["water_anchor_reservoir_inferred"] = True
         resolved["refill_on_clear"] = True

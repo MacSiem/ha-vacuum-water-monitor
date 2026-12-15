@@ -838,7 +838,12 @@ const VWM_SETUP_TEXT = {
       manual: 'Refill: press Refilled after filling (card, device page or automation)',
     },
     fullQ: 'Is the clean-water tank full now?',
-    fullAuto: 'Yes: tracking starts now. Not sure: do nothing, tracking starts by itself after the next refill at the dock.',
+    fullAuto: 'Yes: tracking starts now. After a refill at the dock, confirm it once, or turn on "I always refill to full"; later dock refills are then counted automatically.',
+    refillQ: 'Refill detected — is the tank full?',
+    refillHint: 'A refill can be partial, so the level stays unknown until you confirm it. With "I always refill to full", later dock refills count as full automatically.',
+    refillYes: 'Yes, it is full',
+    alwaysFull: 'I always refill to full',
+    alwaysFullSaved: 'Saved: refills at the dock now count as a full tank.',
     fullManual: 'Yes: tracking starts now. Not full: fill it first, then confirm.',
     pausedQ: 'The water balance is incomplete. Consumption from available signals is still recorded.',
     pausedHint: 'The remaining water is unknown. Fill the tracked tank to full and confirm to restore the balance. What the robot learned is kept.',
@@ -890,7 +895,12 @@ const VWM_SETUP_TEXT = {
       manual: 'Dolanie: po napełnieniu naci\u015Bnij Dolano (karta, strona urz\u0105dzenia albo automatyzacja)',
     },
     fullQ: 'Czy zbiornik czystej wody jest teraz pe\u0142ny?',
-    fullAuto: 'Tak: liczenie startuje teraz. Nie wiesz: nic nie r\u00F3b, liczenie zacznie si\u0119 samo po najbli\u017Cszym dolaniu w stacji.',
+    fullAuto: 'Tak: liczenie startuje teraz. Po dolaniu w stacji potwierdź je raz albo włącz „Zawsze dolewam do pełna”, a kolejne dolania ze stacji będą liczone automatycznie.',
+    refillQ: 'Wykryto dolanie — czy zbiornik jest pełny?',
+    refillHint: 'Dolanie może być częściowe, więc poziom pozostaje nieznany do potwierdzenia. Z „Zawsze dolewam do pełna” kolejne dolania ze stacji liczą się jako pełne automatycznie.',
+    refillYes: 'Tak, pełny',
+    alwaysFull: 'Zawsze dolewam do pełna',
+    alwaysFullSaved: 'Zapisano: dolania ze stacji liczą się teraz jako pełny zbiornik.',
     fullManual: 'Tak: liczenie startuje teraz. Nie jest pe\u0142ny: najpierw go napełnij, potem potwierd\u017A.',
     pausedQ: 'Bilans wody jest niepełny. Zużycie z dostępnych sygnałów jest nadal zapisywane.',
     pausedHint: 'Pozostała ilość wody jest nieznana. Napełnij śledzony zbiornik do pełna i potwierdź, aby przywrócić bilans. Kalibracja robota zostaje zachowana.',
@@ -2307,6 +2317,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (check.id === 'awaiting_refill') return step(L.fullQ, check.params && check.params.auto_refill ? L.fullAuto : L.fullManual, confirmBtn);
       if (check.id === 'missing_usage_rate') return step(L.missingRate, L.missingRateHint, '');
       if (check.id === 'accounting_paused') return step(L.pausedQ, L.pausedHint, confirmBtn);
+      if (check.id === 'refill_unconfirmed') return step(L.refillQ, L.refillHint, confirmBtn);
       if (check.id === 'unknown_capacity') return step(L.needSize, '', '');
       if (check.id === 'mop_signal_unbound') return step(L.mopSignal, '', `<button class="vwm-setup-btn" data-setup="open-signals" data-vacuum="${entity}">${L.openSignals}</button>`);
       return '';
@@ -3765,6 +3776,20 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <p class="vwm-action-status${tone}" role="status" aria-live="polite">${_esc(message)}</p></div>`;
   }
 
+  // A dock/lid refill nobody confirmed as full: ask at the top of the water card.
+  _buildRefillConfirm(device, data) {
+    if (!data.refillUnconfirmed || data.waterEmpty || data.externalMode || this._config?.show_refill_button === false) return '';
+    const L = this._setupText();
+    const vacuum = _esc(device.vacuum_entity || '');
+    const busy = this._waterAction?.vacuum === device.vacuum_entity && this._waterAction?.phase === 'busy';
+    const water = this._featureAllowed('water', 'execute', device);
+    // Hidden, not greyed out, for people who may not change settings.
+    const always = this._featureAllowed('settings', 'execute', device)
+      ? `<button type="button" class="vwm-act" data-vwm-act="always-full" data-vacuum="${vacuum}"${busy ? ' disabled' : ''}>${_esc(L.alwaysFull)}</button>` : '';
+    return `<section class="refill-confirm section-block" role="status" data-refill-confirm><b>${_esc(L.refillQ)}</b><p>${_esc(L.refillHint)}</p>
+      <div class="vwm-action-buttons"><button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_vwmIcon('water-check')}<span>${_esc(L.refillYes)}</span></button>${always}</div></section>`;
+  }
+
   async _runWaterAction(kind, vacuum) {
     const L = this._setupText();
     if (!vacuum || !this._hass) return;
@@ -3778,7 +3803,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
     try {
       let result;
       if (kind === 'refill') result = await this._resetWaterState({ vacuum_entity: vacuum });
-      else if (kind === 'empty') {
+      else if (kind === 'always-full') {
+        result = await this._hass.callWS({ type: `${VWM_DOMAIN}/confirm_full_refill_practice`, vacuum_entity: vacuum });
+        if (result && result.state) this._saveWaterState({ vacuum_entity: vacuum }, result.state);
+      } else if (kind === 'empty') {
         result = await this._hass.callWS({ type: `${VWM_DOMAIN}/mark_empty`, vacuum_entity: vacuum });
         if (result && result.state) this._saveWaterState({ vacuum_entity: result.vacuum_entity || vacuum }, result.state);
       } else {
@@ -3791,7 +3819,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const offer = kind !== 'undo' && result?.undo?.token ? result.undo : null;
       this._waterAction = {
         vacuum, phase: 'done', kind,
-        message: kind === 'refill' ? L.markedRefilled : kind === 'empty' ? L.markedEmpty : L.undone,
+        message: kind === 'refill' ? L.markedRefilled : kind === 'always-full' ? L.alwaysFullSaved : kind === 'empty' ? L.markedEmpty : L.undone,
         undo: offer ? { token: offer.token, vacuum: result.vacuum_entity || vacuum,
           expires: Date.now() + Math.max(1, Number(offer.seconds) || 30) * 1000 } : null,
       };
@@ -3975,6 +4003,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     return `
       <div class="tab-content">
+        ${this._buildRefillConfirm(device, data)}
         ${noWaterTracking ? `${emptyNote || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`}${actionsHtml}` : `
         <div class="vwm-top">
           <div class="gauge-wrap">
@@ -6475,6 +6504,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-top .gauge-wrap { flex:0 0 auto; }
 .card .vwm-actions { flex:1 1 12rem; min-width:0; display:grid; gap:6px; }
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+.card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
+.card .refill-confirm p { margin:6px 0 10px; }
 .card .vwm-act { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:1 1 10rem; min-height:44px; min-width:44px; padding:8px 14px; border-radius:10px; font:inherit; font-size:14px; font-weight:600; line-height:1.25; text-align:center; white-space:normal; overflow-wrap:break-word; cursor:pointer; border:1px solid var(--bento-border,#cbd5e1); background:var(--secondary-background-color,#f1f5f9); color:var(--primary-text-color,#111827); }
 .card .vwm-act:disabled { cursor:default; opacity:.65; }
 .card .vwm-act:focus-visible { outline:3px solid var(--primary-color,#1d4ed8); outline-offset:2px; }

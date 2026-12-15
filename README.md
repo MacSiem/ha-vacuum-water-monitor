@@ -500,7 +500,7 @@ later, use **Signal mapping** under the card's *Settings* (see [Mapping signals 
 | `dock_clean_water_sensor` / `dock_dirty_water_sensor` | `sensor.robot_..._water_tank_clean` | Uses canonical enum semantics. `missing` is never treated as consumption. |
 | `dock_status_sensor` | `sensor.robot_..._station_state` | Detects one dock mop-wash cycle without confusing robot cleaning with dock cleaning. |
 | `water_error_sensor` | `sensor.robot_..._operational_error` | Accepts only exact machine-readable clean-water-empty states. |
-| `reset_door_sensor` | `binary_sensor.roborock_..._water_tank` | Tank-lid / door binary sensor. Closing it counts as a full refill (the same choice as the card's lid option). |
+| `reset_door_sensor` | `binary_sensor.roborock_..._water_tank` | Tank-lid / door binary sensor. Closing it records a refill (the same choice as the card's lid option). A refill can be partial, so the level stays unknown until you confirm it once on the card, or until you turn on "I always refill to full"; after that, lid and dock refills count as full automatically. |
 
 Set `dock_variant: plumbed` when the tracked clean dock supply is connected to
 the mains. Its finite capacity and percentage are then unknown. An explicitly

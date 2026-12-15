@@ -67,7 +67,7 @@
         "step": {
           "confirm": {
             "title": "Is the clean-water tank of {name} full now?",
-            "description": "Water tracking starts from a full tank. If you filled it just now (or it has not been used since the last fill), select Submit. If it is not full, fill it first. Robots whose dock reports refills start counting on their own after the next refill."
+            "description": "Water tracking starts from a full tank. If you filled it just now (or it has not been used since the last fill), select Submit. If it is not full, fill it first. After a refill at the dock, confirm it once on the card, or turn on \"I always refill to full\"; later refills at the dock are then counted automatically."
           }
         },
         "abort": {
@@ -82,6 +82,20 @@
           "confirm": {
             "title": "Is the clean-water tank of {name} full now?",
             "description": "The tank balance became incomplete while water could have been used. Recorded reason codes: {reason}. A missing signal or a change in accounting settings can cause this; it does not establish that another application controlled the robot. Fill the tank and select Submit only when it is full. Learned calibration is kept, and the recorded interruption remains available in the card Diagnostics after this repair. Source: {source}; recorded at {occurred_at}."
+          }
+        },
+        "abort": {
+          "robot_missing": "This robot is no longer available in Home Assistant."
+        }
+      }
+    },
+    "refill_unconfirmed": {
+      "title": "{name}: refill detected — confirm whether the tank is full",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Refill detected — is the clean-water tank of {name} full?",
+            "description": "The dock reported a refill, but a refill can be partial, so the level stays unknown until you confirm it. Select Submit only if the tank is full now. To have later dock refills counted as full automatically, turn on \"I always refill to full\" on the water card or in Settings → Refilling."
           }
         },
         "abort": {

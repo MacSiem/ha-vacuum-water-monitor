@@ -13,7 +13,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .refill import REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_same_refill
+from .refill import REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_by_declared_practice, confirm_same_refill
 from .const import (
     DEFAULT_CRITICAL_THRESHOLD,
     DEFAULT_WARNING_THRESHOLD,
@@ -925,6 +925,28 @@ class VacuumWaterStorage:
             await self._store.async_save(data)
             self._data = data
             return _public_state(data)["settings"]
+
+    async def async_confirm_full_refill_practice(self, vacuum_entity: str) -> dict[str, Any]:
+        """"I always refill to full": keep the other refill choices and confirm the current dock refill."""
+        if not isinstance(vacuum_entity, str) or not vacuum_entity.startswith("vacuum.") or len(vacuum_entity) <= 7:
+            raise ValueError("Select a vacuum entity")
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            all_settings = dict(data["settings"].get("refill_settings") or {})
+            all_settings[vacuum_entity] = {**(all_settings.get(vacuum_entity) or {}), "full_refill_practice_confirmed": True}
+            data["settings"]["refill_settings"] = all_settings
+            state = data["tank_states"].get(vacuum_entity)
+            confirmed = False
+            if isinstance(state, dict):
+                state = deepcopy(state)
+                confirmed = confirm_by_declared_practice(state)
+                if confirmed:
+                    data["tank_states"][vacuum_entity] = state
+            await self._store.async_save(data)
+            self._data = data
+            public = _public_state(data)
+            return {"settings": public["settings"], "state": deepcopy(data["tank_states"].get(vacuum_entity)),
+                    "refill_confirmed": confirmed}
 
     async def async_set_device_options(self, vacuum_entity: str, patch: dict[str, Any]) -> dict[str, Any]:
         """Validate and store one robot's options; return all settings."""

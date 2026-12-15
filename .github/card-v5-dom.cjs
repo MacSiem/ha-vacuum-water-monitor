@@ -316,6 +316,29 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
   }
  }
 });
+test('an unconfirmed dock refill asks at the top; "always full" only for people who may change settings',()=>{
+ for(const [lang,q,yes,always] of [['en','Refill detected — is the tank full?','Yes, it is full','I always refill to full'],['pl','Wykryto dolanie — czy zbiornik jest pełny?','Tak, pełny','Zawsze dolewam do pełna']]) {
+  for(const settings of [true,false]) {
+   const {dom,card,device,data}=fixture(lang);
+   card._featureAccess={resources:{'vacuum.demo':{water:{visible:true,read:true,execute:true},settings:{visible:true,read:true,execute:settings}}}};
+   Object.assign(data,{stateReason:'accounting_incomplete',initialized:true,refillUnconfirmed:true});
+   card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
+   const box=card.shadowRoot.querySelector('[data-refill-confirm]');
+   assert.ok(box&&box.textContent.includes(q),`${lang} prompt`);
+   assert.equal(box,card.shadowRoot.querySelector('.tab-content').firstElementChild,'prompt is first on the water tab');
+   const confirm=box.querySelector('[data-vwm-act="refill"]');
+   assert.ok(confirm&&confirm.textContent.includes(yes)&&!confirm.disabled,'household with water access may confirm');
+   const button=box.querySelector('[data-vwm-act="always-full"]');
+   if(settings) assert.ok(button&&button.textContent.includes(always));
+   else assert.equal(button,null,'hidden, not greyed out, without settings access');
+   dom.window.close();
+  }
+ }
+ const {dom,card,device,data}=fixture('en');
+ card.shadowRoot.innerHTML=card._buildWaterTab(device,{...data,initialized:true});
+ assert.equal(card.shadowRoot.querySelector('[data-refill-confirm]'),null,'no prompt without an unconfirmed refill');
+ dom.window.close();
+});
 test('a sequential mode says why the balance is unknown and what to do, PL and EN',()=>{
  for(const [lang,text] of [
   ['en','in a vacuum-then-mop mode the robot does not report which phase is running. Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.'],

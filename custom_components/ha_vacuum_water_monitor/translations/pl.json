@@ -67,7 +67,7 @@
         "step": {
           "confirm": {
             "title": "Czy zbiornik czystej wody robota {name} jest teraz pełny?",
-            "description": "Liczenie wody zaczyna się od pełnego zbiornika. Jeśli właśnie go napełniono (albo nie był używany od ostatniego napełnienia), wybierz Zatwierdź. Jeśli nie jest pełny, najpierw go napełnij. Roboty, których stacja zgłasza dolanie, zaczną liczyć same po najbliższym dolaniu."
+            "description": "Liczenie wody zaczyna się od pełnego zbiornika. Jeśli właśnie go napełniono (albo nie był używany od ostatniego napełnienia), wybierz Zatwierdź. Jeśli nie jest pełny, najpierw go napełnij. Po dolaniu potwierdź je raz na karcie albo włącz „Zawsze dolewam do pełna”, a kolejne dolania ze stacji będą liczone automatycznie."
           }
         },
         "abort": {
@@ -82,6 +82,20 @@
           "confirm": {
             "title": "Czy zbiornik czystej wody robota {name} jest teraz pełny?",
             "description": "Bilans zbiornika stał się niepełny w czasie, gdy mogła być zużywana woda. Zapisane kody przyczyn: {reason}. Może to wynikać z braku sygnału lub zmiany ustawień naliczania; nie dowodzi sterowania robotem przez inną aplikację. Napełnij zbiornik i wybierz Prześlij tylko wtedy, gdy jest pełny. Kalibracja zostaje zachowana, a zapis przerwania pozostaje dostępny w Diagnostyce karty po tej naprawie. Źródło: {source}; zapisano {occurred_at}."
+          }
+        },
+        "abort": {
+          "robot_missing": "Tego robota nie ma już w Home Assistant."
+        }
+      }
+    },
+    "refill_unconfirmed": {
+      "title": "{name}: wykryto dolanie — potwierdź, czy zbiornik jest pełny",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Wykryto dolanie — czy zbiornik czystej wody robota {name} jest pełny?",
+            "description": "Stacja zgłosiła dolanie, ale dolanie może być częściowe, więc poziom pozostaje nieznany do potwierdzenia. Wybierz Zatwierdź tylko wtedy, gdy zbiornik jest teraz pełny. Aby kolejne dolania ze stacji były liczone jako pełne automatycznie, włącz „Zawsze dolewam do pełna” na karcie wody albo w Ustawieniach → Dolewanie."
           }
         },
         "abort": {
