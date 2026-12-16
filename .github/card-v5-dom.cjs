@@ -400,6 +400,37 @@ test('an unconfirmed dock refill asks at the top; "always full" only for people 
  assert.equal(card.shadowRoot.querySelector('[data-refill-confirm]'),null,'no prompt without an unconfirmed refill');
  dom.window.close();
 });
+test('an unknown model asks for the tank size at the top and labels its generic estimate, PL and EN',()=>{
+ for(const [lang,title,label] of [['pl','Podaj pojemność zbiornika','Ogólny szacunek dla nieznanego modelu — kalibruje się po „Zbiornik jest teraz pusty”'],['en','Enter the tank size','Generic estimate for an unknown model — calibrates after “The tank is empty now”']]) {
+  for(const settings of [true,false]) {
+   const {dom,card,device,data}=fixture(lang);
+   card._featureAccess={resources:{'vacuum.demo':{water:{visible:true,read:true,execute:true},settings:{visible:true,read:true,execute:settings}}}};
+   card._health={'vacuum.demo':{vacuum_entity:'vacuum.demo',checks:[{id:'unknown_capacity',severity:'warning',params:{}}]}};
+   Object.assign(data,{stateReason:'unknown_capacity',initialized:true});
+   card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
+   const box=card.shadowRoot.querySelector('[data-capacity-prompt]');
+   assert.ok(box&&box.textContent.includes(title),`${lang} capacity prompt`);
+   const save=box.querySelector('[data-setup="save-capacity"]');
+   if(settings) assert.ok(save&&box.querySelector('input[type="number"]'),'field and save for settings access');
+   else assert.equal(save,null,'household sees no field');
+   dom.window.close();
+  }
+  const {dom,card}=fixture(lang);
+  assert.equal(card._waterText(card._lang==='pl'?'Generic estimate for an unknown model — calibrates after “The tank is empty now”':'Generic estimate for an unknown model — calibrates after “The tank is empty now”'),label);
+  dom.window.close();
+ }
+});
+test('a missing refill sensor/button is a setup step; a manual signal bound to a missing entity says so, PL and EN',()=>{
+ for(const [lang,step,gone] of [['pl','Przypisany czujnik/przycisk dolania (input_button.gone) nie istnieje — wybierz go ponownie w Ustawieniach → Dolewanie','encja nie istnieje — wybierz ponownie'],['en','The refill sensor or button (input_button.gone) does not exist','entity does not exist — choose again']]) {
+  const {dom,card,device}=fixture(lang);
+  const html=card._buildSetupPanel(device,{vacuum_entity:'vacuum.demo',checks:[{id:'refill_entity_missing',severity:'warning',params:{kind:'button',entity:'input_button.gone'}}]});
+  assert.ok(html.includes(step),html);
+  card._signalOverridesFor=()=>({mop_attached_sensor:'binary_sensor.gone'});
+  const section=card._buildSignalMappingSection(device);
+  assert.ok(section.includes(`binary_sensor.gone (${gone})`),'missing manual entity is named');
+  dom.window.close();
+ }
+});
 test('a sequential mode says why the balance is unknown and what to do, PL and EN',()=>{
  for(const [lang,text] of [
   ['en','in a vacuum-then-mop mode the robot does not report which phase is running. Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.'],

@@ -196,6 +196,22 @@ async def async_set_link(hass: HomeAssistant, vacuum_entity: str, target: str | 
     return settings
 
 
+def missing_refill_entities(hass: HomeAssistant, settings: dict[str, Any], vacuum: str) -> list[tuple[str, str]]:
+    """Bound refill lid/button entities that exist neither in the registry nor as a state."""
+    from homeassistant.helpers import entity_registry as er
+
+    choices = (settings.get("refill_settings") or {}).get(vacuum)
+    if not isinstance(choices, dict):
+        return []
+    registry = er.async_get(hass)
+    missing = []
+    for kind, key in (("lid", "lid_entity"), ("button", "button_entity")):
+        entity = choices.get(key)
+        if isinstance(entity, str) and entity and hass.states.get(entity) is None and registry.async_get(entity) is None:
+            missing.append((kind, entity))
+    return missing
+
+
 def build_reports(hass: HomeAssistant, stored: dict[str, Any], discovered: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One health report per robot the integration tracks (pure given its inputs)."""
     settings = stored.get("settings") or {}
@@ -230,6 +246,7 @@ def build_reports(hass: HomeAssistant, stored: dict[str, Any], discovered: list[
             duplicate_of=duplicate_of,
             duplicate_of_name=(by_entity.get(duplicate_of) or {}).get("name") if duplicate_of else None,
             mop_attribute_present=mop_attribute_present,
+            missing_refill_entities=missing_refill_entities(hass, settings, entity),
         )
         if external is not None:
             report.update(can_calibrate=False, refill_method="external_counter", auto_refill=False,
@@ -301,6 +318,7 @@ async def async_sync_issues(hass: HomeAssistant) -> None:
                 "name": str(report.get("name") or entity),
                 "target_name": str(params.get("target_name") or ""),
                 "model_capacity": str(int(report["model_capacity_ml"])) if report.get("model_capacity_ml") else "",
+                "entity": str(params.get("entity") or ""),
             }
             data = {"vacuum_entity": entity, "check": check["id"], "target": params.get("target"),
                     "reason": params.get("reason"), "source": params.get("source"), "occurred_at": params.get("occurred_at")}

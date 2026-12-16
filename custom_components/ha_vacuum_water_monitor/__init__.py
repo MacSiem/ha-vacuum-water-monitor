@@ -184,6 +184,19 @@ def _listen_vacuum_registry(hass: HomeAssistant, storage: VacuumWaterStorage):
         entity_id = str(event.data.get("entity_id") or "")
         old_sources = known_sources
         known_sources = source_entities()
+        renamed_from = event.data.get("old_entity_id")
+        if (event.data.get("action") == "update" and isinstance(renamed_from, str)
+                and not entity_id.startswith("vacuum.")):
+            # A bound lid/button or hand-assigned signal was renamed: follow it.
+            async def follow() -> None:
+                if await storage.async_rename_bound_entity(renamed_from, entity_id):
+                    _notify_store_updated(hass, {"settings": await storage.async_get_settings()})
+                    ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
+                    if ticker is not None:
+                        await ticker.run(None)
+            rename_task = hass.async_create_task(follow())
+            tasks.add(rename_task)
+            rename_task.add_done_callback(tasks.discard)
         if not entity_id.startswith("vacuum."):
             own = er.async_get(hass).async_get(entity_id)
             if own is not None and own.platform == DOMAIN:

@@ -1380,13 +1380,19 @@ def _tick_device_pass(
             if not isinstance(split_rates, dict):
                 split_rates = None
             floor_rate = _positive_number((split_rates or {}).get("floor_ml_per_m2"))
-            if (floor_rate is not None and usage_per_m2 is None and usage_per_minute is None
+            # The generic prior of an unknown model (audit J2 R3) yields to measurements.
+            generic = device.get("estimate_basis") == "generic_prior" and evidence == estimation.LABELED_ESTIMATE
+            if (floor_rate is not None and ((usage_per_m2 is None and usage_per_minute is None
                     and not device.get("usage_ml_per_m2")
                     and not device.get("usage_ml_per_active_minute")
-                    and device.get("wash_volume_ml") is None):
+                    and device.get("wash_volume_ml") is None) or generic)):
                 usage_per_m2 = floor_rate
                 calibration_factor = intensity_factor = 1
                 evidence = "split_learning"
+                if generic:
+                    usage_per_minute = None
+                    if _positive_number((split_rates or {}).get("wash_ml_per_completed_action")) is not None:
+                        wash_volume = None
                 state["consumption_resolution"] = {
                     "scope": "floor_only", "method": "area", "coefficient": floor_rate,
                     "source": evidence, "reason": None}
@@ -1785,9 +1791,10 @@ def _tick_device_pass(
         wash_resolution = resolve_consumption_profile(wash_context, {"action_count": 1})
         if (wash_resolution.get("scope") != "wash_only" or wash_resolution.get("method") != "action"):
             split_wash = _positive_number((split_rates or {}).get("wash_ml_per_completed_action"))
-            if (split_wash is not None and device.get("wash_volume_ml") is None
+            if (split_wash is not None and ((device.get("wash_volume_ml") is None
                     and not device.get("usage_ml_per_m2")
-                    and not device.get("usage_ml_per_active_minute")):
+                    and not device.get("usage_ml_per_active_minute"))
+                    or device.get("estimate_basis") == "generic_prior")):
                 wash_resolution = {"scope": "wash_only", "method": "action",
                                    "coefficient": split_wash, "source": "split_learning"}
         if wash_resolution.get("scope") == "wash_only" and wash_resolution.get("method") == "action":

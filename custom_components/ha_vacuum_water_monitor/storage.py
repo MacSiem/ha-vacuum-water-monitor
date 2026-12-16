@@ -423,6 +423,33 @@ class VacuumWaterStorage:
             self._retired_vacuum_ids.discard(new)
             return True
 
+    def _carry_reinstalled_identities(self, previous: dict[str, Any], current: dict[str, list[str]]) -> dict[str, Any]:
+        """The robot's integration was removed and added again (audit J4 R1).
+
+        Same platform and unique_id, but the recorded config entry no longer
+        exists: that is the same robot with a new entry, not a different one.
+        Only a unique match is carried; while the old entry still exists the
+        identities stay different and the history stays held.
+        """
+        entries = getattr(getattr(self.hass, "config_entries", None), "async_get_entry", None)
+        if not callable(entries):
+            return previous
+        by_unique: dict[tuple[str, str], list[str]] = {}
+        for entity, identity in current.items():
+            if isinstance(identity, list) and len(identity) == 3:
+                by_unique.setdefault((identity[0], identity[1]), []).append(entity)
+        carried = dict(previous)
+        for entity, identity in previous.items():
+            if not (isinstance(identity, list) and len(identity) == 3 and all(isinstance(part, str) for part in identity)):
+                continue
+            if not identity[2] or entries(identity[2]) is not None:
+                continue
+            matches = by_unique.get((identity[0], identity[1]), [])
+            if len(matches) == 1 and current[matches[0]] != identity:
+                carried[entity] = list(current[matches[0]])
+                _LOGGER.info("Vacuum %s: its integration was added again; history follows the same robot", entity)
+        return carried
+
     async def async_reconcile_registry(self, current: dict[str, list[str]]) -> None:
         """Reconcile only unique, previously recorded registry identities."""
         async with self._lock:
@@ -431,6 +458,7 @@ class VacuumWaterStorage:
             previous = candidate.get("registry_identities") or {}
             if not isinstance(previous, dict):
                 previous = {}
+            previous = self._carry_reinstalled_identities(previous, current)
             for entity in candidate.get("tank_states", {}):
                 if entity not in current and entity not in previous:
                     _LOGGER.warning("Vacuum history %s has no recorded registry identity; a rename cannot be reconciled automatically", entity)
@@ -979,6 +1007,33 @@ class VacuumWaterStorage:
             await self._store.async_save(data)
             self._data = data
             return _public_state(data)["settings"]
+
+    async def async_rename_bound_entity(self, old: str, new: str) -> bool:
+        """Follow an entity_id rename of a bound lid/button or a hand-assigned signal (audit J4 R2)."""
+        if not (isinstance(old, str) and isinstance(new, str) and old and new and old != new):
+            return False
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            settings = data["settings"]
+            changed = False
+            for vacuum, choices in (settings.get("refill_settings") or {}).items():
+                if not isinstance(choices, dict):
+                    continue
+                for key in ("lid_entity", "button_entity"):
+                    if choices.get(key) == old:
+                        choices[key] = new
+                        changed = True
+            for vacuum, roles in (settings.get("signal_overrides") or {}).items():
+                if not isinstance(roles, dict):
+                    continue
+                for role, entity in list(roles.items()):
+                    if entity == old:
+                        roles[role] = new
+                        changed = True
+            if changed:
+                await self._store.async_save(data)
+                self._data = data
+            return changed
 
     async def async_set_notification_settings(self, value: dict[str, Any]) -> dict[str, Any]:
         """Replace the notification settings (validated); returns the public settings."""

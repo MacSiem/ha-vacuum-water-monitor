@@ -33,7 +33,7 @@ FIX_MAP_SIGNAL = "map_signal"  # card only: needs an entity picker
 
 # Checks raised as Home Assistant Repairs issues (the rest are card-only hints).
 REPAIR_CHECKS = frozenset({"awaiting_refill", "accounting_paused", "refill_unconfirmed", "unknown_capacity",
-                           "possible_duplicate", "mop_signal_unbound"})
+                           "possible_duplicate", "mop_signal_unbound", "refill_entity_missing"})
 
 def _active_interruption(tank_state: dict[str, Any]) -> dict[str, Any]:
     """The recorded accounting interruption, unless a later full refill resolved it."""
@@ -131,6 +131,7 @@ def robot_health(
     duplicate_of_name: str | None = None,
     mop_attribute_present: bool = False,
     now_ts: int | None = None,
+    missing_refill_entities: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
 ) -> dict[str, Any]:
     """Build one robot's report; ``checks`` is ordered most important first."""
     device = device if isinstance(device, dict) else {}
@@ -149,6 +150,11 @@ def robot_health(
     def add(check_id: str, severity: str, fix: str | None = None, **params: Any) -> None:
         checks.append({"id": check_id, "severity": severity, "fix": fix,
                        "repair": check_id in REPAIR_CHECKS, "params": params})
+
+    # A lid sensor or refill button chosen in Settings that no longer exists
+    # (removed, or renamed before 5.16): refills would silently go unseen.
+    for kind, entity in missing_refill_entities:
+        add("refill_entity_missing", "warning", None, kind=kind, entity=entity)
 
     if duplicate_of:
         add("possible_duplicate", "warning", FIX_RESOLVE_DUPLICATE, target=duplicate_of,

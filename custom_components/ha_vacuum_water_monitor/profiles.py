@@ -338,6 +338,9 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
         profile_key = _first_profile(indexes, *values)
         if profile_key:
             return _adapter_estimate_policy(device, _resolved(catalog[profile_key], profile_key, source, confidence))
+    generic = _generic_unknown_model(device)
+    if generic is not None:
+        return generic
     return {
         "profile_key": None,
         "profile_source": "unknown",
@@ -355,6 +358,69 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
         "accounting_evidence": None,
         "uncertainty_percent": None,
     }
+
+
+# Signals that show the robot mops (audit J2 R3): only then may an unknown model
+# be charged at the generic prior.
+_MOP_EVIDENCE_ROLES = ("mop_mode_entity", "mop_intensity_entity", "mop_attached_sensor",
+                       "water_box_attached_sensor", "cleaning_mode_entity")
+_EXPOSURE_ROLES = ("area_sensor", "area_attribute", "duration_sensor", "duration_attribute")
+
+
+def _signal(device: dict[str, Any], role: str) -> Any:
+    signals = device.get("signals") if isinstance(device.get("signals"), dict) else {}
+    return device.get(role) or signals.get(role)
+
+
+def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
+    """An unknown model in a known integration that mops: the labelled generic prior.
+
+    ±65 %, per m² when the cleaned area is reported, otherwise the active-time
+    prior. Calibration from an empty tank, split measurements and the user's
+    own rate take precedence; the tank size still has to come from the user.
+    """
+    if not any(_signal(device, role) for role in _MOP_EVIDENCE_ROLES):
+        return None
+    if device.get("integration_adapter") == "dreame_vacuum":
+        # An unknown Dreame model learns its own rate from the nominal
+        # full-to-empty time of its observed settings; a prior would block it.
+        return None
+    if not any(_signal(device, role) for role in _EXPOSURE_ROLES) and not _signal(device, "status_sensor") \
+            and not device.get("integration_adapter"):
+        return None
+    estimate = estimation.estimate_for_record({"mop_system": "unknown"})
+    resolved = {
+        "profile_key": None,
+        "profile_source": "unknown",
+        "profile_confidence": "none",
+        "capability": "automatic_estimate",
+        "evidence": estimation.LABELED_ESTIMATE,
+        "sources": [],
+        "provenance": [],
+        "tracked_reservoir": None,
+        "tracked_capacity_ml": None,
+        "reservoirs_ml": {},
+        "usage_ml_per_m2": _with_default_rate(estimate["usage_ml_per_m2"]),
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": estimate["wash_volume_ml"],
+        "accounting_evidence": estimation.LABELED_ESTIMATE,
+        "uncertainty_percent": estimate["uncertainty_percent"],
+        "rate_signal": estimate["rate_signal"],
+        "intensity_factor": estimate["intensity_factor"],
+        "calibration_scope": "floor_only",
+        "time_accounting_evidence": "not_published",
+        "estimated_m2_per_active_minute": None,
+        "mop_system": "unknown",
+        "estimate_basis": "generic_prior",
+        "estimate_sources": estimate["estimate_sources"],
+    }
+    if _signal(device, "dock_error_sensor") or _signal(device, "dock_clean_water_sensor"):
+        # A dock that reports its clean-water state: the dock clean tank is tracked,
+        # its empty alarm calibrates and its clearing is a (to-be-confirmed) refill.
+        resolved.update(tracked_reservoir="dock_clean", water_anchor_reservoir="dock_clean",
+                        water_anchor_reservoir_inferred=True, refill_on_clear=True,
+                        refill_on_clear_inferred=True)
+    return _adapter_estimate_policy(device, resolved)
 
 
 def _adapter_estimate_policy(device: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:

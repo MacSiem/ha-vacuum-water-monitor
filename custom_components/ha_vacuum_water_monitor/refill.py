@@ -41,7 +41,6 @@ def anchor_scope_matches(device: dict[str, Any], source: str) -> bool:
                      or _INFERRED_ANCHOR_SCOPE.get(source) == reservoir))
 
 
-# Fields that restart exposure accounting from the next observation.
 # What an unconfirmed automatic refill changed, kept so "That was not a refill"
 # can put the balance back (audit J3 P1-4). Calibration is never touched.
 REVERT_FIELDS = (
@@ -52,6 +51,7 @@ REVERT_FIELDS = (
     "last_accounting_interruption",
 )
 
+# Fields that restart exposure accounting from the next observation.
 _REBASELINE_FIELDS = {
     "last_area": None,
     "last_duration_seconds": None,

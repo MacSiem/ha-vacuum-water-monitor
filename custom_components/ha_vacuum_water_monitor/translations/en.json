@@ -152,6 +152,10 @@
     "duplicate_panel": {
       "title": "Vacuum Water Monitor appears twice in the sidebar",
       "description": "The integration adds its own sidebar panel at /{url_path}. A second panel that loads Vacuum Water Monitor was also found: {panels}. It usually comes from an older manual panel_custom entry in configuration.yaml. Remove that entry and restart Home Assistant to keep a single sidebar item. Nothing else needs to change."
+    },
+    "refill_entity_missing": {
+      "title": "{name}: the refill sensor or button is missing",
+      "description": "The refill sensor or button chosen for {name} ({entity}) does not exist, so refills are not detected. Choose it again in the Vacuum Water Monitor card: Settings → Refilling."
     }
   }
 }

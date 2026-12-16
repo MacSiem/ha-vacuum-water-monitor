@@ -18,9 +18,9 @@ class NewSettingContracts(unittest.TestCase):
   s={**BASE,'last_area':0}
   for i,(area,repeat) in enumerate(((0,'1'),(0,'2'),(10,'2')),1):
    s,_=tick.tick_device(hass(status='cleaning',vac='cleaning',area=area,extra={'select.repeat':_S(repeat)}),d,s,now_ts=10_000_000+i*60000)
-  # A generic model has no automatic water rate; add a declared rate for an
-  # independent second pass of the same trace.
-  self.assertEqual(s['used_ml'],0)
+  # An unknown model that mops uses the labelled generic prior (7 ml/m2,
+  # audit J2 R3) once per area, not per pass; then a declared rate.
+  self.assertEqual(s['used_ml'],70)
   d.update(usage_ml_per_m2={'default':6},calibration_scope='floor_only')
   s={**BASE,'last_area':0}
   for i,(area,repeat) in enumerate(((0,'1'),(0,'2'),(10,'2')),1):

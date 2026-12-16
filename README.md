@@ -99,6 +99,9 @@ itself on your robot:
    on that model, manufacturer or review data, a closely related model, the typical values for
    the mop system, or a generic mopping estimate. The initial 15–65% uncertainty labels
    describe the chosen prior; they are not measured error bounds for a particular robot.
+   A model the database does not know, in a supported integration that shows it mops, uses
+   the generic estimate (±65%) until **The tank is empty now** calibrates it; the water card
+   asks for its tank size first.
 3. **Automatic calibration.** When the dock reports an empty clean-water tank, the prediction
    for a complete refill-to-empty cycle is compared with the configured usable capacity. The median of recent tanks becomes the
    robot's correction. Until three tanks are learned, a tank far outside the estimate's uncertainty band
@@ -391,9 +394,10 @@ automatically** entity on its device page.
 | Question | When | One-step fix |
 |---|---|---|
 | Is the tank full now? | New robot, or counting paused after a missing signal | *Yes* starts counting from full |
-| Tank size unknown | The model database does not know the tank | Enter the size (100–10000 ml) |
+| Tank size unknown | The model database does not know the tank | Enter the size (100–10000 ml), also right on the water card |
 | Same robot as …? | A robot shared over Matter looks like a native one | Hide the copy, or keep both |
 | No mop signal | The integration does not show when the robot mops | Choose the entity in Settings → Signal mapping |
+| Refill sensor or button missing | The chosen lid sensor or refill button no longer exists | Choose it again in Settings → Refilling |
 
 Hints that need nothing from you (a manual refill method, a robot that cannot report an empty
 tank) are shown in the panel only.

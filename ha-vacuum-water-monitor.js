@@ -213,7 +213,7 @@ const VWM_BASIS_LABEL = {
   review_measured: 'Based on an independent review measurement',
   family_transfer: 'Based on a closely related model',
   class_prior: 'Typical for this mop system',
-  generic_prior: 'Generic mopping estimate',
+  generic_prior: 'Generic estimate for an unknown model — calibrates after “The tank is empty now”',
 };
 const _vwmMedian = (values) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -460,6 +460,7 @@ const VWM_WATER_TEXT_PL = {
   "Volume sensor must publish mL or L.": "Czujnik objętości musi podawać mL lub L.",
   "Typical for this mop system": "Szacunek dla tego systemu mopowania",
   "Generic mopping estimate": "Początkowy szacunek mopowania",
+  "Generic estimate for an unknown model — calibrates after “The tank is empty now”": "Ogólny szacunek dla nieznanego modelu — kalibruje się po „Zbiornik jest teraz pusty”",
   "Based on manufacturer-declared quantities": "Na podstawie ilości deklarowanych przez producenta",
   "Based on an independent review measurement": "Na podstawie niezależnego pomiaru w recenzji",
   "Based on a closely related model": "Na podstawie podobnego modelu",
@@ -843,6 +844,7 @@ const VWM_SETUP_TEXT = {
     refillQ: 'Refill detected — is the tank full?',
     refillHint: 'A refill can be partial, so the level stays unknown until you confirm it. With "I always refill to full", later dock refills count as full automatically.',
     refillYes: 'Yes, it is full',
+    refillEntityMissing: entity => `The refill sensor or button (${_esc(entity)}) does not exist. Choose it again in Settings → Refilling; until then refills are not detected.`,
     notRefill: 'That was not a refill',
     notRefillDone: 'Refill taken back; the water used before it is counted again.',
     alwaysFull: 'I always refill to full',
@@ -902,6 +904,7 @@ const VWM_SETUP_TEXT = {
     refillQ: 'Wykryto dolanie — czy zbiornik jest pełny?',
     refillHint: 'Dolanie może być częściowe, więc poziom pozostaje nieznany do potwierdzenia. Z „Zawsze dolewam do pełna” kolejne dolania ze stacji liczą się jako pełne automatycznie.',
     refillYes: 'Tak, pełny',
+    refillEntityMissing: entity => `Przypisany czujnik/przycisk dolania (${_esc(entity)}) nie istnieje — wybierz go ponownie w Ustawieniach → Dolewanie. Do tego czasu dolania nie są wykrywane.`,
     notRefill: 'To nie było dolanie',
     notRefillDone: 'Cofnięto dolanie; woda zużyta wcześniej znów się liczy.',
     alwaysFull: 'Zawsze dolewam do pełna',
@@ -2323,6 +2326,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (check.id === 'missing_usage_rate') return step(L.missingRate, L.missingRateHint, '');
       if (check.id === 'accounting_paused') return step(L.pausedQ, L.pausedHint, confirmBtn);
       if (check.id === 'refill_unconfirmed') return step(L.refillQ, L.refillHint, confirmBtn);
+      if (check.id === 'refill_entity_missing') return step(L.refillEntityMissing(String(check.params?.entity || '')), '', '');
       if (check.id === 'unknown_capacity') return step(L.needSize, '', '');
       if (check.id === 'mop_signal_unbound') return step(L.mopSignal, '', `<button class="vwm-setup-btn" data-setup="open-signals" data-vacuum="${entity}">${L.openSignals}</button>`);
       return '';
@@ -3808,6 +3812,23 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <p class="vwm-action-status${tone}" role="status" aria-live="polite">${_esc(message)}</p></div>`;
   }
 
+  // An unknown model (audit J2 R3): ask for the tank size at the top instead of a bare "unknown".
+  _buildCapacityPrompt(device, data, report) {
+    const unknown = data.stateReason === 'unknown_capacity'
+      || (report?.checks || []).some(check => check.id === 'unknown_capacity');
+    if (!unknown || data.externalMode) return '';
+    const pl = this._lang === 'pl';
+    const vacuum = _esc(device.vacuum_entity || '');
+    const allowed = this._featureAllowed('settings', 'execute', device);
+    const title = pl ? 'Podaj pojemność zbiornika' : 'Enter the tank size';
+    const hint = pl ? 'Baza modeli nie zna zbiornika tego robota, więc pozostała woda jest nieznana. Wpisz użyteczną pojemność zbiornika czystej wody (ml).'
+      : 'The model database does not know this robot’s tank, so the remaining water is unknown. Enter the usable clean-water tank size (ml).';
+    const form = allowed
+      ? `<div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${pl ? 'Pojemność' : 'Tank size'} <input type="number" min="100" max="10000" step="50" inputmode="numeric" aria-label="${_esc(title)}"> ml</label><button type="button" class="vwm-act" data-setup="save-capacity" data-vacuum="${vacuum}">${pl ? 'Zapisz' : 'Save'}</button></div>`
+      : `<p>${pl ? 'Pojemność może wpisać osoba z uprawnieniem do ustawień.' : 'Someone allowed to change settings can enter the size.'}</p>`;
+    return `<section class="refill-confirm section-block" role="status" data-capacity-prompt><b>${_esc(title)}</b><p>${_esc(hint)}</p>${form}</section>`;
+  }
+
   // A dock/lid refill nobody confirmed as full: ask at the top of the water card.
   _buildRefillConfirm(device, data) {
     if (!data.refillUnconfirmed || data.waterEmpty || data.externalMode || this._config?.show_refill_button === false) return '';
@@ -4039,7 +4060,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     return `
       <div class="tab-content">
-        ${this._buildRefillConfirm(device, data)}
+        ${this._buildCapacityPrompt(device, data, healthReport)}${this._buildRefillConfirm(device, data)}
         ${noWaterTracking ? `${emptyNote || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`}${actionsHtml}` : `
         <div class="vwm-top">
           <div class="gauge-wrap">
@@ -6051,7 +6072,10 @@ target:
       const listed = siblings.some(entry => String(entry.entity_id) === current);
       const options = [`<option value=""${current ? '' : ' selected'}>${this._waterText("Automatic")}${automatic ? ` — ${_esc(automatic)}` : ''}</option>`];
       if (current && !listed) {
-        options.push(`<option value="${_esc(current)}" selected>${_esc(current)} (${this._waterText("currently bound")})</option>`);
+        const gone = this._hass?.states && !this._hass.states[current];
+        options.push(`<option value="${_esc(current)}" selected>${_esc(current)} (${gone
+          ? (this._lang === 'pl' ? 'encja nie istnieje — wybierz ponownie' : 'entity does not exist — choose again')
+          : this._waterText("currently bound")})</option>`);
       }
       for (const entry of siblings) {
         const entityId = String(entry.entity_id);
@@ -6606,6 +6630,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
 .card .refill-confirm p { margin:6px 0 10px; }
+.card .vwm-capacity-field { display:flex; align-items:center; gap:8px; flex:1 1 12rem; }
+.card .vwm-capacity-field input { min-height:44px; width:8rem; padding:6px 8px; font:inherit; }
 .notification-form fieldset { border:1px solid var(--bento-border,#cbd5e1); border-radius:10px; margin:10px 0; padding:8px 12px; }
 .notification-form .vwm-check { display:flex; align-items:center; gap:10px; min-height:44px; overflow-wrap:break-word; }
 .notification-form .vwm-check input { width:22px; height:22px; flex:0 0 auto; }
@@ -6820,7 +6846,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         if (action === 'open-signals') { this.setActiveTab('settings'); this._pendingSettingsAnchor = 'signals'; this._lastHtml = ''; this._render(); return; }
         let value;
         if (action === 'save-capacity' || action === 'reset-capacity') {
-          const input = sr.getElementById('vwm-capacity-input');
+          const input = btn.closest('[data-capacity-form]')?.querySelector('input[type="number"]') || sr.getElementById('vwm-capacity-input');
           value = action === 'reset-capacity' ? null : Number(input && input.value);
           if (value !== null && !(Number.isFinite(value) && value >= 100 && value <= 10000)) {
             this._toast(L.invalidSize, true);

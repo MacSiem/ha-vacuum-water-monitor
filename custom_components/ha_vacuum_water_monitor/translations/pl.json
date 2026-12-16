@@ -152,6 +152,10 @@
     "duplicate_panel": {
       "title": "Vacuum Water Monitor jest dwa razy w menu bocznym",
       "description": "Integracja dodaje własny panel w menu bocznym pod adresem /{url_path}. Znaleziono też drugi panel, który ładuje Vacuum Water Monitor: {panels}. Zwykle to starszy ręczny wpis panel_custom w configuration.yaml. Usuń ten wpis i uruchom ponownie Home Assistant, aby w menu została jedna pozycja. Nic więcej nie trzeba zmieniać."
+    },
+    "refill_entity_missing": {
+      "title": "{name}: brak przypisanego czujnika lub przycisku dolania",
+      "description": "Przypisany czujnik/przycisk dolania ({entity}) robota {name} nie istnieje — wybierz go ponownie w Ustawieniach → Dolewanie na karcie Vacuum Water Monitor. Do tego czasu dolania nie są wykrywane."
     }
   }
 }

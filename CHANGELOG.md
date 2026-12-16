@@ -26,6 +26,11 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Settings → Notifications: switch each event on or off (warning, critical and empty are on; "water balance unknown" is off), turn the HA notification off, and pick phones with the Home Assistant app (notify.mobile_app_…). **Send a test** sends one right away. Changing this needs the settings permission.
 - Each event is sent once per tank; the memory lives in the integration's storage, so a restart, an unavailable robot or a briefly unknown level never repeats it. A confirmed full refill re-arms the events. The refill-reminder blueprint stays for advanced use.
 
+**Unknown models, reinstalled integrations, renamed sensors**
+- A robot model the database does not know, in a supported integration (for example a new Roborock or a Matter robot), that shows it mops now gets a labelled generic estimate (±65 %, per m² when the area is reported, otherwise from active time): "Generic estimate for an unknown model — calibrates after The tank is empty now". Your own rate, an empty-tank calibration and saved measurements still take precedence; Dreame keeps learning from its nominal full-to-empty time. Until you enter the tank size, the water card asks for it at the top ("Enter the tank size", with a field for people who may change settings) and the Repair stays.
+- Removing and re-adding the robot's integration keeps history, calibration and settings: the new entry with the same robot identity takes over the old one when the old entry no longer exists.
+- Renaming the entity ID of a bound lid sensor, refill button or manually assigned signal updates the assignment, so refill detection keeps working. A bound refill sensor or button that no longer exists raises a Repair and a setup step: "The refill sensor or button does not exist — choose it again in Settings → Refilling"; a manual signal bound to a missing entity says "entity does not exist — choose again".
+
 **Refill-reminder blueprint**
 - No second reminder after the sensor was unavailable or unknown (restart, reload, a briefly unknown balance); a reminder when the tank becomes empty, also when it was already below the threshold; several robots in one automation; Polish descriptions.
 
