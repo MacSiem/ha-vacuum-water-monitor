@@ -17,7 +17,9 @@ Home Assistant restarts preserve a complete balance after an observed completed 
 Nothing to set up: after installation each robot gets a **Home Assistant notification** when
 the water runs low (warning threshold, on the cautious level), again when it is very low
 (critical threshold) and when the tank is empty. Each comes once per tank and is removed after
-a refill; a restart or a briefly unavailable robot never repeats it.
+a refill; a restart or a briefly unavailable robot never repeats it. Notifications, Repairs,
+setup and entity names follow Home Assistant's language in English, Polish and Italian (other
+languages read English); the card is in English and Polish.
 
 To get it on your phone: card → **Settings → Notifications** → tick your phone (any phone with
 the Home Assistant app, `notify.mobile_app_…`) → **Save notifications**. **Send a test** checks it.
@@ -153,7 +155,9 @@ count too much water.
 Each cleaning run is stored with its area, duration, water and settings (the last 50 runs).
 A run keeps its water when you change the mop settings or refill midway, and when the robot
 resumes after an error as a new task. Water stays unknown only when counting was really
-interrupted (a signal gap it could not bridge, a missing rate). After the dock reports the
+interrupted (a signal gap it could not bridge, a missing rate). A vacuum-then-mop run whose
+robot does not report the running phase is counted as a labelled estimate (±75 %), not as
+unknown, and is not used to learn a rate. After the dock reports the
 clean tank empty, nothing more is counted until the refill.
 
 ### Refill options
@@ -654,8 +658,9 @@ Devices & services.
   Matter exposes no water, wash or area signals.
 - **Ecovacs DEEBOT T90 Pro Omni**: recognised out of the box, tracking the 4 L station
   clean-water tank with a labelled estimate for roller mops (±50 %). In **mop after vacuum**
-  mode Home Assistant does not report which phase is running, so the level is shown as
-  unknown on purpose instead of a guess. The station gives no automatic empty or refill
+  mode Home Assistant does not report which phase is running, so all cleaned floor is
+  counted as mopped, labelled as an estimate (±75 %) until the next full refill; the
+  simultaneous **vacuum and mop** mode is counted more closely. The station gives no automatic empty or refill
   signal: press **Refilled** after filling and **The tank is empty now** when it runs dry.
 - **Roborock Saros 10R** (`roborock.vacuum.a144`) and **Qrevo Curv 2 Flow** (`a245`):
   the 4 L dock clean-water tank is tracked out of the box. **Roborock S5 Max**

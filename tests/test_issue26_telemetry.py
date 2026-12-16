@@ -66,7 +66,7 @@ def test_discovery_and_tick_with_labelled_prior_and_no_buttons_as_completion():
     assert dry['used_ml']==0 and dry.get('missing_usage_rate_reason') is None
 
 
-def test_ecovacs_sequential_mode_cannot_prove_floor_phase_or_full_tank():
+def test_ecovacs_sequential_mode_is_estimated_and_never_a_measurement():
     roles = {'sensor.area': 'stats_area', 'sensor.time': 'stats_time',
              'number.flow': 'water_amount', 'select.mode': 'work_mode',
              'binary_sensor.mop': 'water_mop_attached', 'sensor.station': 'station_state'}
@@ -90,10 +90,12 @@ def test_ecovacs_sequential_mode_cannot_prove_floor_phase_or_full_tank():
         values['sensor.time'] = _S('1', {'unit_of_measurement': 'min'})
         return tick.tick_device(_Hass(values), device, state, now_ts=180_000)[0]
     sequential = run('mop_after_vacuum')
-    assert sequential['used_ml'] == 0
-    assert sequential['accounting_incomplete']
+    # 5.16.1 (#26): a labelled estimate, 2 m2 x 10 ml/m2; never a learning sample.
+    assert sequential['used_ml'] == 20
+    assert not sequential.get('accounting_incomplete')
     assert not sequential['session_accounting_valid']
-    assert sc.estimate_water_state(device, sequential)['remaining_ml'] is None
+    assert sequential['cycle_sequential_estimate']
+    assert sc.estimate_water_state(device, sequential)['remaining_ml'] == 3980
     for mode in ('mop', 'vacuum_and_mop'):
         result = run(mode)
         assert not result.get('accounting_incomplete', False)
@@ -113,7 +115,8 @@ def test_ecovacs_sequential_mode_cannot_prove_floor_phase_or_full_tank():
     values['sensor.station'] = _S('washing_mop')
     wash, _ = tick.tick_device(_Hass(values), wash_device, wash, now_ts=180_000)
     assert wash['last_wash_charged_ml'] == 150
-    assert wash['used_ml'] == 150
+    # The wash once plus the estimated 2 m2 (20 ml) of the floor interval before it.
+    assert wash['used_ml'] == 170
 
 
 def test_flow_level_without_a_published_range_is_not_guessed():

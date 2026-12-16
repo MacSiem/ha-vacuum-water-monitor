@@ -68,12 +68,20 @@ class TapoVacTests(unittest.TestCase):
         self.assertEqual(result["last_duration_seconds"], 60)
 
     def test_attached_and_high_never_prove_mopping(self):
-        for mode in ("unavailable", "unknown", "Vacuum", "Vacuum then Mop"):
+        for mode in ("unavailable", "unknown", "Vacuum"):
             with self.subTest(mode=mode):
                 dev = device()
                 first = observe(dev, mode=mode, water="high")
                 result = observe(dev, first, mode=mode, water="high", area=10, minutes=1, now=1_060_000)
                 self.assertEqual(result["used_ml"], 0)
+        # 5.16.1: a vacuum-then-mop programme is a labelled estimate, not evidence
+        # from the pad or the water level: every reported m2 at your rate.
+        dev = device()
+        first = observe(dev, mode="Vacuum then Mop", water="high")
+        result = observe(dev, first, mode="Vacuum then Mop", water="high", area=10, minutes=1, now=1_060_000)
+        self.assertEqual(result["used_ml"], 40)
+        self.assertTrue(result["cycle_sequential_estimate"])
+        self.assertFalse(result.get("accounting_incomplete"))
 
     def test_mapping_off_detached_and_unknown_status_never_consume(self):
         for patch in ({"code": 2}, {"code": 999}, {"code": None}, {"water": "off"}, {"attached": False}):

@@ -76,6 +76,13 @@ CLASS_PRIORS: dict[str, dict[str, Any]] = {
 TYPICAL_M2_PER_ACTIVE_MINUTE = 1.2
 TIME_PRIOR_UNCERTAINTY_PERCENT = 75
 
+# A vacuum-then-mop run whose integration does not report the current phase
+# (Ecovacs "mop_after_vacuum", Matter "Vacuum then Mop") is charged as if every
+# reported m2 or active minute was mopped. The real wet share is unknown
+# (about half to all of it), so the estimate errs toward using water sooner and
+# carries at least this band. Calibration never learns from such a tank.
+SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT = 75
+
 
 def time_prior_ml_per_minute(usage_ml_per_m2: Any) -> float | None:
     """Whole-minute mopping rate derived from a per-m2 estimate."""

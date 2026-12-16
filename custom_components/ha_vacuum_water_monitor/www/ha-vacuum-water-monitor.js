@@ -1,4 +1,4 @@
-/* HA Vacuum Water Monitor v5.16.0 (2026-12-14) — HACS integration bundled card */
+/* HA Vacuum Water Monitor v5.16.1 (2026-12-16) — HACS integration bundled card */
 (function() {
 'use strict';
 
@@ -200,12 +200,26 @@ const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-close
 const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
 const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
 let vwmIntegrationNoticePending = null;
-const VWM_VERSION = '5.16.0';
+const VWM_VERSION = '5.16.1';
 const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
 // Mirrors estimation.py: deterministic uncertainty per estimate basis.
 const VWM_BASIS_UNCERTAINTY = { fleet_posterior: 15, owner_device: 20, manufacturer_declared: 20, review_measured: 25, family_transfer: 35, class_prior: 50, generic_prior: 65 };
+// Interruption reason codes in words, shared by the unknown-balance note, the
+// Diagnostics and the integration's Repair (repairs.py REASON_GROUPS).
+const VWM_INTERRUPTION_GROUPS = [
+  [['sequential_phase_unobserved'], 'in a vacuum-then-mop mode the robot does not report which phase is running', 'w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa'],
+  [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania'],
+  [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć'],
+  [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania'],
+  [['initial_area_exposure_unobserved'], 'the start of cleaning was not observed', 'nie zaobserwowano początku sprzątania'],
+  [['dock_activity_volume_unmeasured'], 'the dock used water that cannot be measured', 'stacja zużyła wodę, której nie da się zmierzyć'],
+  [['gap_not_bridged', 'area_gap', 'area_unavailable', 'active_time_gap', 'vacuum_unavailable', 'status_unavailable',
+    'duration_unavailable', 'distance_reset_or_anomaly', 'wet_exposure_unavailable', 'physical_area_unit_or_exposure_unavailable'],
+    "the robot's signals were unavailable for too long during cleaning", 'sygnały robota były zbyt długo niedostępne podczas sprzątania'],
+];
+
 const VWM_BASIS_LABEL = {
   fleet_posterior: 'Learned from calibrated robots of this model',
   owner_device: 'Based on owner-device estimates checked against empty-tank signals',
@@ -952,6 +966,9 @@ const VWM_TANK_REASON_LABEL = {
   calibration_sample_over_capacity: 'not learned: prediction exceeds one tank; check refills or use a measured cycle',
   calibration_sample_incomplete_cycle: 'not learned: signals were missing',
   calibration_sample_no_refill_since_empty: 'not learned: no refill since the last empty tank',
+  calibration_sample_sequential_estimate: 'not learned: a vacuum-then-mop run was estimated in this tank',
+  calibration_sample_setting_crossing: 'not learned: settings changed too often in this tank',
+  calibration_sample_partial_refill_possible: 'waiting: the tank may have been only partly refilled',
 };
 const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_unconfirmed: 'nietypowy, czeka na potwierdzenie przy nast\u0119pnym zbiorniku',
@@ -960,6 +977,9 @@ const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_over_capacity: 'nienauczony: prognoza przekracza jeden zbiornik; sprawdź dolania lub użyj zmierzonego cyklu',
   calibration_sample_incomplete_cycle: 'nienauczony: brakowa\u0142o sygna\u0142\u00F3w',
   calibration_sample_no_refill_since_empty: 'nienauczony: bez dolania od poprzedniego pustego zbiornika',
+  calibration_sample_sequential_estimate: 'nienauczony: w tym zbiorniku szacowano tryb „najpierw odkurzanie, potem mop”',
+  calibration_sample_setting_crossing: 'nienauczony: ustawienia zbyt często zmieniały się w tym zbiorniku',
+  calibration_sample_partial_refill_possible: 'czeka: zbiornik mógł być dolany tylko częściowo',
 };
 const VWM_EVENT = 'ha_vacuum_water_monitor_state_changed';
 
@@ -3460,6 +3480,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       evidence: device.evidence || null,
       accountingEvidence: tankState.last_accounting_evidence || ((customCalib.usage_ml_per_m2 || customCalib.wash_volume_ml) ? 'user_calibration' : device.accounting_evidence || null),
       lastAccountingInterruption: tankState.last_accounting_interruption || null,
+      sequentialEstimate: tankState.cycle_sequential_estimate === true,
       refillUnconfirmed: refillUnconfirmed && !tankState.accounting_incomplete,
       refillRevertable: Boolean(tankState.refill_revert && tankState.refill_revert.ts === tankState.last_reset_ts && tankState.refill_full_unconfirmed === true),
       lastUnmeasuredDockActivity: tankState.last_unmeasured_dock_activity || null,
@@ -4081,7 +4102,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
             ${extraRows}
           </div>
         </div>
-        ${this._buildBalanceUnknownNote(data)}`}
+        ${this._buildBalanceUnknownNote(data)}${this._buildSequentialEstimateNote(device, data)}`}
         ${noWaterTracking && data.charge !== null ? `<div class="details">${this._buildBatteryBar(data.charge)}</div>` : ''}
         ${dockHtml}
         <details class="water-details section-block"><summary>${this._waterText('Details')}</summary>${configMissingBanner}${sparseMatterHtml}${setupHtml}${accountingHtml}${diagnosticsHtml}</details>
@@ -4096,17 +4117,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const interruption = data.lastAccountingInterruption && typeof data.lastAccountingInterruption === 'object'
       && !(data.lastAccountingInterruption.resolved_ts > 0) ? data.lastAccountingInterruption : null;
     const reasons = Array.isArray(interruption?.reasons) ? interruption.reasons.map(String) : [];
-    const groups = [
-      [['sequential_phase_unobserved'], 'in a vacuum-then-mop mode the robot does not report which phase is running', 'w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa'],
-      [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania'],
-      [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć'],
-      [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania'],
-      [['initial_area_exposure_unobserved'], 'the start of cleaning was not observed', 'nie zaobserwowano początku sprzątania'],
-      [['dock_activity_volume_unmeasured'], 'the dock used water that cannot be measured', 'stacja zużyła wodę, której nie da się zmierzyć'],
-      [['gap_not_bridged', 'area_gap', 'area_unavailable', 'active_time_gap', 'vacuum_unavailable', 'status_unavailable',
-        'duration_unavailable', 'distance_reset_or_anomaly', 'wet_exposure_unavailable', 'physical_area_unit_or_exposure_unavailable'],
-        "the robot's signals were unavailable for too long during cleaning", 'sygnały robota były zbyt długo niedostępne podczas sprzątania'],
-    ];
+    const groups = VWM_INTERRUPTION_GROUPS;
     const first = reasons.find(code => groups.some(([codes]) => codes.includes(code)));
     const group = groups.find(([codes]) => codes.includes(first));
     const unconfirmed = !interruption && data.refillUnconfirmed;
@@ -4114,7 +4125,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ? (pl ? 'wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika' : 'a refill was detected, but nobody confirmed the tank is full')
       : group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
     const ts = Number(interruption?.ts);
-    const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._formatUi().dateTime(new Date(ts).toISOString()) : null;
+    const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._haDateTime(ts) : null;
     const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (since ? `Water level unknown since ${since}` : 'Water level unknown');
     const action = unconfirmed
       ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : 'If the tank is full now, press Refilled.')
@@ -4242,7 +4253,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const rows = [];
     const interruption = data.lastAccountingInterruption;
     if (interruption && typeof interruption === 'object') {
-      rows.push(['Last accounting interruption', interruption.ts > 0 ? this._formatReset(interruption.ts) : this._waterText('Time unavailable')]);
+      rows.push(['Last accounting interruption', this._haDateTime(interruption.ts) || this._waterText('Time unavailable')]);
       rows.push(['Interruption reason codes', Array.isArray(interruption.reasons) ? interruption.reasons.join(', ') : this._waterText('Reason unavailable')]);
       const sample = interruption.area_observation;
       if (sample && typeof sample === 'object') {
@@ -4254,7 +4265,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
         if (finite(sample.interval_seconds)) rows.push(['Observation interval', `${number(sample.interval_seconds)} s`]);
         if (typeof sample.version === 'string') rows.push(['VWM version at interruption', sample.version.slice(0, 32)]);
       }
-      if (interruption.resolved_ts > 0) rows.push(['Balance restored', `${this._formatReset(interruption.resolved_ts)} (${this._waterText(VWM_REFILL_SOURCE_LABEL[interruption.refill_source] || 'unknown')})`]);
+      if (interruption.resolved_ts > 0) {
+        const how = VWM_REFILL_SOURCE_LABEL[interruption.refill_source];
+        rows.push(['Balance restored', `${this._haDateTime(interruption.resolved_ts) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`]);
+      }
     }
     const actionLabels = {floor_mopping:'Recorded floor doses',mop_wash:'Recorded mop-wash doses',whole_cycle:'Recorded whole-cycle doses',real_sensor:'Recorded sensor doses'};
     for (const [action, amount] of Object.entries(data.cycleActionTotals || {})) {
@@ -4365,6 +4379,49 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _formatUi() { return createFormatUi.forHass(this._hass); }
 
+  // A moment in Home Assistant's own time zone (Settings → System → General),
+  // without seconds, also when the browser is elsewhere (5.16.1, #26).
+  _haDateTime(ts) {
+    const time = Number(ts);
+    if (!Number.isFinite(time) || time <= 0) return null;
+    const language = this._hass?.locale?.language || this._hass?.language || this._lang || 'en';
+    const options = {dateStyle: 'medium', timeStyle: 'short'};
+    const zone = this._hass?.config?.time_zone;
+    for (const extra of [zone ? {timeZone: zone} : null, {}]) {
+      if (!extra) continue;
+      try { return new Intl.DateTimeFormat(language, {...options, ...extra}).format(new Date(time)); } catch (_) {}
+    }
+    return null;
+  }
+
+  _interruptionWords(reasons) {
+    const pl = this._lang === 'pl';
+    const words = [];
+    for (const code of (Array.isArray(reasons) ? reasons.map(String) : [])) {
+      const group = VWM_INTERRUPTION_GROUPS.find(([codes]) => codes.includes(code));
+      const phrase = group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
+      if (!words.includes(phrase)) words.push(phrase);
+    }
+    return words.join('; ');
+  }
+
+  // Vacuum-then-mop without a reported phase (5.16.1, #26): the level is a
+  // labelled estimate with a wider band, never "unknown".
+  _buildSequentialEstimateNote(device, data) {
+    if (data.externalMode || !data.initialized || data.stateReason === 'accounting_incomplete') return '';
+    const report = this._healthFor(device);
+    const sequential = report?.estimate_method === 'sequential_phase_estimate'
+      || (report?.estimate_method == null && data.sequentialEstimate);
+    if (!sequential) return '';
+    const pl = this._lang === 'pl';
+    const value = Number(report?.uncertainty_percent);
+    const band = Number.isFinite(value) && value > 0 ? ` (±${this._formatUi().number(value, {maximumFractionDigits:0})}%)` : '';
+    const text = pl
+      ? `Tryb „najpierw odkurzanie, potem mop”: robot nie zgłasza, która faza trwa, więc cała sprzątnięta powierzchnia jest liczona jak mopowana — to szacunek${band}. Dokładniej policzy tryb jednoczesny (odkurzanie i mop razem).`
+      : `Vacuum-then-mop mode: the robot does not report which phase is running, so all cleaned floor is counted as mopped — an estimate${band}. The simultaneous mode (vacuum and mop together) is counted more closely.`;
+    return `<p class="sequential-estimate" role="note" data-sequential-estimate>${_esc(text)}</p>`;
+  }
+
   _humanDiagnosticCode(value) {
     const pl = this._lang === 'pl';
     const labels = {
@@ -4409,7 +4466,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       'Consumption profile': [pl ? 'Profil zużycia' : 'Consumption profile', pl ? 'Profil wybrany; identyfikator w szczegółach zgłoszenia' : 'Profile selected; identifier in reporting details'],
       'Accounting': [pl ? 'Bilans wody' : 'Water accounting', codes([data.accountingSource,data.stateReason,data.accountingEvidence])],
       'Tracked reservoir': [pl ? 'Śledzony zbiornik' : 'Tracked reservoir', `${data.trackedReservoir ? code(data.trackedReservoir) : text('Not specified')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
-      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', codes((data.lastAccountingInterruption?.reasons || [])) || code('unknown')],
+      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', this._interruptionWords(data.lastAccountingInterruption?.reasons) || (pl ? 'Przyczyna niedostępna' : 'Reason unavailable')],
       'Physical transfer balance': [pl ? 'Bilans przepływu wody' : 'Physical transfer balance', data.accountingV2?.status === 'known' ? text('Measured event stream') : code(data.accountingV2?.reason || 'unknown')],
       'Estimate basis': [text('Estimate basis'), text(VWM_BASIS_LABEL[data.estimateBasis] || 'Unknown')],
       'Estimate label': [text('Estimate label'), text(value)],

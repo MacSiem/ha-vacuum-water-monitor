@@ -991,25 +991,36 @@ def _tick_device_pass(
     # say which phase is running; the selected mode, pad and water setting
     # describe the plan, not the current phase. An explicit current-phase
     # status decides: a mopping status is positive evidence (counted at the
-    # usual rate), a sweeping status is dry. Without one the interval is
-    # unknown, never a silent 0 ml.
-    sequential_plan = bool(cleaning_mode and any(part in cleaning_mode.split("_") for part in ("then", "after")))
+    # usual rate), a sweeping status is dry. Without one (Ecovacs
+    # "mop_after_vacuum", Matter "Vacuum then Mop", Dreame "mopping after
+    # sweeping" without a phase) the interval is charged as a labelled
+    # estimate (5.16.1): every reported m2 or active minute at the robot's own
+    # rate, as if it were mopped. That errs toward using water sooner, so the
+    # balance stays known, and the tank carries a wider uncertainty and never
+    # teaches the calibration. A robot without any rate keeps the missing-rate
+    # path (the balance is unknown and the Repair asks for the rate).
+    sequential_plan = _is_sequential_plan(cleaning_mode)
     sequential_phase_unknown = False
+    sequential_vetoed = (_intensity_water_state(mop_intensity) is False
+                         or mop_mode in _MOP_DISABLED_MODES or "vacuum_only" in (mop_mode or ""))
     if (sequential_plan and _is_cleaning(vac_state, curr_status, cleaning_active)
             and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
             and mop_attached is not False and water_box_attached is not False):
         if curr_status in _MOP_PHASE_STATES and not tapovac:
             # Water off or a dry mop mode still vetoes the mopping status.
-            mop_active = not (_intensity_water_state(mop_intensity) is False
-                              or mop_mode in _MOP_DISABLED_MODES or "vacuum_only" in (mop_mode or ""))
+            mop_active = not sequential_vetoed
         elif curr_status in _DRY_PHASE_STATES:
             mop_active = False
         else:
-            sequential_phase_unknown = True
-    if sequential_phase_unknown:
-        state.update(accounting_incomplete=True, session_accounting_valid=False,
-                     session_exposure_complete=False, session_water_broken=True)
-        _record_accounting(state, "unknown", None, None, "sequential_phase_unobserved")
+            sequential_phase_unknown = not sequential_vetoed
+            mop_active = not sequential_vetoed
+    sequential_estimate = sequential_phase_unknown and not device.get("water_volume_sensor")
+    if sequential_estimate:
+        # The estimate is never a clean measurement: no forecast, sharing or
+        # learned profile is fed from it.
+        state.update(session_accounting_valid=False, session_exposure_complete=False)
+        if not state.get("cycle_sequential_estimate"):
+            state["cycle_sequential_estimate"] = True
     curr_duration_seconds = _duration_seconds(
         hass, device.get("duration_sensor")
     )
@@ -1576,6 +1587,10 @@ def _tick_device_pass(
             intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
             require_evidence=bool(device.get("mop_evidence_required")),
             attachment_is_evidence=device.get("mop_attachment_is_evidence") is not False)
+        if (state.get("last_floor_sequential_estimate") and _is_sequential_plan(floor_settings.get("cleaning_mode"))
+                and mop_attached is not False and water_box_attached is not False):
+            # The last interval of a vacuum-then-mop run keeps its labelled estimate.
+            mop_active = sequential_estimate = True
     calibration_values = {key: device.get(key) for key in _CALIBRATION_IDENTITY_KEYS}
     calibration_values["intensity_factor"] = device.get("intensity_factor")
     if consumption_context:
@@ -1853,8 +1868,8 @@ def _tick_device_pass(
             _record_accounting(state, "area", None, evidence, "initial_area_exposure_unobserved")
     if used_locked_value and state.get("session_start_ts"):
         state["session_exposure_complete"] = False
-    if sequential_phase_unknown and state.get("session_start_ts"):
-        state.update(session_accounting_valid=False, session_exposure_complete=False, session_water_broken=True)
+    if sequential_estimate and state.get("session_start_ts"):
+        state.update(session_accounting_valid=False, session_exposure_complete=False)
     split_volume = split_resolution = None
     split_sensor = device.get("water_volume_sensor")
     if split_sensor:
@@ -2498,6 +2513,10 @@ def _tick_device_pass(
             elif (state.get("accounting_incomplete") or
                   state.get("dreame_lock_unverified_reset") == (state.get("last_reset_ts") or 0)):
                 reason = "calibration_sample_incomplete_cycle"
+            elif state.get("cycle_sequential_estimate"):
+                # A vacuum-then-mop tank was charged by an assumption about the
+                # phase split; it must not rescale the learned calibration.
+                reason = "calibration_sample_sequential_estimate"
             elif (predicted_used is not None and _number(state.get("cycle_crossing_spread_ml"), 0)
                   > SETTING_CROSSING_CALIBRATION_FRACTION * predicted_used):
                 # Setting changes left too much of this tank between two rates;
@@ -2716,7 +2735,8 @@ def _tick_device_pass(
                      last_floor_rate_settings=deepcopy(rate_settings),
                      last_floor_usage_per_m2=usage_per_m2,
                      last_floor_split_identity=split_floor_identity,
-                     last_floor_intensity_factor=intensity_factor, last_floor_evidence=evidence)
+                     last_floor_intensity_factor=intensity_factor, last_floor_evidence=evidence,
+                     last_floor_sequential_estimate=sequential_estimate)
         if curr_area == state.get("session_start_area"):
             state["session_context"] = deepcopy(consumption_context)
             state["session_resolution"] = deepcopy(state.get("consumption_resolution"))
@@ -2988,7 +3008,24 @@ def _is_cleaning(
 
 def _recognized_mop_cleaning_mode(value: str | None) -> bool:
     return bool(value and re.fullmatch(
-        r"(?:auto_)?(?:vacuum_and_mop|vacuum_mop|sweep_and_mop|sweep_mop|sweeping_and_mopping|wet_mopping|mop|mop_only|mopping)(?:_(?:deep_clean|deep|standard|normal|eco|turbo))?", value))
+        r"(?:auto_)?(?:vacuum_and_mop|vacuum_mop|sweep_and_mop|sweep_mop|sweeping_and_mopping|wet_mopping|mop|mop_only|mopping)"
+        r"(?:_together)?(?:_(?:deep_clean|deep|standard|normal|eco|turbo))?", value))
+
+
+_SEQUENTIAL_GLUED = re.compile(
+    r"(?:vac|vacuum|vacuuming|sweep|sweeping|mop|mopping)(?:then|after|followedby)"
+    r"(?:vac|vacuum|vacuuming|sweep|sweeping|mop|mopping)")
+
+
+def _is_sequential_plan(cleaning_mode: Any) -> bool:
+    """A vacuum-then-mop plan: "vacuum_then_mop" (Matter), "mop_after_vacuum"
+    (Ecovacs, SmartThings), "mopping_after_sweeping" (Dreame), "sweep_then_mop"
+    (MIoT), "vac_followed_by_mop" and a camel-case value read as one word."""
+    if not isinstance(cleaning_mode, str) or not cleaning_mode:
+        return False
+    parts = cleaning_mode.split("_")
+    return bool(any(part in parts for part in ("then", "after", "followed"))
+                or _SEQUENTIAL_GLUED.search(cleaning_mode.replace("_", "")) and len(parts) == 1)
 
 
 def _is_mop_active(
@@ -3028,7 +3065,7 @@ def _is_mop_active(
     # A sequential plan does not identify the current vacuum/mop phase.
     # Manufacturer labels are not Matter mode tags; only recognized labels
     # can serve as positive evidence without another explicit water signal.
-    if cleaning_mode and any(part in cleaning_mode.split("_") for part in ("then", "after")):
+    if _is_sequential_plan(cleaning_mode):
         return False
     if _recognized_mop_cleaning_mode(cleaning_mode):
         return True

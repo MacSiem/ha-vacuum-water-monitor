@@ -1,7 +1,9 @@
 """5.16.0 (audit J5-1): a sequential plan ("vacuum then mop") is never a silent 0 ml.
 
-Without an explicit current-phase status the interval is unknown; a mopping
-status is positive evidence and is counted; a sweeping status is dry.
+5.16.1 (#26): without an explicit current-phase status the interval is a
+labelled estimate (every m2 at the robot's rate, wider band) and the balance
+stays known; a mopping status is positive evidence and is counted; a sweeping
+status is dry.
 """
 import unittest
 
@@ -38,19 +40,26 @@ def matter_rv50():
 
 
 class SequentialPhaseTests(unittest.TestCase):
-    def test_sequential_plan_without_a_phase_signal_is_unknown(self):
+    def test_sequential_plan_without_a_phase_signal_is_a_labelled_estimate(self):
         for mode in ("mopping_after_sweeping", "vacuum_then_mop"):
             with self.subTest(mode=mode):
                 dev, state = roborock_like(mode, ["cleaning"] * 4)
-                self.assertTrue(state["accounting_incomplete"])
-                self.assertIn("sequential_phase_unobserved", state["last_accounting_interruption"]["reasons"])
-                self.assertIsNone(sc.estimate_water_state(dev, state, {})["remaining_ml"])
+                self.assertFalse(state.get("accounting_incomplete"))
+                self.assertNotIn("last_accounting_interruption", state)
+                # 30 m2 at the model's 6 ml/m2, as if every m2 was mopped.
+                self.assertAlmostEqual(state["used_ml"], 180, places=1)
+                self.assertTrue(state["cycle_sequential_estimate"])
+                estimate = sc.estimate_water_state(dev, state, {})
+                self.assertEqual(estimate["remaining_ml"], 3820)
+                self.assertEqual(estimate["estimate_method"], "sequential_phase_estimate")
+                self.assertGreaterEqual(estimate["uncertainty_percent"], 75)
 
     def test_explicit_mopping_status_is_counted_and_sweeping_is_dry(self):
         dev, state = roborock_like("mopping_after_sweeping", ["sweeping", "sweeping", "mopping", "mopping"])
         # Only the two mopping minutes count: 20 m2 at the model's 6 ml/m2.
         self.assertAlmostEqual(state["used_ml"], 120, places=1)
         self.assertFalse(state.get("accounting_incomplete"))
+        self.assertFalse(state.get("cycle_sequential_estimate"))
         self.assertEqual(sc.estimate_water_state(dev, state, {})["remaining_ml"], 3880)
 
     def test_sweeping_phase_alone_stays_known_and_dry(self):
@@ -64,16 +73,19 @@ class SequentialPhaseTests(unittest.TestCase):
         self.assertAlmostEqual(state["used_ml"], 180, places=1)
         self.assertFalse(state.get("accounting_incomplete"))
 
-    def test_tapo_matter_vacuum_then_mop_is_unknown_not_full(self):
+    def test_tapo_matter_vacuum_then_mop_is_a_time_estimate_not_full(self):
         device, eff = matter_rv50()
         state, _ = tick.tick_device(_Hass({
             "vacuum.robot": _S("cleaning"), "sensor.status": _S("running"), "select.mode": _S("Vacuum then Mop"),
         }), eff, {"initialized": True, "used_ml": 0, "last_tick_ts": 1000000,
                   "last_status": "running", "last_reset_ts": 900000}, now_ts=1060000)
-        self.assertEqual(state["used_ml"], 0)
-        self.assertTrue(state["accounting_incomplete"])
-        self.assertIn("sequential_phase_unobserved", state["last_accounting_interruption"]["reasons"])
-        self.assertIsNone(sc.estimate_water_state(device, state, {})["remaining_ml"])
+        # One active minute at the labelled time estimate (7 ml/m2 x 1.2 m2/min).
+        self.assertAlmostEqual(state["used_ml"], 8.4, places=1)
+        self.assertFalse(state.get("accounting_incomplete"))
+        estimate = sc.estimate_water_state(device, state, {})
+        self.assertIsNotNone(estimate["remaining_ml"])
+        self.assertEqual(estimate["estimate_method"], "sequential_phase_estimate")
+        self.assertGreaterEqual(estimate["uncertainty_percent"], 75)
 
 
 if __name__ == "__main__":

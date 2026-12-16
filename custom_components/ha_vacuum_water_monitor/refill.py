@@ -47,7 +47,7 @@ REVERT_FIELDS = (
     "used_ml", "cycle_action_totals", "accounting_incomplete", "refill_full_unconfirmed",
     "missing_usage_rate_reason", "initialized", "last_reset_ts", "last_reset_iso", "last_reset_source",
     "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml",
-    "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
+    "cycle_sequential_estimate", "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
     "last_accounting_interruption",
 )
 
@@ -176,6 +176,7 @@ def apply_refill(
         cycle_full_confirmed=full_confirmed,
         cycle_unobserved_refill_possible=False,
         cycle_crossing_spread_ml=0,
+        cycle_sequential_estimate=False,
         cycle_full_confirmation_source=full_reason if full_confirmed else None,
         water_empty_active=acknowledged,
         water_empty_acknowledged=acknowledged,

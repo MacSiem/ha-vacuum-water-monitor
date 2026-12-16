@@ -226,6 +226,7 @@ def robot_health(
         "model_capacity_ml": model_capacity_ml,
         "estimate_basis": estimate.get("estimate_basis"),
         "uncertainty_percent": estimate.get("uncertainty_percent"),
+        "estimate_method": estimate.get("estimate_method"),
         "calibration_samples": samples,
         "calibration_factor": estimate.get("calibration_factor"),
         "can_calibrate": can_calibrate,
