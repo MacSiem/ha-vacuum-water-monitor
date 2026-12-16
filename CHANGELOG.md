@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.16.1 (Unreleased)
+
+Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept.
+
+### Fixed
+- **Vacuum-then-mop keeps a known water level (#26).** In a sequential mode (Ecovacs "mop after vacuum", Matter "Vacuum then Mop", Dreame "mopping after sweeping", Xiaomi "sweep then mop", SmartThings "mop after vacuum") whose robot does not report the running phase, 5.16.0 made the level unknown after every run and raised the Repair "Is the clean-water tank full now?" each time. Now such a run is counted as a labelled estimate: every cleaned m² (or, without an area counter, every active minute) at the robot's mopping rate, plus mop washes, with a wider tolerance (±75 %) until the next full refill. This errs towards more water used, so warnings come early rather than late. The card says "Vacuum-then-mop mode: … an estimate (±75 %)"; the simultaneous mode is counted more closely. Robots that report the phase (a "mopping" or "sweeping" status) are counted as before, and a water-volume sensor always wins. Such a tank never changes the learned calibration and its runs are not used to learn a rate. The level still becomes unknown, with the Repair, when data is really missing: no rate at all, a signal gap that could not be bridged, or a counter reset.
+- A Repair "Water count paused" that 5.16.0 opened stays until you confirm the tank is full (the water of that run was really not counted); after that it does not come back for vacuum-then-mop runs.
+- The Repair no longer shows a raw "Source: unknown" or an ISO time with microseconds. It reads "Recorded on 16 Dec 2026, 14:15 (signal: cleaned-area counter)." in Home Assistant's time zone, and leaves the signal out when it is not known. The card's unknown-balance note and Diagnostics (Last accounting interruption, Balance restored) also use Home Assistant's time zone instead of the browser's, and the interruption reasons are worded instead of codes.
+- SmartThings "vacuum and mop together" is now counted as mopping; before it was charged 0 ml.
+- Polish service description: "przycisk Dolano w karcie" instead of the English button name.
+
+### Added
+- **Italian translation** of the integration: setup, options, Repairs, entity names, services and the water notifications (Italiano). Other Home Assistant languages keep English. The card stays in English and Polish; its button names are quoted in English in the Italian texts.
+
 ## 5.16.0 (2026-12-16)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
