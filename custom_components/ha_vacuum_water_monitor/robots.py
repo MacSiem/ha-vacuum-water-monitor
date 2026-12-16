@@ -247,6 +247,7 @@ def build_reports(hass: HomeAssistant, stored: dict[str, Any], discovered: list[
             duplicate_of_name=(by_entity.get(duplicate_of) or {}).get("name") if duplicate_of else None,
             mop_attribute_present=mop_attribute_present,
             missing_refill_entities=missing_refill_entities(hass, settings, entity),
+            duplicate_of_adapter=(by_entity.get(duplicate_of) or {}).get("integration_adapter") if duplicate_of else None,
         )
         if external is not None:
             report.update(can_calibrate=False, refill_method="external_counter", auto_refill=False,
@@ -321,7 +322,8 @@ async def async_sync_issues(hass: HomeAssistant) -> None:
                 "entity": str(params.get("entity") or ""),
             }
             data = {"vacuum_entity": entity, "check": check["id"], "target": params.get("target"),
-                    "reason": params.get("reason"), "source": params.get("source"), "occurred_at": params.get("occurred_at")}
+                    "reason": params.get("reason"), "source": params.get("source"), "occurred_at": params.get("occurred_at"),
+                    "variant": params.get("variant")}
             wanted[issue_id(check["id"], entity)] = (check["id"], check["severity"], tuple(sorted(placeholders.items())),
                                                      tuple(sorted((k, v) for k, v in data.items() if v is not None)))
     registry = ir.async_get(hass)
@@ -335,7 +337,8 @@ async def async_sync_issues(hass: HomeAssistant) -> None:
             is_fixable=check_id in _FIXABLE,
             is_persistent=False,
             severity=ir.IssueSeverity.ERROR if severity == "error" else ir.IssueSeverity.WARNING,
-            translation_key=check_id,
+            # A Tapo + Matter pair is linked, not hidden: its own wording (audit T3).
+            translation_key=f"{check_id}_tapo" if dict(data).get("variant") == "tapo" else check_id,
             translation_placeholders=dict(placeholders),
             data=dict(data),
         )

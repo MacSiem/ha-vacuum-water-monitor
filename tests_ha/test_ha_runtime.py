@@ -722,7 +722,8 @@ async def test_repair_keeps_interruption_reason_on_disk(hass: HomeAssistant, has
     flow = ConfirmFullFlow({"vacuum_entity": VACUUM, "check": "accounting_paused"})
     flow.hass = hass
     form = await flow.async_step_confirm()
-    assert form["description_placeholders"]["reason"] == "accounting_context_changed"
+    assert form["description_placeholders"]["reason"] == (
+        "a cleaning setting or signal changed mid-run in a way that could not be counted")
     result = await flow.async_step_confirm({})
     assert result["type"] == "create_entry"
     stored = hass_storage[DOMAIN]["data"]["tank_states"][VACUUM]

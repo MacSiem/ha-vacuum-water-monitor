@@ -31,6 +31,11 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Removing and re-adding the robot's integration keeps history, calibration and settings: the new entry with the same robot identity takes over the old one when the old entry no longer exists.
 - Renaming the entity ID of a bound lid sensor, refill button or manually assigned signal updates the assignment, so refill detection keeps working. A bound refill sensor or button that no longer exists raises a Repair and a setup step: "The refill sensor or button does not exist — choose it again in Settings → Refilling"; a manual signal bound to a missing entity says "entity does not exist — choose again".
 
+**Repairs in the card's words**
+- The "water count paused" Repair names the reasons in words, the same as the card ("the cleaned-area counter jumped or restarted during cleaning"), instead of reason codes.
+- Polish Repairs point to **Przypisanie sygnałów**, as the card calls it.
+- A Matter copy of a Tapo robot is offered as **Link** / **Połącz** in Repairs too, as on the card, instead of "hide the copy".
+
 **Refill-reminder blueprint**
 - No second reminder after the sensor was unavailable or unknown (restart, reload, a briefly unknown balance); a reminder when the tank becomes empty, also when it was already below the threshold; several robots in one automation; Polish descriptions.
 

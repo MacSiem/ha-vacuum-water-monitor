@@ -81,7 +81,7 @@
         "step": {
           "confirm": {
             "title": "Is the clean-water tank of {name} full now?",
-            "description": "The tank balance became incomplete while water could have been used. Recorded reason codes: {reason}. A missing signal or a change in accounting settings can cause this; it does not establish that another application controlled the robot. Fill the tank and select Submit only when it is full. Learned calibration is kept, and the recorded interruption remains available in the card Diagnostics after this repair. Source: {source}; recorded at {occurred_at}."
+            "description": "The tank balance became incomplete while water could have been used. Why: {reason}. A missing signal or a change in accounting settings can cause this; it does not establish that another application controlled the robot. Fill the tank and select Submit only when it is full. Learned calibration is kept, and the recorded interruption remains available in the card Diagnostics after this repair. Source: {source}; recorded at {occurred_at}."
           }
         },
         "abort": {
@@ -132,6 +132,24 @@
             "description": "{name} is connected through Matter and looks like the same robot as {target_name}. Hiding the copy keeps one water count per robot. You can undo this in the card.",
             "menu_options": {
               "hide": "Same robot: hide the copy",
+              "distinct": "Another robot: keep both"
+            }
+          }
+        },
+        "abort": {
+          "robot_missing": "This robot is no longer available in Home Assistant."
+        }
+      }
+    },
+    "possible_duplicate_tapo": {
+      "title": "{name} may be the same robot as {target_name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Is {name} the same robot as {target_name}?",
+            "description": "{name} (Matter) looks like the same robot as {target_name}. Link them: the card will use the data from Tapo and the program selected in Matter. You can unlink them in the card.",
+            "menu_options": {
+              "hide": "Same robot: link",
               "distinct": "Another robot: keep both"
             }
           }

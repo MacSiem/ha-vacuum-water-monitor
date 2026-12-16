@@ -81,7 +81,7 @@
         "step": {
           "confirm": {
             "title": "Czy zbiornik czystej wody robota {name} jest teraz pełny?",
-            "description": "Bilans zbiornika stał się niepełny w czasie, gdy mogła być zużywana woda. Zapisane kody przyczyn: {reason}. Może to wynikać z braku sygnału lub zmiany ustawień naliczania; nie dowodzi sterowania robotem przez inną aplikację. Napełnij zbiornik i wybierz Prześlij tylko wtedy, gdy jest pełny. Kalibracja zostaje zachowana, a zapis przerwania pozostaje dostępny w Diagnostyce karty po tej naprawie. Źródło: {source}; zapisano {occurred_at}."
+            "description": "Bilans zbiornika stał się niepełny w czasie, gdy mogła być zużywana woda. Przyczyna: {reason}. Może to wynikać z braku sygnału lub zmiany ustawień naliczania; nie dowodzi sterowania robotem przez inną aplikację. Napełnij zbiornik i wybierz Prześlij tylko wtedy, gdy jest pełny. Kalibracja zostaje zachowana, a zapis przerwania pozostaje dostępny w Diagnostyce karty po tej naprawie. Źródło: {source}; zapisano {occurred_at}."
           }
         },
         "abort": {
@@ -141,9 +141,27 @@
         }
       }
     },
+    "possible_duplicate_tapo": {
+      "title": "{name} może być tym samym robotem co {target_name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Czy {name} to ten sam robot co {target_name}?",
+            "description": "{name} (Matter) wygląda na tego samego robota co {target_name}. Połącz je: karta wykorzysta dane z Tapo i wybrany program z Matter. Możesz je rozłączyć w karcie.",
+            "menu_options": {
+              "hide": "Ten sam robot: połącz",
+              "distinct": "Inny robot: zostaw oba"
+            }
+          }
+        },
+        "abort": {
+          "robot_missing": "Tego robota nie ma już w Home Assistant."
+        }
+      }
+    },
     "mop_signal_unbound": {
       "title": "{name}: brak sygnału, kiedy robot mopuje",
-      "description": "Integracja robota {name} nie mówi, kiedy robot mopuje (mop założony, tryb mopowania albo poziom wody), więc nie da się jeszcze oszacować zużycia wody. Otwórz kartę Vacuum Water Monitor, przejdź do Ustawienia > Mapowanie sygnałów i wybierz encję, która pokazuje mopowanie."
+      "description": "Integracja robota {name} nie mówi, kiedy robot mopuje (mop założony, tryb mopowania albo poziom wody), więc nie da się jeszcze oszacować zużycia wody. Otwórz kartę Vacuum Water Monitor, przejdź do Ustawienia > Przypisanie sygnałów i wybierz encję, która pokazuje mopowanie."
     },
     "panel_path_taken": {
       "title": "Panel Vacuum Water Monitor nie został dodany do menu bocznego",

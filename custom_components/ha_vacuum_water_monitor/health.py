@@ -132,6 +132,7 @@ def robot_health(
     mop_attribute_present: bool = False,
     now_ts: int | None = None,
     missing_refill_entities: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
+    duplicate_of_adapter: str | None = None,
 ) -> dict[str, Any]:
     """Build one robot's report; ``checks`` is ordered most important first."""
     device = device if isinstance(device, dict) else {}
@@ -157,8 +158,9 @@ def robot_health(
         add("refill_entity_missing", "warning", None, kind=kind, entity=entity)
 
     if duplicate_of:
+        extra = {"variant": "tapo"} if duplicate_of_adapter == "tapo_rv30" else {}
         add("possible_duplicate", "warning", FIX_RESOLVE_DUPLICATE, target=duplicate_of,
-            target_name=duplicate_of_name or duplicate_of)
+            target_name=duplicate_of_name or duplicate_of, **extra)
     reason = estimate.get("state_reason")
     rate_reason = tank_state.get("missing_usage_rate_reason") or tank_state.get("last_accounting_reason")
     missing_rate = reason == "accounting_incomplete" and rate_reason in {

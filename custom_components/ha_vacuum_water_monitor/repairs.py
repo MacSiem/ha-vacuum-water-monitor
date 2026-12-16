@@ -16,6 +16,42 @@ from .robots import async_mark_refilled, async_reports, async_set_link, async_se
 
 DEFAULT_CAPACITY_ML = 3000
 
+# Interruption reason codes in words, grouped like the card's unknown-balance
+# note (audit J2/J4 T1): the Repair never shows bare codes.
+REASON_GROUPS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("sequential_phase_unobserved",),
+     "in a vacuum-then-mop mode the robot does not report which phase is running",
+     "w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa"),
+    (("observed_setting_unavailable",), "a cleaning setting had no reading during cleaning",
+     "ustawienie sprzątania nie miało odczytu podczas sprzątania"),
+    (("accounting_context_changed",), "a cleaning setting or signal changed mid-run in a way that could not be counted",
+     "w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć"),
+    (("area_reset", "area_anomaly"), "the cleaned-area counter jumped or restarted during cleaning",
+     "licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania"),
+    (("initial_area_exposure_unobserved",), "the start of cleaning was not observed",
+     "nie zaobserwowano początku sprzątania"),
+    (("dock_activity_volume_unmeasured",), "the dock used water that cannot be measured",
+     "stacja zużyła wodę, której nie da się zmierzyć"),
+    (("gap_not_bridged", "area_gap", "area_unavailable", "active_time_gap", "vacuum_unavailable", "status_unavailable",
+      "duration_unavailable", "distance_reset_or_anomaly", "wet_exposure_unavailable",
+      "physical_area_unit_or_exposure_unavailable"),
+     "the robot's signals were unavailable for too long during cleaning",
+     "sygnały robota były zbyt długo niedostępne podczas sprzątania"),
+)
+_REASON_UNKNOWN = ("part of the water use could not be counted", "części zużycia wody nie dało się policzyć")
+
+
+def worded_reasons(detail: Any, language: str | None) -> str:
+    """Recorded reason codes as one readable sentence part, in Polish or English."""
+    index = 2 if str(language or "").lower().startswith("pl") else 1
+    phrases: list[str] = []
+    for code in (part.strip() for part in str(detail or "").split(",")):
+        group = next((g for g in REASON_GROUPS if code in g[0]), None)
+        phrase = group[index] if group else _REASON_UNKNOWN[index - 1]
+        if phrase not in phrases:
+            phrases.append(phrase)
+    return "; ".join(phrases) or _REASON_UNKNOWN[index - 1]
+
 
 class _RobotFlow(RepairsFlow):
     """Base: the issue's data names the robot and the check."""
@@ -41,7 +77,7 @@ class _RobotFlow(RepairsFlow):
         except (ValueError, TypeError, OverflowError, OSError):
             when = "unknown"
         return {
-            "reason": str(params.get("reason") or "reason_unavailable"),
+            "reason": worded_reasons(params.get("reason"), self.hass.config.language),
             "source": str(params.get("source") or "unknown"),
             "occurred_at": when,
             "name": str(report.get("name") or self._vacuum),

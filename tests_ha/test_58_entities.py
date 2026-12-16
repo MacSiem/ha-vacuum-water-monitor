@@ -559,7 +559,9 @@ async def test_repairs_health_share_first_interruption_source_and_time(hass, has
     flow = await repairs.async_create_fix_flow(hass, issue.issue_id, issue.data)
     flow.hass = hass
     placeholders = (await flow.async_step_init())["description_placeholders"]
-    assert placeholders["reason"] == "accounting_context_changed" and placeholders["source"] == "area"
+    # The Repair words the recorded code like the card does (audit J2/J4 T1).
+    assert placeholders["reason"] == ("a cleaning setting or signal changed mid-run in a way that could not be "
+                                      "counted") and placeholders["source"] == "area"
     assert placeholders["occurred_at"].startswith("2026-")
     assert (await _tank(storage))["last_accounting_interruption"] == incident
 
