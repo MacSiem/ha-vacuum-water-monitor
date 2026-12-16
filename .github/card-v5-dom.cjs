@@ -400,7 +400,7 @@ test('an unconfirmed dock refill asks at the top; "always full" only for people 
  assert.equal(card.shadowRoot.querySelector('[data-refill-confirm]'),null,'no prompt without an unconfirmed refill');
  dom.window.close();
 });
-test('an unknown model asks for the tank size at the top and labels its generic estimate, PL and EN',()=>{
+test('an unknown model asks for the tank size at the top and labels its generic estimate, PL and EN',async()=>{
  for(const [lang,title,label] of [['pl','Podaj pojemność zbiornika','Ogólny szacunek dla nieznanego modelu — kalibruje się po „Zbiornik jest teraz pusty”'],['en','Enter the tank size','Generic estimate for an unknown model — calibrates after “The tank is empty now”']]) {
   for(const settings of [true,false]) {
    const {dom,card,device,data}=fixture(lang);
@@ -411,7 +411,15 @@ test('an unknown model asks for the tank size at the top and labels its generic 
    const box=card.shadowRoot.querySelector('[data-capacity-prompt]');
    assert.ok(box&&box.textContent.includes(title),`${lang} capacity prompt`);
    const save=box.querySelector('[data-setup="save-capacity"]');
-   if(settings) assert.ok(save&&box.querySelector('input[type="number"]'),'field and save for settings access');
+   if(settings) {
+    assert.ok(save&&box.querySelector('input[type="number"]'),'field and save for settings access');
+    const calls=[];card._hass.callWS=async msg=>{calls.push(msg);return {};};
+    card._refreshHealth=async()=>{};card._render=()=>{};
+    card._attachListeners([device],device);
+    box.querySelector('input[type="number"]').value='4000';
+    save.click();await new Promise(r=>setTimeout(r,0));
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),{type:'ha_vacuum_water_monitor/set_device_options',vacuum_entity:'vacuum.demo',options:{capacity_ml:4000}},'the prompt saves the typed size');
+   }
    else assert.equal(save,null,'household sees no field');
    dom.window.close();
   }

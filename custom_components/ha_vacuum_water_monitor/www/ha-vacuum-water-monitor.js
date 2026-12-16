@@ -3824,7 +3824,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const hint = pl ? 'Baza modeli nie zna zbiornika tego robota, więc pozostała woda jest nieznana. Wpisz użyteczną pojemność zbiornika czystej wody (ml).'
       : 'The model database does not know this robot’s tank, so the remaining water is unknown. Enter the usable clean-water tank size (ml).';
     const form = allowed
-      ? `<div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${pl ? 'Pojemność' : 'Tank size'} <input type="number" min="100" max="10000" step="50" inputmode="numeric" aria-label="${_esc(title)}"> ml</label><button type="button" class="vwm-act" data-setup="save-capacity" data-vacuum="${vacuum}">${pl ? 'Zapisz' : 'Save'}</button></div>`
+      ? `<div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${pl ? 'Pojemność' : 'Tank size'} <input type="number" min="100" max="10000" step="50" inputmode="numeric" aria-label="${_esc(title)}"> ml</label><button type="button" class="vwm-act refill-btn" data-setup="save-capacity" data-vacuum="${vacuum}">${pl ? 'Zapisz' : 'Save'}</button></div>`
       : `<p>${pl ? 'Pojemność może wpisać osoba z uprawnieniem do ustawień.' : 'Someone allowed to change settings can enter the size.'}</p>`;
     return `<section class="refill-confirm section-block" role="status" data-capacity-prompt><b>${_esc(title)}</b><p>${_esc(hint)}</p>${form}</section>`;
   }
@@ -6630,7 +6630,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
 .card .refill-confirm p { margin:6px 0 10px; }
-.card .vwm-capacity-field { display:flex; align-items:center; gap:8px; flex:1 1 12rem; }
+.card .vwm-capacity-field { display:flex; align-items:center; gap:8px; flex:0 1 auto; }
 .card .vwm-capacity-field input { min-height:44px; width:8rem; padding:6px 8px; font:inherit; }
 .notification-form fieldset { border:1px solid var(--bento-border,#cbd5e1); border-radius:10px; margin:10px 0; padding:8px 12px; }
 .notification-form .vwm-check { display:flex; align-items:center; gap:10px; min-height:44px; overflow-wrap:break-word; }
