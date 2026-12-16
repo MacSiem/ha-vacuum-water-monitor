@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.16.0 (Unreleased)
+## 5.16.0 (2026-12-16)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept, and the card switches to the new version by itself.
 
