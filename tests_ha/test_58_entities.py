@@ -561,8 +561,10 @@ async def test_repairs_health_share_first_interruption_source_and_time(hass, has
     placeholders = (await flow.async_step_init())["description_placeholders"]
     # The Repair words the recorded code like the card does (audit J2/J4 T1).
     assert placeholders["reason"] == ("a cleaning setting or signal changed mid-run in a way that could not be "
-                                      "counted") and placeholders["source"] == "area"
-    assert placeholders["occurred_at"].startswith("2026-")
+                                      "counted") and placeholders["source"] == "cleaned-area counter"
+    # 5.16.1 (#26): local time in words, no ISO stamp or microseconds.
+    assert "2026" in placeholders["occurred_at"] and "T" not in placeholders["occurred_at"]
+    assert placeholders["recorded"] == f"Recorded on {placeholders['occurred_at']} (signal: cleaned-area counter)."
     assert (await _tank(storage))["last_accounting_interruption"] == incident
 
 

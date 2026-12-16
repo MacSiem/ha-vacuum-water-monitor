@@ -12,45 +12,10 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .device_options import CAPACITY_MAX_ML, CAPACITY_MIN_ML, CAPACITY_STEP_ML
+from .repair_text import local_time, recorded_sentence, source_name, worded_reasons
 from .robots import async_mark_refilled, async_reports, async_set_link, async_set_options
 
 DEFAULT_CAPACITY_ML = 3000
-
-# Interruption reason codes in words, grouped like the card's unknown-balance
-# note (audit J2/J4 T1): the Repair never shows bare codes.
-REASON_GROUPS: tuple[tuple[tuple[str, ...], str, str], ...] = (
-    (("sequential_phase_unobserved",),
-     "in a vacuum-then-mop mode the robot does not report which phase is running",
-     "w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa"),
-    (("observed_setting_unavailable",), "a cleaning setting had no reading during cleaning",
-     "ustawienie sprzątania nie miało odczytu podczas sprzątania"),
-    (("accounting_context_changed",), "a cleaning setting or signal changed mid-run in a way that could not be counted",
-     "w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć"),
-    (("area_reset", "area_anomaly"), "the cleaned-area counter jumped or restarted during cleaning",
-     "licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania"),
-    (("initial_area_exposure_unobserved",), "the start of cleaning was not observed",
-     "nie zaobserwowano początku sprzątania"),
-    (("dock_activity_volume_unmeasured",), "the dock used water that cannot be measured",
-     "stacja zużyła wodę, której nie da się zmierzyć"),
-    (("gap_not_bridged", "area_gap", "area_unavailable", "active_time_gap", "vacuum_unavailable", "status_unavailable",
-      "duration_unavailable", "distance_reset_or_anomaly", "wet_exposure_unavailable",
-      "physical_area_unit_or_exposure_unavailable"),
-     "the robot's signals were unavailable for too long during cleaning",
-     "sygnały robota były zbyt długo niedostępne podczas sprzątania"),
-)
-_REASON_UNKNOWN = ("part of the water use could not be counted", "części zużycia wody nie dało się policzyć")
-
-
-def worded_reasons(detail: Any, language: str | None) -> str:
-    """Recorded reason codes as one readable sentence part, in Polish or English."""
-    index = 2 if str(language or "").lower().startswith("pl") else 1
-    phrases: list[str] = []
-    for code in (part.strip() for part in str(detail or "").split(",")):
-        group = next((g for g in REASON_GROUPS if code in g[0]), None)
-        phrase = group[index] if group else _REASON_UNKNOWN[index - 1]
-        if phrase not in phrases:
-            phrases.append(phrase)
-    return "; ".join(phrases) or _REASON_UNKNOWN[index - 1]
 
 
 class _RobotFlow(RepairsFlow):
@@ -70,16 +35,13 @@ class _RobotFlow(RepairsFlow):
         report = await self._report() or {}
         pause = next((c for c in report.get("checks", []) if c.get("id") == "accounting_paused"), {})
         params = pause.get("params", {})
-        stamp = params.get("occurred_at")
-        from datetime import datetime, timezone
-        try:
-            when = datetime.fromtimestamp(float(stamp) / 1000, timezone.utc).isoformat() if stamp else "unknown"
-        except (ValueError, TypeError, OverflowError, OSError):
-            when = "unknown"
+        language = self.hass.config.language
+        time_zone = getattr(self.hass.config, "time_zone", None)
         return {
-            "reason": worded_reasons(params.get("reason"), self.hass.config.language),
-            "source": str(params.get("source") or "unknown"),
-            "occurred_at": when,
+            "reason": worded_reasons(params.get("reason"), language),
+            "source": source_name(params.get("source"), language),
+            "occurred_at": local_time(params.get("occurred_at"), time_zone, language),
+            "recorded": recorded_sentence(params.get("occurred_at"), params.get("source"), time_zone, language),
             "name": str(report.get("name") or self._vacuum),
             "target_name": str(self._data.get("target") or ""),
             "model_capacity": str(int(report["model_capacity_ml"])) if report.get("model_capacity_ml") else "",

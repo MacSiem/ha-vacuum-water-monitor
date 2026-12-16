@@ -42,11 +42,20 @@ TEXT = {
         "unknown": ("Poziom wody nieznany: {name}", "{name}: pozostała ilość wody jest nieznana. Otwórz kartę wody i potwierdź zbiornik."),
         "test": ("Vacuum Water Monitor: test", "Powiadomienie testowe. Tak będą wyglądać przypomnienia o wodzie dla robotów."),
     },
+    "it": {
+        "warning": ("Rabbocca presto l'acqua: {name}", "{name}: restano circa {range} di acqua pulita. Rabbocca presto il serbatoio."),
+        "critical": ("Rabbocca subito l'acqua: {name}", "{name}: restano solo circa {range} di acqua pulita. Rabbocca il serbatoio prima del prossimo lavaggio."),
+        "empty": ("Serbatoio dell'acqua vuoto: {name}", "{name}: il serbatoio dell'acqua pulita è vuoto. Riempilo e premi Refilled."),
+        "unknown": ("Livello dell'acqua sconosciuto: {name}", "{name}: l'acqua rimasta è sconosciuta. Apri la scheda dell'acqua e conferma il serbatoio."),
+        "test": ("Vacuum Water Monitor: test", "Notifica di prova. I promemoria sull'acqua dei tuoi robot avranno questo aspetto."),
+    },
 }
 
 
 def _lang(hass: HomeAssistant) -> str:
-    return "pl" if str(getattr(hass.config, "language", "") or "").lower().startswith("pl") else "en"
+    """pl and it have their own texts; every other language reads English."""
+    code = str(getattr(hass.config, "language", "") or "").lower()
+    return next((lang for lang in ("pl", "it") if code.startswith(lang)), "en")
 
 
 def notification_id(vacuum_entity: str) -> str:
@@ -55,7 +64,7 @@ def notification_id(vacuum_entity: str) -> str:
 
 def _litres(value: float, lang: str) -> str:
     text = f"{max(0.0, value) / 1000:.2f}"
-    return text.replace(".", ",") if lang == "pl" else text
+    return text.replace(".", ",") if lang in {"pl", "it"} else text
 
 
 def water_range_text(estimate: dict[str, Any], lang: str) -> str:

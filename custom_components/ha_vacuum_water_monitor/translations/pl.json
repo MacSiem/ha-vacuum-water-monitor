@@ -32,7 +32,7 @@
   "services": {
     "mark_refilled": {
       "name": "Oznacz zbiornik jako dolany",
-      "description": "Oznacza śledzony zbiornik czystej wody wybranych odkurzaczy jako pełny, tak jak przycisk Refilled w karcie. Do użycia w automatyzacji, skrypcie lub przycisku na pulpicie."
+      "description": "Oznacza śledzony zbiornik czystej wody wybranych odkurzaczy jako pełny, tak jak przycisk Dolano w karcie. Do użycia w automatyzacji, skrypcie lub przycisku na pulpicie."
     }
   },
   "entity": {
@@ -81,7 +81,7 @@
         "step": {
           "confirm": {
             "title": "Czy zbiornik czystej wody robota {name} jest teraz pełny?",
-            "description": "Bilans zbiornika stał się niepełny w czasie, gdy mogła być zużywana woda. Przyczyna: {reason}. Może to wynikać z braku sygnału lub zmiany ustawień naliczania; nie dowodzi sterowania robotem przez inną aplikację. Napełnij zbiornik i wybierz Prześlij tylko wtedy, gdy jest pełny. Kalibracja zostaje zachowana, a zapis przerwania pozostaje dostępny w Diagnostyce karty po tej naprawie. Źródło: {source}; zapisano {occurred_at}."
+            "description": "Bilans zbiornika stał się niepełny w czasie, gdy mogła być zużywana woda. Przyczyna: {reason}. Może to wynikać z braku sygnału lub zmiany ustawień naliczania; nie dowodzi sterowania robotem przez inną aplikację. Napełnij zbiornik i wybierz Prześlij tylko wtedy, gdy jest pełny. Kalibracja zostaje zachowana, a zapis przerwania pozostaje dostępny w Diagnostyce karty po tej naprawie. {recorded}"
           }
         },
         "abort": {

@@ -1,0 +1,179 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vacuum Water Monitor",
+        "description": "Registra l'integrazione Vacuum Water Monitor. Il conteggio dell'acqua del serbatoio avviene sul server e la scheda Lovelace inclusa viene caricata automaticamente.",
+        "data": {
+          "warning_threshold": "Soglia di avviso per acqua scarsa",
+          "critical_threshold": "Soglia critica dell'acqua"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "È consentita una sola istanza di questa integrazione."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni di Vacuum Water Monitor",
+        "description": "Imposta le soglie predefinite per l'avviso di rabbocco.",
+        "data": {
+          "warning_threshold": "Soglia di avviso per acqua scarsa",
+          "critical_threshold": "Soglia critica dell'acqua"
+        }
+      }
+    },
+    "error": {
+      "cannot_save": "Impossibile salvare le impostazioni. Riprova."
+    }
+  },
+  "services": {
+    "mark_refilled": {
+      "name": "Segna il serbatoio come riempito",
+      "description": "Segna come pieno il serbatoio dell'acqua pulita monitorato dei robot selezionati, come il pulsante Refilled nella scheda. Usalo in un'automazione, in uno script o in un pulsante della dashboard."
+    }
+  },
+  "entity": {
+    "number": {
+      "tank_capacity": {
+        "name": "Capacità del serbatoio"
+      }
+    },
+    "switch": {
+      "auto_refill": {
+        "name": "Rabbocco automatico dalla base"
+      }
+    },
+    "button": {
+      "refilled": {
+        "name": "Riempito"
+      },
+      "tank_empty": {
+        "name": "Il serbatoio ora è vuoto"
+      }
+    },
+    "sensor": {
+      "cleanings_left": {
+        "name": "Pulizie rimanenti"
+      }
+    }
+  },
+  "issues": {
+    "awaiting_refill": {
+      "title": "{name}: conferma che il serbatoio dell'acqua pulita è pieno",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Il serbatoio dell'acqua pulita di {name} è pieno adesso?",
+            "description": "Il conteggio dell'acqua parte da un serbatoio pieno. Se l'hai appena riempito (o non è stato usato dall'ultimo riempimento), seleziona Invia. Se non è pieno, riempilo prima. Dopo un rabbocco nella base, confermalo una volta nella scheda oppure attiva \"I always refill to full\" nella scheda: i rabbocchi successivi nella base verranno poi conteggiati automaticamente."
+          }
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "accounting_paused": {
+      "title": "{name}: conteggio dell'acqua in pausa fino al prossimo serbatoio pieno",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Il serbatoio dell'acqua pulita di {name} è pieno adesso?",
+            "description": "Il bilancio del serbatoio è diventato incompleto mentre l'acqua poteva essere in uso. Motivo: {reason}. Può dipendere da un segnale mancante o da una modifica alle impostazioni del conteggio; non significa che un'altra app abbia controllato il robot. Riempi il serbatoio e seleziona Invia solo quando è pieno. La calibrazione appresa resta invariata e l'interruzione registrata rimane visibile nella sezione Diagnostics della scheda anche dopo questa riparazione. {recorded}"
+          }
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "refill_unconfirmed": {
+      "title": "{name}: rabbocco rilevato — conferma se il serbatoio è pieno",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Rabbocco rilevato — il serbatoio dell'acqua pulita di {name} è pieno?",
+            "description": "La base ha segnalato un rabbocco, ma un rabbocco può essere parziale, quindi il livello resta sconosciuto finché non lo confermi. Seleziona Invia solo se ora il serbatoio è pieno. Per conteggiare automaticamente come pieni i rabbocchi successivi nella base, attiva \"I always refill to full\" nella scheda dell'acqua o in Settings → Refilling."
+          }
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "unknown_capacity": {
+      "title": "{name}: la capacità del serbatoio è sconosciuta",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Capacità del serbatoio dell'acqua pulita di {name}",
+            "description": "Il database dei modelli non conosce il serbatoio di questo robot. Inserisci la capacità utile del serbatoio dell'acqua pulita (il serbatoio della base, per i robot con base autoriempiente). Potrai cambiarla in seguito con l'entità Capacità del serbatoio del robot.",
+            "data": {
+              "capacity_ml": "Capacità del serbatoio"
+            }
+          }
+        },
+        "error": {
+          "invalid_capacity": "Inserisci una capacità tra 100 e 10000 ml."
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "possible_duplicate": {
+      "title": "{name} potrebbe essere una seconda copia di {target_name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "{name} è lo stesso robot di {target_name}?",
+            "description": "{name} è collegato tramite Matter e sembra lo stesso robot di {target_name}. Nascondere la copia mantiene un solo conteggio dell'acqua per robot. Puoi annullare dalla scheda.",
+            "menu_options": {
+              "hide": "Stesso robot: nascondi la copia",
+              "distinct": "Un altro robot: mantieni entrambi"
+            }
+          }
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "possible_duplicate_tapo": {
+      "title": "{name} potrebbe essere lo stesso robot di {target_name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "{name} è lo stesso robot di {target_name}?",
+            "description": "{name} (Matter) sembra lo stesso robot di {target_name}. Collegali: la scheda userà i dati di Tapo e il programma scelto in Matter. Puoi scollegarli dalla scheda.",
+            "menu_options": {
+              "hide": "Stesso robot: collega",
+              "distinct": "Un altro robot: mantieni entrambi"
+            }
+          }
+        },
+        "abort": {
+          "robot_missing": "Questo robot non è più disponibile in Home Assistant."
+        }
+      }
+    },
+    "mop_signal_unbound": {
+      "title": "{name}: nessun segnale indica quando lava",
+      "description": "L'integrazione di {name} non indica quando il robot lava (mop montato, modalità mop o livello dell'acqua), quindi il consumo d'acqua non può ancora essere stimato. Apri la scheda Vacuum Water Monitor, vai in Settings > Signal mapping e scegli l'entità che indica il lavaggio."
+    },
+    "panel_path_taken": {
+      "title": "Il pannello di Vacuum Water Monitor non è stato aggiunto alla barra laterale",
+      "description": "Un altro pannello usa già l'indirizzo /{url_path} nella barra laterale, quindi il pannello integrato di Vacuum Water Monitor non è stato aggiunto. Il conteggio dell'acqua, le entità e la scheda funzionano normalmente. Per riavere il pannello integrato, rimuovi o rinomina l'altro pannello (ad esempio una voce panel_custom in configuration.yaml) e riavvia Home Assistant."
+    },
+    "duplicate_panel": {
+      "title": "Vacuum Water Monitor compare due volte nella barra laterale",
+      "description": "L'integrazione aggiunge un proprio pannello nella barra laterale in /{url_path}. È stato trovato anche un secondo pannello che carica Vacuum Water Monitor: {panels}. Di solito deriva da una vecchia voce panel_custom manuale in configuration.yaml. Rimuovi quella voce e riavvia Home Assistant per avere una sola voce nella barra laterale. Non serve cambiare altro."
+    },
+    "refill_entity_missing": {
+      "title": "{name}: manca il sensore o il pulsante di rabbocco",
+      "description": "Il sensore o il pulsante di rabbocco scelto per {name} ({entity}) non esiste, quindi i rabbocchi non vengono rilevati. Sceglilo di nuovo nella scheda Vacuum Water Monitor: Settings → Refilling."
+    }
+  }
+}
