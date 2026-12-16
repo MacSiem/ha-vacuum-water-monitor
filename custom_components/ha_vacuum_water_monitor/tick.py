@@ -3397,6 +3397,12 @@ def _observe_user_refill_signals(
     button = device.get("refill_button_entity")
     if isinstance(button, str) and button:
         raw = _state_value(hass, button)
+        remembered = state.get("last_refill_button_state")
+        # "unknown" after a restart (before the button restores its time) is no
+        # reading: it must not replace a remembered press, or that press counts
+        # again. A button never pressed is "unknown" too; its first press counts.
+        if raw == "unknown" and state.get("last_refill_button_entity") == button and remembered not in (None, "unknown"):
+            raw = None
         if raw is not None and raw != "unavailable":
             previous = state.get("last_refill_button_state")
             same_entity = state.get("last_refill_button_entity") == button
