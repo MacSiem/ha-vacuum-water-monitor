@@ -61,11 +61,15 @@ class BlueprintTests(unittest.TestCase):
             self.assertEqual(trigger["for"], "00:01:00")
 
     def test_reminder_uses_the_cautious_level_first(self):
-        cautious, shown = self.data["triggers"]
+        cautious, shown, empty = self.data["triggers"]
         self.assertEqual((cautious["id"], cautious["attribute"]), ("cautious", "remaining_percent_low"))
         self.assertEqual(shown["id"], "shown")
         self.assertNotIn("attribute", shown)
-        guard = self.data["conditions"][1]["value_template"]
+        self.assertEqual((empty["id"], empty["below"]), ("empty", 1))
+        restored = self.data["conditions"][0]["value_template"]
+        self.assertIn("unavailable", restored)
+        self.assertIn("unknown", restored)
+        guard = self.data["conditions"][2]["value_template"]
         self.assertIn("remaining_percent_low", guard)
         self.assertIn("is none", guard)
 

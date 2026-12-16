@@ -26,6 +26,9 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Settings → Notifications: switch each event on or off (warning, critical and empty are on; "water balance unknown" is off), turn the HA notification off, and pick phones with the Home Assistant app (notify.mobile_app_…). **Send a test** sends one right away. Changing this needs the settings permission.
 - Each event is sent once per tank; the memory lives in the integration's storage, so a restart, an unavailable robot or a briefly unknown level never repeats it. A confirmed full refill re-arms the events. The refill-reminder blueprint stays for advanced use.
 
+**Refill-reminder blueprint**
+- No second reminder after the sensor was unavailable or unknown (restart, reload, a briefly unknown balance); a reminder when the tank becomes empty, also when it was already below the threshold; several robots in one automation; Polish descriptions.
+
 **Your own rate and the empty-tank correction**
 - A correction learned from a real empty tank still scales a rate you entered (it makes the estimate more accurate). The card now says so: Settings → Calibration and measurements and the details show "Your rate 8 ml/m² × correction 1.33 from the empty-tank measurement" (PL: "Twoja stawka 8 ml/m² × korekta 1,33 z pomiaru pustego zbiornika"). README, docs/tapovac.md and the runtime contract no longer promise that your rate "always wins".
 - An empty-tank press that implies a factor of exactly 2.0 (for example at half a tank) is now treated as an outlier, as intended, and no longer enters the calibration window.

@@ -2,9 +2,18 @@ blueprint:
   name: Vacuum Water Monitor - refill reminder
   description: >-
     Reminds you to refill a robot's clean-water tank when the Vacuum Water
-    Monitor estimate drops below a threshold. It uses the cautious level, so
-    the reminder comes early rather than late. The reminder repeats only after
-    the tank was refilled and ran low again.
+    Monitor estimate drops below a threshold, and when the tank is empty. It
+    uses the cautious level, so the reminder comes early rather than late. It
+    does not repeat when a sensor was briefly unavailable or unknown, only
+    after the tank was refilled and ran low again. Pick one or more robots.
+    Vacuum Water Monitor already sends notifications without this blueprint
+    (Settings → Notifications); use it only for your own actions.
+
+    PL: Przypomina o dolaniu czystej wody, gdy szacunek spadnie poniżej progu
+    (na poziomie ostrożnym) oraz gdy zbiornik jest pusty. Nie powtarza się po
+    chwilowym stanie „niedostępny”/„nieznany” czujnika, tylko po dolaniu i
+    ponownym spadku. Można wybrać kilka robotów. Vacuum Water Monitor wysyła
+    powiadomienia także bez tego blueprintu (Ustawienia → Powiadomienia).
   domain: automation
   author: MacSiem
   source_url: https://github.com/MacSiem/ha-vacuum-water-monitor/blob/main/blueprints/automation/ha_vacuum_water_monitor/refill_reminder.yaml
@@ -14,16 +23,20 @@ blueprint:
     water_remaining:
       name: Water remaining
       description: >-
-        The robot's "Water remaining" sensor (in %) created by Vacuum Water
-        Monitor, not "Water used since refill".
+        The robots' "Water remaining" sensors (in %) created by Vacuum Water
+        Monitor, not "Water used since refill". / Czujniki „Water remaining”
+        (w %) robotów, nie „Water used since refill”.
       selector:
         entity:
+          multiple: true
           filter:
             - integration: ha_vacuum_water_monitor
               domain: sensor
     threshold:
       name: Remind below
-      description: Send the reminder when the cautious estimate of the water left drops below this level.
+      description: >-
+        Send the reminder when the cautious estimate of the water left drops
+        below this level. / Przypomnij, gdy ostrożny szacunek spadnie poniżej.
       default: 20
       selector:
         number:
@@ -42,15 +55,15 @@ blueprint:
             title: Refill the robot's water tank
             message: >-
               {{ state_attr(water_remaining_entity, 'friendly_name') }}:
-              about {{ states(water_remaining_entity) | float(0) | round(0) }}% of the water is left.
+              {% if states(water_remaining_entity) | float(1) <= 0 %}the tank is empty.{% else %}about {{ states(water_remaining_entity) | float(0) | round(0) }}% of the water is left.{% endif %}
       selector:
         action: {}
 
-mode: single
+mode: queued
 max_exceeded: silent
 
 variables:
-  water_remaining_entity: !input water_remaining
+  water_remaining_entity: "{{ trigger.entity_id }}"
 
 triggers:
   # The cautious level assumes the tank used as much as the estimate's
@@ -65,15 +78,28 @@ triggers:
   - trigger: numeric_state
     id: shown
     entity_id: !input water_remaining
+    above: 0
     below: !input threshold
+    for: "00:01:00"
+  # The tank is empty: also when the level was already below the threshold.
+  - trigger: numeric_state
+    id: empty
+    entity_id: !input water_remaining
+    below: 1
     for: "00:01:00"
 
 conditions:
+  # Coming back from unavailable/unknown (restart, reload, a balance briefly
+  # unknown) is not a new low tank: no second reminder.
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown'] }}
   - condition: template
     value_template: "{{ state_attr(water_remaining_entity, 'unit_of_measurement') == '%' }}"
   - condition: template
     value_template: >-
-      {{ trigger.id == 'cautious'
+      {{ trigger.id in ['cautious', 'empty']
          or state_attr(water_remaining_entity, 'remaining_percent_low') is none }}
 
 actions: !input reminder_actions
