@@ -301,6 +301,7 @@ const VWM_WATER_TEXT_PL = {
   "Robots": "Roboty",
   "Refilling": "Dolewanie",
   "Thresholds and reminders": "Progi i przypomnienia",
+  "Notifications": "Powiadomienia",
   "Signals": "Sygnały",
   "Model and capacity": "Model i pojemność",
   "Settings sections": "Sekcje ustawień",
@@ -842,6 +843,8 @@ const VWM_SETUP_TEXT = {
     refillQ: 'Refill detected — is the tank full?',
     refillHint: 'A refill can be partial, so the level stays unknown until you confirm it. With "I always refill to full", later dock refills count as full automatically.',
     refillYes: 'Yes, it is full',
+    notRefill: 'That was not a refill',
+    notRefillDone: 'Refill taken back; the water used before it is counted again.',
     alwaysFull: 'I always refill to full',
     alwaysFullSaved: 'Saved: refills at the dock now count as a full tank.',
     fullManual: 'Yes: tracking starts now. Not full: fill it first, then confirm.',
@@ -899,6 +902,8 @@ const VWM_SETUP_TEXT = {
     refillQ: 'Wykryto dolanie — czy zbiornik jest pełny?',
     refillHint: 'Dolanie może być częściowe, więc poziom pozostaje nieznany do potwierdzenia. Z „Zawsze dolewam do pełna” kolejne dolania ze stacji liczą się jako pełne automatycznie.',
     refillYes: 'Tak, pełny',
+    notRefill: 'To nie było dolanie',
+    notRefillDone: 'Cofnięto dolanie; woda zużyta wcześniej znów się liczy.',
     alwaysFull: 'Zawsze dolewam do pełna',
     alwaysFullSaved: 'Zapisano: dolania ze stacji liczą się teraz jako pełny zbiornik.',
     fullManual: 'Tak: liczenie startuje teraz. Nie jest pe\u0142ny: najpierw go napełnij, potem potwierd\u017A.',
@@ -3452,6 +3457,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       accountingEvidence: tankState.last_accounting_evidence || ((customCalib.usage_ml_per_m2 || customCalib.wash_volume_ml) ? 'user_calibration' : device.accounting_evidence || null),
       lastAccountingInterruption: tankState.last_accounting_interruption || null,
       refillUnconfirmed: refillUnconfirmed && !tankState.accounting_incomplete,
+      refillRevertable: Boolean(tankState.refill_revert && tankState.refill_revert.ts === tankState.last_reset_ts && tankState.refill_full_unconfirmed === true),
       lastUnmeasuredDockActivity: tankState.last_unmeasured_dock_activity || null,
       accountingSource: tankState.last_accounting_source || null,
       accountingRate: tankState.last_accounting_rate_ml ?? null,
@@ -3813,7 +3819,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const always = this._featureAllowed('settings', 'execute', device)
       ? `<button type="button" class="vwm-act" data-vwm-act="always-full" data-vacuum="${vacuum}"${busy ? ' disabled' : ''}>${_esc(L.alwaysFull)}</button>` : '';
     return `<section class="refill-confirm section-block" role="status" data-refill-confirm><b>${_esc(L.refillQ)}</b><p>${_esc(L.refillHint)}</p>
-      <div class="vwm-action-buttons"><button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_vwmIcon('water-check')}<span>${_esc(L.refillYes)}</span></button>${always}</div></section>`;
+      <div class="vwm-action-buttons"><button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_vwmIcon('water-check')}<span>${_esc(L.refillYes)}</span></button>${always}${data.refillRevertable
+      ? `<button type="button" class="vwm-act" data-vwm-act="not-refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_esc(L.notRefill)}</button>` : ''}</div></section>`;
   }
 
   async _runWaterAction(kind, vacuum) {
@@ -3832,6 +3839,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       else if (kind === 'always-full') {
         result = await this._hass.callWS({ type: `${VWM_DOMAIN}/confirm_full_refill_practice`, vacuum_entity: vacuum });
         if (result && result.state) this._saveWaterState({ vacuum_entity: vacuum }, result.state);
+      } else if (kind === 'not-refill') {
+        result = await this._hass.callWS({ type: `${VWM_DOMAIN}/not_a_refill`, vacuum_entity: vacuum });
+        if (result && result.state) this._saveWaterState({ vacuum_entity: result.vacuum_entity || vacuum }, result.state);
       } else if (kind === 'empty') {
         result = await this._hass.callWS({ type: `${VWM_DOMAIN}/mark_empty`, vacuum_entity: vacuum });
         if (result && result.state) this._saveWaterState({ vacuum_entity: result.vacuum_entity || vacuum }, result.state);
@@ -3845,7 +3855,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const offer = kind !== 'undo' && result?.undo?.token ? result.undo : null;
       this._waterAction = {
         vacuum, phase: 'done', kind,
-        message: kind === 'refill' ? L.markedRefilled : kind === 'always-full' ? L.alwaysFullSaved : kind === 'empty' ? L.markedEmpty : L.undone,
+        message: kind === 'refill' ? L.markedRefilled : kind === 'always-full' ? L.alwaysFullSaved : kind === 'not-refill' ? L.notRefillDone : kind === 'empty' ? L.markedEmpty : L.undone,
         undo: offer ? { token: offer.token, vacuum: result.vacuum_entity || vacuum,
           expires: Date.now() + Math.max(1, Number(offer.seconds) || 30) * 1000 } : null,
       };
@@ -5596,6 +5606,63 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <p>${this._waterText('The automation has its own threshold; changing these defaults does not change existing reminders.')}</p></div>`;
   }
 
+  // 5.16.0: water notifications out of the box; events, HA notification and phones.
+  _notificationSettings() {
+    const stored = this._serverState?.settings?.notifications || {};
+    const events = { warning: true, critical: true, empty: true, unknown: false, ...(stored.events || {}) };
+    return { events, persistent: stored.persistent !== false, notify_services: Array.isArray(stored.notify_services) ? stored.notify_services : [] };
+  }
+
+  _buildNotificationSettings(device) {
+    const pl = this._lang === 'pl';
+    const config = this._notificationSettings();
+    const allowed = this._featureAllowed('settings', 'execute', device);
+    const off = allowed ? '' : ' disabled';
+    const box = (id, checked, label) => `<label class="vwm-check"><input type="checkbox" ${id}${checked ? ' checked' : ''}${off}><span>${_esc(label)}</span></label>`;
+    const events = [
+      ['warning', pl ? 'Niski poziom (próg ostrzeżenia)' : 'Low water (warning threshold)'],
+      ['critical', pl ? 'Bardzo niski poziom (próg krytyczny)' : 'Very low water (critical threshold)'],
+      ['empty', pl ? 'Zbiornik pusty' : 'Tank empty'],
+      ['unknown', pl ? 'Bilans wody nieznany' : 'Water balance unknown'],
+    ].map(([key, label]) => box(`data-notify-event="${key}"`, config.events[key], label)).join('');
+    const services = Object.keys(this._hass?.services?.notify || {}).filter(name => name.startsWith('mobile_app_'));
+    for (const name of config.notify_services) if (!services.includes(name)) services.push(name);
+    const phones = services.length
+      ? services.map(name => box(`data-notify-service="${_esc(name)}"`, config.notify_services.includes(name), name.replace(/^mobile_app_/, ''))).join('')
+      : `<p>${pl ? 'Brak telefonów z aplikacją Home Assistant (notify.mobile_app_…).' : 'No phones with the Home Assistant app (notify.mobile_app_…).'}</p>`;
+    return `<div class="notification-form" data-notification-form>
+      <p>${pl ? 'Przypomnienie przychodzi raz na zbiornik, na poziomie ostrożnym. Po dolaniu wraca.' : 'Each reminder comes once per tank, on the cautious level. It comes back after a refill.'}</p>
+      <fieldset><legend>${pl ? 'Kiedy powiadamiać' : 'When to notify'}</legend>${events}</fieldset>
+      <fieldset><legend>${pl ? 'Gdzie' : 'Where'}</legend>${box('data-notify-persistent', config.persistent, pl ? 'Powiadomienie w Home Assistant' : 'Notification in Home Assistant')}${phones}</fieldset>
+      ${allowed ? `<div class="vwm-action-buttons"><button type="button" class="vwm-act" data-notify-save>${pl ? 'Zapisz powiadomienia' : 'Save notifications'}</button><button type="button" class="vwm-act" data-notify-test>${pl ? 'Wyślij test' : 'Send a test'}</button></div>`
+        : `<p>${pl ? 'Tylko osoba z uprawnieniem do ustawień może zmienić powiadomienia.' : 'Only someone allowed to change settings can change notifications.'}</p>`}
+      <p data-notify-status role="status" aria-live="polite"></p></div>`;
+  }
+
+  async _saveNotificationSettings(root, test = false) {
+    const pl = this._lang === 'pl';
+    const status = root.querySelector('[data-notify-status]');
+    const events = {};
+    root.querySelectorAll('[data-notify-event]').forEach(input => { events[input.dataset.notifyEvent] = input.checked; });
+    const notifications = { events, persistent: Boolean(root.querySelector('[data-notify-persistent]')?.checked),
+      notify_services: [...root.querySelectorAll('[data-notify-service]')].filter(input => input.checked).map(input => input.dataset.notifyService) };
+    try {
+      const saved = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_notification_settings`, notifications });
+      if (this._serverState?.settings) this._serverState.settings.notifications = saved?.notifications || notifications;
+      let message = pl ? 'Zapisano powiadomienia.' : 'Notifications saved.';
+      if (test) {
+        const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/send_test_notification` });
+        message = (result?.delivered || []).length
+          ? (pl ? `Wysłano test: ${result.delivered.join(', ')}` : `Test sent: ${result.delivered.join(', ')}`)
+          : (pl ? 'Nie wybrano żadnego miejsca powiadomień.' : 'No notification channel is selected.');
+      }
+      if (status) status.textContent = message;
+    } catch (err) {
+      console.error('[ha-vacuum-water-monitor] notification settings failed:', err);
+      if (status) status.textContent = pl ? 'Nie udało się zapisać. Spróbuj ponownie.' : 'Could not save. Try again.';
+    }
+  }
+
   // 5.16.0: Settings opens with section headings only; a section stays open once opened.
   _settingsGroupOpen(id, devices) {
     this._settingsOpen = this._settingsOpen || new Set();
@@ -5635,7 +5702,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         </div>
 
         ${canEdit ? '' : `<p class="vwm-readonly-note" role="note">${_vwmIcon('lock-outline')} ${this._lang === 'pl' ? 'Tylko administrator może zmieniać te ustawienia. Możesz je przeglądać.' : 'Only an administrator can change these settings. You can view them.'}</p>`}
-        <nav class="settings-toc" aria-label="${this._waterText('Settings sections')}">${[['robots','Robots'],['refill','Refilling'],['thresholds','Thresholds and reminders'],['signals','Signals'],['calibration','Calibration and measurements'],['model','Model and capacity']].map(([id,label]) => `<a href="#vwm-settings-${id}" data-settings-anchor="${id}">${this._waterText(label)}</a>`).join('')}</nav>
+        <nav class="settings-toc" aria-label="${this._waterText('Settings sections')}">${[['robots','Robots'],['refill','Refilling'],['thresholds','Thresholds and reminders'],['notifications','Notifications'],['signals','Signals'],['calibration','Calibration and measurements'],['model','Model and capacity']].map(([id,label]) => `<a href="#vwm-settings-${id}" data-settings-anchor="${id}">${this._waterText(label)}</a>`).join('')}</nav>
         <section id="vwm-settings-robots" tabindex="-1"><details class="vwm-settings-group" data-settings-group="robots"${this._settingsGroupOpen('robots', devices) ? ' open' : ''}><summary><h3>${this._waterText('Robots')}</h3></summary>
         <!-- Device management -->
         <div style="background:var(--vwm-overlay-light,rgba(0,0,0,0.03));border:1.5px solid var(--vwm-border,#e5e7eb);border-radius:14px;padding:16px;margin-bottom:16px">
@@ -5672,6 +5739,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         </div>
         </details></section>
         <section id="vwm-settings-thresholds" tabindex="-1"><details class="vwm-settings-group" data-settings-group="thresholds"${this._settingsGroupOpen('thresholds', devices) ? ' open' : ''}><summary><h3>${this._waterText('Thresholds and reminders')}</h3></summary>${this._buildThresholdSettings ? this._buildThresholdSettings(data) : ''}</details></section>
+        <section id="vwm-settings-notifications" tabindex="-1"><details class="vwm-settings-group" data-settings-group="notifications"${this._settingsGroupOpen('notifications', devices) ? ' open' : ''}><summary><h3>${this._waterText('Notifications')}</h3></summary>${this._buildNotificationSettings(device)}</details></section>
         <section id="vwm-settings-signals" tabindex="-1"><details class="vwm-settings-group" data-settings-group="signals"${this._settingsGroupOpen('signals', devices) ? ' open' : ''}><summary><h3>${this._waterText('Signals')}</h3></summary>${this._buildSignalSummary(device)}</details></section>
         ${this._featureAllowed('measurements', 'visible', device) && this._featureAllowed('measurements', 'read', device) ? `<section id="vwm-settings-calibration" tabindex="-1"><details class="vwm-settings-group" data-settings-group="calibration"${this._settingsGroupOpen('calibration', devices) ? ' open' : ''}><summary><h3>${this._waterText('Calibration and measurements')}</h3></summary>
           <p data-learning-status>${this._waterText('Learning status')}: ${this._waterText('Learned tanks')} <b>${Math.max(0, Number(data.calibrationSamples) || 0)}</b> · ${this._waterText('Correction factor')} <b>×${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}</b></p>${this._userRateCorrectionText(data) ? `<p data-user-rate-correction>${_esc(this._userRateCorrectionText(data))}</p>` : ''}
@@ -6538,6 +6606,9 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
 .card .refill-confirm p { margin:6px 0 10px; }
+.notification-form fieldset { border:1px solid var(--bento-border,#cbd5e1); border-radius:10px; margin:10px 0; padding:8px 12px; }
+.notification-form .vwm-check { display:flex; align-items:center; gap:10px; min-height:44px; overflow-wrap:break-word; }
+.notification-form .vwm-check input { width:22px; height:22px; flex:0 0 auto; }
 .card .vwm-act { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:1 1 10rem; min-height:44px; min-width:44px; padding:8px 14px; border-radius:10px; font:inherit; font-size:14px; font-weight:600; line-height:1.25; text-align:center; white-space:normal; overflow-wrap:break-word; cursor:pointer; border:1px solid var(--bento-border,#cbd5e1); background:var(--secondary-background-color,#f1f5f9); color:var(--primary-text-color,#111827); }
 .card .vwm-act:disabled { cursor:default; opacity:.65; }
 .card .vwm-act:focus-visible { outline:3px solid var(--primary-color,#1d4ed8); outline-offset:2px; }
@@ -6794,6 +6865,12 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         if (output) output.textContent = event.target.value !== '' && Number.isFinite(Number(event.target.value)) ? this._formatUi().number(Number(output.dataset.capacity) * Number(event.target.value) / 100000, {minimumFractionDigits:2,maximumFractionDigits:2}) + ' L' : '—';
       });
     }
+    sr.querySelectorAll('[data-notify-save],[data-notify-test]').forEach(button => button.addEventListener('click', async () => {
+      const form = button.closest('[data-notification-form]'); if (!form) return;
+      button.disabled = true;
+      await this._saveNotificationSettings(form, button.hasAttribute('data-notify-test'));
+      button.disabled = false;
+    }));
     sr.querySelector('#vwm-save-thresholds')?.addEventListener('click', async event => {
       if (!this._hass?.user?.is_admin) return;
       const warning = Number(sr.getElementById('vwm-warning-threshold').value);

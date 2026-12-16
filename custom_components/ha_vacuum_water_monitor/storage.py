@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import secrets
 import time
 from copy import deepcopy
@@ -13,7 +14,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .refill import REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_by_declared_practice, confirm_same_refill
+from .refill import (REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_by_declared_practice,
+                     confirm_same_refill, revert_unconfirmed_refill)
 from .const import (
     DEFAULT_CRITICAL_THRESHOLD,
     DEFAULT_WARNING_THRESHOLD,
@@ -150,6 +152,40 @@ class _ReportingStore(Store):
 
 
 THRESHOLD_KEYS = ("warning_threshold", "critical_threshold")
+NOTIFICATION_STATE_KEY = "notification_state"
+NOTIFICATION_EVENTS = ("warning", "critical", "empty", "unknown")
+DEFAULT_NOTIFICATIONS = {"events": {"warning": True, "critical": True, "empty": True, "unknown": False},
+                         "persistent": True, "notify_services": []}
+
+
+def notification_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """Effective notification settings: out of the box an HA notification for warning/critical/empty."""
+    stored = (settings or {}).get("notifications")
+    stored = stored if isinstance(stored, dict) else {}
+    events = {**DEFAULT_NOTIFICATIONS["events"]}
+    if isinstance(stored.get("events"), dict):
+        events.update({k: v for k, v in stored["events"].items() if k in events and isinstance(v, bool)})
+    persistent = stored.get("persistent")
+    services = stored.get("notify_services")
+    return {"events": events, "persistent": persistent if isinstance(persistent, bool) else True,
+            "notify_services": [s for s in services if isinstance(s, str)] if isinstance(services, list) else []}
+
+
+def validate_notification_settings(value: Any) -> dict[str, Any]:
+    """A complete notification settings object; services are notify.<name> without the domain."""
+    if not isinstance(value, dict) or set(value) - {"events", "persistent", "notify_services"}:
+        raise ValueError("Unknown notification settings")
+    events = value.get("events", {})
+    if not isinstance(events, dict) or set(events) - set(NOTIFICATION_EVENTS) or any(
+            not isinstance(v, bool) for v in events.values()):
+        raise ValueError("events must map warning/critical/empty/unknown to true or false")
+    if "persistent" in value and not isinstance(value["persistent"], bool):
+        raise ValueError("persistent must be true or false")
+    services = value.get("notify_services", [])
+    if (not isinstance(services, list) or len(services) > 20 or any(
+            not isinstance(item, str) or not re.fullmatch(r"[a-z0-9_]{1,128}", item) for item in services)):
+        raise ValueError("notify_services must be a list of notify service names")
+    return notification_settings({"notifications": {**value, "notify_services": sorted(set(services))}})
 # Keys that only name or label a robot; any other key is a saved setting.
 _IDENTITY_ONLY_DEVICE_KEYS = frozenset({"vacuum_entity", "config_provenance", "device_name", "name", "icon"})
 
@@ -290,6 +326,7 @@ def _public_state(data: dict[str, Any]) -> dict[str, Any]:
     data = deepcopy(data)
     data.pop("registry_identities", None)
     data.pop(ACCESS_UNCONFIGURED_KEY, None)
+    data.pop(NOTIFICATION_STATE_KEY, None)
     ambiguous = data.pop("ambiguous_vacuum_identities", {})
     data["ambiguous_vacuum_ids"] = sorted(ambiguous) if isinstance(ambiguous, dict) else []
     orphans = data.pop("identity_orphan_sources", {})
@@ -802,6 +839,23 @@ class VacuumWaterStorage:
             self._data = data
             return deepcopy(state)
 
+    async def async_not_a_refill(self, vacuum_entity: str) -> dict[str, Any]:
+        """Take back an unconfirmed automatic refill (lid peek, tank washed). Undo for 30 s."""
+        if not isinstance(vacuum_entity, str) or not vacuum_entity.startswith("vacuum.") or len(vacuum_entity) <= 7:
+            raise ValueError("Select a vacuum entity")
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            state = self.default_tank_state()
+            state.update(data["tank_states"].get(vacuum_entity) or {})
+            before = deepcopy(state)
+            if not revert_unconfirmed_refill(state):
+                raise ValueError("No unconfirmed refill to take back")
+            self._remember_undo(vacuum_entity, "not_refill", before, state)
+            data["tank_states"][vacuum_entity] = state
+            await self._store.async_save(data)
+            self._data = data
+            return deepcopy(state)
+
     async def async_mark_empty(self, vacuum_entity: str) -> dict[str, Any]:
         """The user reports the tracked tank empty; the next tick anchors it."""
         if not isinstance(vacuum_entity, str) or not vacuum_entity.startswith("vacuum.") or len(vacuum_entity) <= 7:
@@ -925,6 +979,35 @@ class VacuumWaterStorage:
             await self._store.async_save(data)
             self._data = data
             return _public_state(data)["settings"]
+
+    async def async_set_notification_settings(self, value: dict[str, Any]) -> dict[str, Any]:
+        """Replace the notification settings (validated); returns the public settings."""
+        clean = validate_notification_settings(value)
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            data["settings"]["notifications"] = clean
+            await self._store.async_save(data)
+            self._data = data
+            return _public_state(data)["settings"]
+
+    async def async_get_notification_state(self) -> dict[str, Any]:
+        """Per-robot notification memory: which events were sent for the current tank."""
+        async with self._lock:
+            data = await self._ensure_loaded_locked()
+            return deepcopy(data.get(NOTIFICATION_STATE_KEY) or {})
+
+    async def async_set_notification_state(self, vacuum_entity: str, value: dict[str, Any] | None) -> None:
+        """Remember sent events; saved at once so a restart never repeats them."""
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            states = dict(data.get(NOTIFICATION_STATE_KEY) or {})
+            if value is None:
+                states.pop(vacuum_entity, None)
+            else:
+                states[vacuum_entity] = deepcopy(value)
+            data[NOTIFICATION_STATE_KEY] = states
+            await self._store.async_save(data)
+            self._data = data
 
     async def async_confirm_full_refill_practice(self, vacuum_entity: str) -> dict[str, Any]:
         """"I always refill to full": keep the other refill choices and confirm the current dock refill."""

@@ -7,6 +7,8 @@ in :func:`apply_refill`, so they record the same state, source and history.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -40,6 +42,16 @@ def anchor_scope_matches(device: dict[str, Any], source: str) -> bool:
 
 
 # Fields that restart exposure accounting from the next observation.
+# What an unconfirmed automatic refill changed, kept so "That was not a refill"
+# can put the balance back (audit J3 P1-4). Calibration is never touched.
+REVERT_FIELDS = (
+    "used_ml", "cycle_action_totals", "accounting_incomplete", "refill_full_unconfirmed",
+    "missing_usage_rate_reason", "initialized", "last_reset_ts", "last_reset_iso", "last_reset_source",
+    "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml",
+    "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
+    "last_accounting_interruption",
+)
+
 _REBASELINE_FIELDS = {
     "last_area": None,
     "last_duration_seconds": None,
@@ -130,6 +142,10 @@ def apply_refill(
     # Decided before the state below is reset: an active empty alarm is evidence.
     full_confirmed, full_reason = full_refill_decision(
         state, source, evidence, full_practice_confirmed=full_practice_confirmed)
+    if source in AUTOMATIC_REFILL_SOURCES and not full_confirmed:
+        state["refill_revert"] = {"ts": now_ts, "fields": {key: deepcopy(state.get(key)) for key in REVERT_FIELDS}}
+    else:
+        state.pop("refill_revert", None)
     empty_active = bool(state.get("water_empty_active"))
     # A "Tank empty" the user pressed ends with the refill; only a dock error
     # can still be showing afterwards.
@@ -192,6 +208,7 @@ def confirm_by_declared_practice(state: dict[str, Any]) -> bool:
     if state.get("cycle_full_confirmed") or state.get("last_reset_source") not in AUTOMATIC_REFILL_SOURCES:
         return False
     history = list(state.get("refill_history") or [])
+    state.pop("refill_revert", None)
     state["cycle_full_confirmed"] = True
     state["refill_full_unconfirmed"] = False
     state["nominal_time_start_pending"] = (state.get("used_ml") == 0
@@ -200,6 +217,31 @@ def confirm_by_declared_practice(state: dict[str, Any]) -> bool:
     if history and isinstance(history[0], dict):
         state["refill_history"] = [{**history[0], "full_confirmed": True,
                                     "full_reason": "declared_full_refill_practice"}, *history[1:]]
+    return True
+
+
+def refill_revertable(state: dict[str, Any]) -> bool:
+    """The current refill is an unconfirmed automatic one that can still be taken back."""
+    revert = state.get("refill_revert")
+    return bool(isinstance(revert, dict) and isinstance(revert.get("fields"), dict)
+                and revert.get("ts") == state.get("last_reset_ts")
+                and state.get("refill_full_unconfirmed") is True)
+
+
+def revert_unconfirmed_refill(state: dict[str, Any]) -> bool:
+    """"That was not a refill": the balance before it, plus the water used since."""
+    if not refill_revertable(state):
+        return False
+    revert = state.pop("refill_revert")
+    used_since = state.get("used_ml") if isinstance(state.get("used_ml"), (int, float)) else 0
+    fields = deepcopy(revert["fields"])
+    before = fields.get("used_ml") if isinstance(fields.get("used_ml"), (int, float)) else 0
+    state.update(fields)
+    state["used_ml"] = round(float(before) + float(used_since), 2)
+    history = list(state.get("refill_history") or [])
+    if history and isinstance(history[0], dict) and history[0].get("ts") == revert["ts"]:
+        history = history[1:]
+    state["refill_history"] = history
     return True
 
 
@@ -241,6 +283,7 @@ def confirm_same_refill(
     if not automatic and (state.get("used_ml") != 0 or state.get("accounting_incomplete")
                           or state.get("session_start_ts")):
         return False
+    state.pop("refill_revert", None)
     state["cycle_full_confirmed"] = True
     state["refill_full_unconfirmed"] = False
     # Time learning cannot reconstruct already elapsed exposure retroactively.

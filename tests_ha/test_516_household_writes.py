@@ -13,6 +13,8 @@ SETTINGS_WRITES = [
     {"type": f"{DOMAIN}/dismiss_intro", "tag": "intro"},
     {"type": f"{DOMAIN}/set_refill_settings", "vacuum_entity": VACUUM, "auto_refill": True},
     {"type": f"{DOMAIN}/confirm_full_refill_practice", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/set_notification_settings", "notifications": {"events": {"warning": False}}},
+    {"type": f"{DOMAIN}/send_test_notification"},
     {"type": f"{DOMAIN}/set_device_options", "vacuum_entity": VACUUM, "options": {}},
     {"type": f"{DOMAIN}/set_robot_link", "vacuum_entity": VACUUM, "target": "distinct"},
     {"type": f"{DOMAIN}/set_measurement_plan", "vacuum_entity": VACUUM, "plan": {}},
@@ -22,6 +24,7 @@ SETTINGS_WRITES = [
 WATER_WRITES = [
     {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/mark_empty", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/not_a_refill", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VACUUM, "token": "x"},
 ]
 READS = [

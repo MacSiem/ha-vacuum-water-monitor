@@ -103,6 +103,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_start_tick(hass, storage, entry.entry_id)
     _async_register_services(hass)
+    # 5.16.0: water notifications out of the box (no blueprint, no YAML).
+    from .notifications import async_setup_notifications
+    notifier = await async_setup_notifications(hass, entry.entry_id, storage)
+    bucket["notifier"] = notifier
+    entry.async_on_unload(notifier.unsub)
     # Repairs wait for Home Assistant to finish starting (robots load late).
     async_schedule_issue_sync(hass)
 
@@ -256,6 +261,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         unsub()
     async_clear_issues(hass)
     bucket.pop(DATA_STORAGE, None)
+    bucket.pop("notifier", None)
     if hass.services.has_service(DOMAIN, SERVICE_MARK_REFILLED):
         hass.services.async_remove(DOMAIN, SERVICE_MARK_REFILLED)
     _LOGGER.debug("Vacuum Water Monitor unloaded (entry_id=%s)", entry.entry_id)

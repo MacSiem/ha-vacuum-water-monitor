@@ -145,6 +145,19 @@ async def async_mark_empty_with_owner(hass: HomeAssistant, vacuum_entity: str) -
     return vacuum_entity, state
 
 
+async def async_not_a_refill_with_owner(hass: HomeAssistant, vacuum_entity: str) -> tuple[str, dict[str, Any]]:
+    """"That was not a refill" for the balance owner: the balance before it plus the water used since."""
+    stored = await storage(hass).async_get_state()
+    vacuum_entity = resolve_balance_owner(hass, stored, vacuum_entity)
+    state = await storage(hass).async_not_a_refill(vacuum_entity)
+    ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
+    if ticker is not None:
+        await ticker.run({vacuum_entity})
+        state = await storage(hass).async_get_tank_state(vacuum_entity)
+    async_notify(hass, {"tank_states": {vacuum_entity: state}})
+    return vacuum_entity, state
+
+
 async def async_undo_action(hass: HomeAssistant, vacuum_entity: str, token: str) -> tuple[str, dict[str, Any]]:
     """Undo the card's last Refilled or Tank empty for this robot (30 s window)."""
     kind, state = await storage(hass).async_undo(vacuum_entity, token)

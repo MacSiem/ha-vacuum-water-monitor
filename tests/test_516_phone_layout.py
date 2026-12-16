@@ -82,7 +82,7 @@ class PhoneLayoutTests(unittest.TestCase):
 
     def test_settings_opens_as_headings_with_a_searchable_lazy_model_list(self):
         out = run(robots=2)
-        self.assertEqual([g for g, _ in out["groups"]], ["robots", "refill", "thresholds", "signals", "calibration", "model"])
+        self.assertEqual([g for g, _ in out["groups"]], ["robots", "refill", "thresholds", "notifications", "signals", "calibration", "model"])
         self.assertFalse(any(open_ for _, open_ in out["groups"]))
         self.assertFalse(out["modelDbOpen"])
         self.assertEqual(out["modelRowsClosed"], 0)

@@ -316,6 +316,41 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
   }
  }
 });
+test('Settings → Notifications: events, HA notification and phones; read-only without settings access',async()=>{
+ for(const [lang,title,save,test] of [['pl','Powiadomienia','Zapisz powiadomienia','Wyślij test'],['en','Notifications','Save notifications','Send a test']]) {
+  for(const settings of [true,false]) {
+   const {dom,card,device}=fixture(lang);
+   const calls=[];
+   card._hass.services={notify:{mobile_app_pixel:{},mobile_app_ipad:{},persistent_notification:{}}};
+   card._hass.callWS=async msg=>{calls.push(msg);return msg.type.endsWith('/send_test_notification')?{delivered:['notify.mobile_app_pixel']}:{notifications:msg.notifications};};
+   card._serverState={settings:{notifications:{events:{warning:true,critical:true,empty:true,unknown:false},persistent:true,notify_services:[]}},tank_states:{}};
+   card._featureAccess={resources:{'vacuum.demo':{settings:{visible:true,read:true,execute:settings}}}};
+   card.shadowRoot.innerHTML=`<div>${card._buildSettingsTab?'':''}${card._buildNotificationSettings(device)}</div>`;
+   const form=card.shadowRoot.querySelector('[data-notification-form]');
+   assert.ok(form);
+   assert.equal(card._waterText('Notifications'),title);
+   const phones=[...form.querySelectorAll('[data-notify-service]')].map(i=>i.dataset.notifyService);
+   assert.deepEqual(phones,['mobile_app_pixel','mobile_app_ipad'],'only mobile_app phones');
+   assert.ok(form.querySelector('[data-notify-event="warning"]').checked);
+   assert.ok(!form.querySelector('[data-notify-event="unknown"]').checked,'unknown is off by default');
+   assert.ok(form.querySelector('[data-notify-persistent]').checked,'HA notification on by default');
+   if(settings){
+    assert.ok(form.querySelector('[data-notify-save]').textContent.includes(save));
+    assert.ok(form.querySelector('[data-notify-test]').textContent.includes(test));
+    form.querySelector('[data-notify-service="mobile_app_pixel"]').checked=true;
+    form.querySelector('[data-notify-event="critical"]').checked=false;
+    await card._saveNotificationSettings(form,true);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),{type:'ha_vacuum_water_monitor/set_notification_settings',notifications:{events:{warning:true,critical:false,empty:true,unknown:false},persistent:true,notify_services:['mobile_app_pixel']}});
+    assert.equal(calls[1].type,'ha_vacuum_water_monitor/send_test_notification');
+    assert.ok(form.querySelector('[data-notify-status]').textContent.includes('mobile_app_pixel'));
+   } else {
+    assert.equal(form.querySelector('[data-notify-save]'),null);
+    assert.ok([...form.querySelectorAll('input')].every(i=>i.disabled),'read-only for a household member');
+   }
+   dom.window.close();
+  }
+ }
+});
 test('your own rate is shown with the empty-tank correction that scales it, PL and EN',()=>{
  for(const [lang,want] of [['pl','Twoja stawka 8 ml/m² × korekta 1,33 z pomiaru pustego zbiornika'],['en','Your rate 8 ml/m² × correction 1.33 from the empty-tank measurement']]) {
   const {dom,card,device}=fixture(lang);
@@ -338,7 +373,7 @@ test('an unmapped water level says the balance is unknown, not that an average i
   dom.window.close();
  }
 });
-test('an unconfirmed dock refill asks at the top; "always full" only for people who may change settings',()=>{
+test('an unconfirmed dock refill asks at the top; "always full" only for people who may change settings; "not a refill" takes it back',()=>{
  for(const [lang,q,yes,always] of [['en','Refill detected — is the tank full?','Yes, it is full','I always refill to full'],['pl','Wykryto dolanie — czy zbiornik jest pełny?','Tak, pełny','Zawsze dolewam do pełna']]) {
   for(const settings of [true,false]) {
    const {dom,card,device,data}=fixture(lang);
@@ -353,6 +388,10 @@ test('an unconfirmed dock refill asks at the top; "always full" only for people 
    const button=box.querySelector('[data-vwm-act="always-full"]');
    if(settings) assert.ok(button&&button.textContent.includes(always));
    else assert.equal(button,null,'hidden, not greyed out, without settings access');
+   assert.equal(box.querySelector('[data-vwm-act="not-refill"]'),null,'no take-back without a revertable refill');
+   card.shadowRoot.innerHTML=card._buildWaterTab(device,{...data,refillRevertable:true});
+   const notRefill=card.shadowRoot.querySelector('[data-refill-confirm] [data-vwm-act="not-refill"]');
+   assert.ok(notRefill&&notRefill.textContent.includes(lang==='pl'?'To nie było dolanie':'That was not a refill')&&!notRefill.disabled);
    dom.window.close();
   }
  }
