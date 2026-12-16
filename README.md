@@ -12,6 +12,23 @@ it as sensors plus a bundled dashboard card.
 
 Home Assistant restarts preserve a complete balance after an observed completed cleaning/wash session. Interruptions during active cleaning or washing still require continuous evidence; unchanged floor area alone cannot prove that no water was used for washing. An already incomplete balance keeps its recorded reason and is not silently repaired by an update.
 
+## Notifications
+
+Nothing to set up: after installation each robot gets a **Home Assistant notification** when
+the water runs low (warning threshold, on the cautious level), again when it is very low
+(critical threshold) and when the tank is empty. Each comes once per tank and is removed after
+a refill; a restart or a briefly unavailable robot never repeats it.
+
+To get it on your phone: card → **Settings → Notifications** → tick your phone (any phone with
+the Home Assistant app, `notify.mobile_app_…`) → **Save notifications**. **Send a test** checks it.
+In the same place you can switch each event off. The
+[refill-reminder blueprint](blueprints/automation/ha_vacuum_water_monitor/refill_reminder.yaml)
+remains for your own actions.
+
+**PL:** Powiadomienia działają od razu po instalacji (powiadomienie w Home Assistant: niski
+poziom, bardzo niski, pusty zbiornik — raz na zbiornik). Telefon: karta → **Ustawienia →
+Powiadomienia** → zaznacz telefon → **Zapisz powiadomienia**; **Wyślij test** sprawdza.
+
 ## Installation
 
 1. In Home Assistant 2026.11 and later, open [Marketplace](https://www.home-assistant.io/integrations/marketplace/) and search for **Vacuum Water Monitor**. On earlier supported versions, use HACS.
@@ -163,10 +180,14 @@ button press when the signals show a real refill:
 
 - the lid was opened **and** the dock reported the clean tank taken out (the tank was filled at the tap);
 - the tank was refilled with a lid or tank signal **while** the empty-water alarm was active;
-- you ticked *I always refill to the same full level after these automatic signals* in the card settings.
+- you chose **I always refill to full** (the button on the water card's refill question, or
+  *I always refill to the same full level after these automatic signals* in Settings → Refilling).
 
-A single lid closing or a cleared alarm alone may be a top-up, so it still resets the counter
-but stays *full unconfirmed* and is not used for calibration. The card's *Last tank event* row
+A single lid closing or a cleared alarm alone may be a top-up, so it records a refill whose
+level stays unknown (*full unconfirmed*, not used for calibration). The water card then asks
+**Refill detected — is the tank full?** with **Yes, it is full**, **I always refill to full**
+and **That was not a refill**; the last one puts back the balance from before (for example
+after you only looked under the lid or washed the tank). The card's *Last tank event* row
 shows why a refill counted as full. Roborock's detergent-cartridge signal is never read as
 clean water.
 
