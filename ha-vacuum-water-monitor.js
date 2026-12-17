@@ -106,10 +106,20 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
   const count = (value, forms) => `${numbers.format(value)} ${forms[plurals.select(value)] || forms.other}`;
   // The one date-and-time format of the card: HA profile language, time zone
   // and 12/24-hour clock (12-hour without a leading zero), no seconds.
+  // Short form: the same month-name date without the year when it is the
+  // current year ("Dec 6, 05:35"), never a numeric date such as 12/6/26.
+  const yearOf = time => new Intl.DateTimeFormat('en-u-nu-latn', {timeZone, year:'numeric'}).format(time);
   const dateTime = (value, short = false) => {
     const time = typeof value === 'number' ? (value > 0 ? value : NaN) : stamp(value);
     if (!Number.isFinite(time)) return null;
-    try { return new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:short ? 'short' : 'medium', timeStyle:'short', hourCycle}).format(new Date(time)); }
+    try {
+      if (short) {
+        const twelve = hourCycle === 'h12' || hourCycle === 'h11';
+        return new Intl.DateTimeFormat(dateLanguage, {timeZone, month:'short', day:'numeric', ...(yearOf(time) === yearOf(Date.now()) ? {} : {year:'numeric'}),
+          hour:twelve ? 'numeric' : '2-digit', minute:'2-digit', hourCycle}).format(new Date(time));
+      }
+      return new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:'medium', timeStyle:'short', hourCycle}).format(new Date(time));
+    }
     catch (_) { return null; }
   };
   const range = (from, to) => {
@@ -876,9 +886,9 @@ const VWM_SETUP_TEXT = {
     openSignals: 'Choose the mop signal',
     invalidSize: 'Enter a tank size between 100 and 10000 ml.',
     failed: 'Could not save. Please try again.',
-    supply: (n, d) => `Enough for about ${n} ${n === 1 ? 'cleaning' : 'cleanings'}${d != null ? ` (about ${d} ${d === 1 ? 'day' : 'days'})` : ''}`,
-    lastTank: (e, note) => `Last empty tank: the estimate was ${e > 0 ? '+' : ''}${e}%${note ? ` (${note})` : ' off, then learned'}`,
-    typical: (e) => `Typical error of recent tanks: \u00B1${e}%`,
+    supply: (n, d, f = String) => `Enough for about ${f(n)} ${n === 1 ? 'cleaning' : 'cleanings'}${d != null ? ` (about ${f(d)} ${d === 1 ? 'day' : 'days'})` : ''}`,
+    lastTank: (e, note, f = String) => `Last empty tank: the estimate was ${e > 0 ? '+' : ''}${f(e)}%${note ? ` (${note})` : ' off, then learned'}`,
+    typical: (e, f = String) => `Typical error of recent tanks: \u00B1${f(e)}%`,
     markEmpty: 'The tank is empty now',
     refilled: 'Refilled',
     markedEmpty: 'Marked empty; the estimate learns from this tank.',
@@ -936,9 +946,9 @@ const VWM_SETUP_TEXT = {
     openSignals: 'Wybierz sygna\u0142 mopowania',
     invalidSize: 'Wpisz pojemno\u015B\u0107 od 100 do 10000 ml.',
     failed: 'Nie uda\u0142o si\u0119 zapisa\u0107. Spr\u00F3buj ponownie.',
-    supply: (n, d) => `Wystarczy na ok. ${n} ${n === 1 ? 'sprz\u0105tanie' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'sprz\u0105tania' : 'sprz\u0105ta\u0144')}${d != null ? ` (ok. ${d} ${d === 1 ? 'dzie\u0144' : 'dni'})` : ''}`,
-    lastTank: (e, note) => `Ostatni pusty zbiornik: szacunek ${e > 0 ? '+' : ''}${e}%${note ? ` (${note})` : ', potem nauczony'}`,
-    typical: (e) => `Typowy b\u0142\u0105d ostatnich zbiornik\u00F3w: \u00B1${e}%`,
+    supply: (n, d, f = String) => `Wystarczy na ok. ${f(n)} ${n === 1 ? 'sprz\u0105tanie' : !Number.isInteger(n) || (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'sprz\u0105tania' : 'sprz\u0105ta\u0144'}${d != null ? ` (ok. ${f(d)} ${d === 1 ? 'dzie\u0144' : !Number.isInteger(d) ? 'dnia' : 'dni'})` : ''}`,
+    lastTank: (e, note, f = String) => `Ostatni pusty zbiornik: szacunek ${e > 0 ? '+' : ''}${f(e)}%${note ? ` (${note})` : ', potem nauczony'}`,
+    typical: (e, f = String) => `Typowy b\u0142\u0105d ostatnich zbiornik\u00F3w: \u00B1${f(e)}%`,
     markEmpty: 'Zbiornik jest teraz pusty',
     refilled: 'Dolano',
     markedEmpty: 'Oznaczono jako pusty; szacunek uczy si\u0119 z tego zbiornika.',
@@ -2327,11 +2337,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
       Number.isFinite(Number(report.uncertainty_percent)) && report.uncertainty_percent !== null ? `${L.accuracy}: \u00B1${Number(report.uncertainty_percent)}%` : '',
       Number(report.calibration_samples) > 0 ? L.calibrated(Number(report.calibration_samples)) : (report.can_calibrate ? L.learns : ''),
       L.refill[report.refill_method] || '',
-      report.supply && report.supply.cleanings_left != null ? L.supply(Number(report.supply.cleanings_left), report.supply.days_left != null ? Number(report.supply.days_left) : null) : '',
+      report.supply && report.supply.cleanings_left != null ? L.supply(Number(report.supply.cleanings_left), report.supply.days_left != null ? Number(report.supply.days_left) : null, value => this._formatUi().number(value, {maximumFractionDigits:1})) : '',
       report.last_tank && typeof report.last_tank.error_percent === 'number' && Number.isFinite(report.last_tank.error_percent)
-        ? L.lastTank(Number(report.last_tank.error_percent), report.last_tank.accepted === true ? '' : ((this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[report.last_tank.reason] || (this._lang === 'pl' ? 'nienauczony' : 'not learned')))
+        ? L.lastTank(Number(report.last_tank.error_percent), report.last_tank.accepted === true ? '' : ((this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[report.last_tank.reason] || (this._lang === 'pl' ? 'nienauczony' : 'not learned')), value => this._formatUi().number(value, {maximumFractionDigits:1}))
         : '',
-      Number(report.calibration_samples) >= 3 && report.typical_error_percent != null ? L.typical(Number(report.typical_error_percent)) : '',
+      Number(report.calibration_samples) >= 3 && report.typical_error_percent != null ? L.typical(Number(report.typical_error_percent), value => this._formatUi().number(value, {maximumFractionDigits:1})) : '',
     ].filter(Boolean);
     const needsSize = blocking.some(c => c.id === 'unknown_capacity') || (report.tracks_water === false);
     const editing = this._capacityEdit === device.vacuum_entity || needsSize;
@@ -4843,8 +4853,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     let path='', previous=null;
     for(const p of points){if(p.value===null){previous=null;continue;} const px=x(p.ts),py=y(p.value); path+=previous?` H ${px} V ${py}`:` M ${px} ${py}`;previous=p;}
     const refills=(data.refillHistory||[]).filter(r=>Number.isFinite(r.ts)&&r.ts>=first&&r.ts<=last);
-    const rows=points.map(p=>`<tr><td>${_esc(time(p.ts))}</td><td>${p.value===null?label('Unknown','Nieznany'):_esc(String(p.value))+'%'}</td></tr>`).join('');
-    const dots=points.filter(p=>p.value!==null).map(p=>`<circle cx="${x(p.ts)}" cy="${y(p.value)}" r="1" fill="var(--primary-color,#0284c7)" tabindex="0" data-chart-tip="${_esc(time(p.ts)+' · '+p.value+'%')}"><title>${_esc(time(p.ts)+' · '+p.value+'%')}</title></circle>`).join('');
+    const pct=v=>`${this._formatUi().number(v,{maximumFractionDigits:1})}%`;
+    const rows=points.map(p=>`<tr><td>${_esc(time(p.ts))}</td><td>${p.value===null?label('Unknown','Nieznany'):_esc(pct(p.value))}</td></tr>`).join('');
+    const dots=points.filter(p=>p.value!==null).map(p=>`<circle cx="${x(p.ts)}" cy="${y(p.value)}" r="1" fill="var(--primary-color,#0284c7)" tabindex="0" data-chart-tip="${_esc(time(p.ts)+' · '+pct(p.value))}"><title>${_esc(time(p.ts)+' · '+pct(p.value))}</title></circle>`).join('');
     const refillRows=refills.map(r=>`<tr><td>${_esc(time(r.ts))}</td><td>${label('Refilled','Dolano')}</td></tr>`).join('');
     const marks=refills.map(r=>`<line x1="${x(r.ts)}" x2="${x(r.ts)}" y1="0" y2="100" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" tabindex="0" data-chart-tip="${_esc(label('Refilled','Dolano')+' · '+time(r.ts))}"><title>${_esc(label('Refilled','Dolano')+' · '+time(r.ts))}</title></line>`).join('');
     const valid=sessions.filter(s=>typeof s.water==='number'&&Number.isFinite(s.water)&&s.water>=0);
@@ -4879,7 +4890,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const periodDelta=periodReady?curMean-prevMean:null, periodPercent=periodReady&&prevMean>0?periodDelta/prevMean*100:null;
     const periodText=periodReady?`${_esc(evidence(reference))} · ${label('Comparable recorded sessions, current 7 local days vs previous 7 at the same local time','Porównywalne zapisane sesje, bieżące 7 dni lokalnych vs poprzednie 7 do tej samej godziny')}: ${_esc(this._formatUi().number(curMean,{maximumFractionDigits:1}))} / ${_esc(this._formatUi().number(prevMean,{maximumFractionDigits:1}))} ml · ${periodDelta>=0?'+':''}${_esc(this._formatUi().number(periodDelta,{maximumFractionDigits:1}))} ml${periodPercent===null?'':` (${periodPercent>=0?'+':''}${_esc(this._formatUi().number(periodPercent,{maximumFractionDigits:1}))}%)`} · ${Math.round(coverage(currentPeriod)*100)}% / ${Math.round(coverage(previousPeriod)*100)}% ${label('of recorded sessions complete','zapisanych sesji pełnych')}`:label('No period comparison — incomplete or incomparable recorded sessions.','Brak porównania okresów — niepełne lub nieporównywalne zapisane sesje.');
     const status=h?.status==='loading'?label('Loading history…','Ładowanie historii…'):h?.status==='error'?label('Could not load history.','Nie udało się wczytać historii.'):label('No recorded water-level history.','Brak zapisanej historii poziomu wody.');
-    const tips=[...points.map(p=>`${time(p.ts)} · ${p.value===null?label('Unknown','Nieznany'):p.value+'%'}`),...refills.map(r=>`${label('Refilled','Dolano')} · ${time(r.ts)}`),...(showBand?[bandLabel]:[])];
+    const tips=[...points.map(p=>`${time(p.ts)} · ${p.value===null?label('Unknown','Nieznany'):pct(p.value)}`),...refills.map(r=>`${label('Refilled','Dolano')} · ${time(r.ts)}`),...(showBand?[bandLabel]:[])];
     const draw=Boolean(path || refills.length || showBand);
     return `<section class="section-block r6-history"><h3>${label('Water history','Historia wody')}</h3><p>${label('Source: HA Recorder, last 30 days, local time. Gaps are unknown.','Źródło: HA Recorder, ostatnie 30 dni, czas lokalny. Luki są nieznane.')}</p>
       ${!path?`<p role="status">${status}</p>${h?.status==='error'?`<button type="button" data-history-retry>${label('Retry','Spróbuj ponownie')}</button>`:''}`:''}

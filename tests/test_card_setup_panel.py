@@ -55,7 +55,11 @@ const reports = JSON.parse(process.argv[1]);
     });
   }
   card._lang = 'pl';
+  // Home Assistant in Polish: numbers follow its locale (5.16.1).
+  const hassBefore = card._hass;
+  card._hass = {...(hassBefore || {}), language: 'pl', locale: {language: 'pl'}};
   out.okPl = card._buildSetupPanel(device, reports.ok);
+  card._hass = hassBefore;
   card._lang = 'en';
   out.unknown = card._buildSetupPanel(device, reports.unknown);
   out.notTrackedEn = card._buildSetupPanel(device, reports.notTracked);
@@ -179,7 +183,9 @@ class CardSetupPanelTests(unittest.TestCase):
         self.assertIn("Enough for about 4 cleanings (about 6.5 days)", html)
         self.assertIn("Last empty tank: the estimate was +7.4% off, then learned", html)
         self.assertIn("Typical error of recent tanks: \u00b14.2%", html)
-        self.assertIn("Wystarczy na ok. 4 sprzątania (ok. 6.5 dni)", self.out["okPl"])
+        self.assertIn("Wystarczy na ok. 4 sprzątania (ok. 6,5 dnia)", self.out["okPl"])
+        self.assertIn("szacunek +7,4%", self.out["okPl"])
+        self.assertIn("±4,2%", self.out["okPl"])
 
     def test_partial_fill_hint_points_to_the_water_card_action(self):
         # 5.16.0: The tank is empty now sits in the water card's action block,

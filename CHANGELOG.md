@@ -12,6 +12,8 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - Polish service description: "przycisk Dolano w karcie" instead of the English button name.
 - Card Diagnostics speak the card's language: in Polish the device calibration, tank percentages, validation error and empty-tank reasons are no longer in English ("5 zbiorników / korekta ×1,36"). Numbers use the local decimal separator ("-11,8%"), and a tank that did not teach the calibration without a recorded reason reads "not used for calibration" instead of "Reason unavailable".
 - One date-and-time format across the card (Diagnostics, History, alerts, Recent refills), following the Home Assistant profile: language, time zone and 12/24-hour clock (12-hour without a leading zero). Before, Diagnostics could show 12-hour time while History showed 24-hour time.
+- Numbers follow the card's language on every tab: History's "Inspect chart point" list and table read "68,2%" in Polish instead of "68.2%" (and no long fractions such as 43.900000000000006%), and the water supply line reads "ok. 12,5 sprzątania".
+- History dates have a month name like Diagnostics ("Dec 6, 5:35 AM", "6 gru, 05:35"; the year is shown when it is not the current one) instead of a numeric date such as 12/6/26.
 - Diagnostics show the assigned signals as one row with their number ("13 signals") instead of 13 identical "Assigned signal" rows; the entities stay in "For reporting".
 - Repairs name the button Home Assistant really shows: Polish "Zatwierdź" everywhere (one Repair said "Prześlij"); English "Submit", Italian "Invia".
 
