@@ -3857,10 +3857,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (!refill && !empty) return '';
     const remaining = pending?.undo ? Math.max(0, Math.ceil((pending.undo.expires - Date.now()) / 1000)) : 0;
     const undo = pending?.undo && remaining > 0 && allowed
-      ? `<button type="button" class="vwm-act vwm-undo" data-vwm-act="undo" data-vacuum="${vacuum}"${busy ? ' disabled' : ''}>${_vwmIcon('undo-variant')}<span data-undo-label>${_esc(L.undoIn(remaining))}</span></button>` : '';
+      ? `<button type="button" class="vwm-act vwm-undo" data-vwm-act="undo" data-vacuum="${vacuum}" title="${_esc(L.undoIn(remaining))}" aria-label="${_esc(L.undoIn(remaining))}"${busy ? ' disabled' : ''}>${_vwmIcon('undo-variant')}<span data-undo-label>${_esc(L.undoIn(remaining))}</span></button>` : '';
     const message = busy ? L.working : pending?.message || (!allowed ? L.noPermission : '');
     const tone = pending?.phase === 'error' ? ' error' : '';
-    return `<div class="vwm-actions${compact ? ' compact' : ''}" role="group" aria-label="${_esc(L.actionsLabel)}">
+    return `<div class="vwm-actions${compact ? ' compact' : ''}${undo ? ' has-undo' : ''}" role="group" aria-label="${_esc(L.actionsLabel)}">
       <div class="vwm-action-buttons">${refill}${empty}${undo}</div>
       <p class="vwm-action-status${tone}" role="status" aria-live="polite">${_esc(message)}</p></div>`;
   }
@@ -3962,6 +3962,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
       }
       const label = this.shadowRoot?.querySelector('[data-undo-label]');
       if (label) label.textContent = this._setupText().undoIn(left);
+      const undoButton = label?.closest('[data-vwm-act="undo"]');
+      if (undoButton) { undoButton.title = this._setupText().undoIn(left); undoButton.setAttribute('aria-label', undoButton.title); }
     }, 1000);
   }
 
@@ -6787,11 +6789,17 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-tile-action .vwm-action-buttons{display:flex;flex-direction:row!important;flex-wrap:nowrap;gap:4px}
 .card .vwm-tile-action .vwm-act{flex:0 0 44px!important;width:44px!important;height:44px;min-height:44px;padding:0!important;gap:0}
 .card .vwm-tile-action .vwm-act>span,.card .vwm-tile-action .vwm-action-status{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-/* Narrow tile (half a phone grid, 160-239 px): the level and percentage always
-   fit; the icon gets smaller, the action is 40 px and only the name may shorten.
-   Below 160 px the tile keeps the value and opens the card for Refilled. */
-@container (max-width:239px){.card:has(.vwm-tile){padding:5px 6px 5px 8px}.vwm-tile .vwm-tile-surface{gap:6px}.vwm-tile .vwm-icon{width:24px;height:24px;flex:0 0 24px;--mdc-icon-size:16px}.card .vwm-tile-action .vwm-act{flex:0 0 40px!important;width:40px!important;min-width:40px;height:40px;min-height:40px}}
-@container (max-width:159px){.card .vwm-tile-action{display:none}}
+/* Narrow tile (half a phone grid, cards of 160-241 px): the level and percentage
+   always fit; the icon gets smaller, the action is 40 px and only the name may
+   shorten. The container is ha-card's content box (card width minus its 1 px
+   border in Home Assistant), so 157 px here means a 159 px card: from a 160 px
+   card the action is shown; below that the tile keeps the value and opens the
+   card for Refilled. */
+@container (max-width:239px){.card:has(.vwm-tile){padding:5px 4px 5px 7px}.vwm-tile .vwm-tile-surface{gap:6px}.vwm-tile .vwm-icon{width:24px;height:24px;flex:0 0 24px;--mdc-icon-size:16px}.card .vwm-tile-action .vwm-act{flex:0 0 40px!important;width:40px!important;min-width:40px;height:40px;min-height:40px}}
+@container (max-width:157px){.card .vwm-tile-action{display:none}}
+/* While Undo is offered the tile shows only Undo, in place of Refilled and The
+   tank is empty now, so the level and percentage stay whole during the countdown. */
+.card .vwm-tile-action .vwm-actions.has-undo .vwm-act:not(.vwm-undo){display:none}
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
