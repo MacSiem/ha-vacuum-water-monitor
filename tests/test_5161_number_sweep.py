@@ -44,6 +44,8 @@ const lang=process.env.LANG_UI;
   card._settingsOpen=new Set(['robots','refilling','thresholds','notifications','signals','calibration','model','access']);
   card._activeTab=tab;card._lastHtml='';card._render({preserveDraft:true});await pause(80);card._lastHtml='';card._render({preserveDraft:true});await pause(30);
   const holder=w.document.createElement('div');holder.innerHTML=card.shadowRoot.innerHTML;holder.querySelectorAll('style,script').forEach(e=>e.remove());
+  // The support report stays English for GitHub issues (test_5161_round4).
+  holder.querySelectorAll('#vwm-diagnostic-report').forEach(e=>e.remove());
   out[tab]=holder.textContent.replace(/\s+/g,' ');
  }
  console.log(JSON.stringify(out));

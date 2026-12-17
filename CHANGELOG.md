@@ -16,6 +16,12 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - History dates have a month name like Diagnostics ("Dec 6, 5:35 AM", "6 gru, 05:35"; the year is shown when it is not the current one) instead of a numeric date such as 12/6/26.
 - Diagnostics show the assigned signals as one row with their number ("13 signals") instead of 13 identical "Assigned signal" rows; the entities stay in "For reporting".
 - Repairs name the button Home Assistant really shows: Polish "Zatwierdź" everywhere (one Repair said "Prześlij"); English "Submit", Italian "Invia".
+- 12-hour times have no leading zero everywhere in the card, also in charts and measurement periods ("Today 7:12 AM", not "07:12 AM"); 24-hour times keep "07:12". The recorded-cycle list in Settings no longer adds a zone offset such as "GMT+1".
+- The small "tile" card keeps its text visible: Refilled and The tank is empty now are round icon buttons in one row inside the tile (their names stay as a tooltip and for screen readers) instead of wide buttons that spilled over the next card on wide screens. On a very narrow tile only Refilled is shown.
+- The estimate band is the same everywhere: the card's "uncertainty ±75%" for a vacuum-then-mop run (±50% when vacuuming and mopping together), the Diagnostics row and the support report all use the value the integration reports.
+- The Diagnostics "For reporting" text is English in every card language (also its values and numbers), so it can be pasted into a GitHub issue as is.
+- Polish counts use the right form: "1 sprzątanie", "3 sprzątania", "6 sprzątań" in History's weekly summary ("1 session" in English).
+- Settings → Prepare optional future measurements: the "no unmeasured transfers" checkbox is now in Polish.
 
 ### Added
 - **Italian translation** of the integration: setup, options, Repairs, entity names, services and the water notifications (Italiano). Other Home Assistant languages keep English. The card stays in English and Polish; its button names are quoted in English in the Italian texts.

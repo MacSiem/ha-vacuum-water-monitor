@@ -60,6 +60,8 @@ function vwmApplyTheme(host) {
 // Localized presentation; raw values remain available to callers for details/export.
 function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
   const hourCycle = preferences.hourCycle || 'h23';
+  // 12-hour clocks have no leading zero ("7:12 AM"); 24-hour keeps "07:12".
+  const hour = hourCycle === 'h12' || hourCycle === 'h11' ? 'numeric' : '2-digit';
   const dateLanguage = preferences.dateLanguage || language;
   const stamp = value => typeof value === 'number' ? (Number.isFinite(value) ? value : NaN) : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
   const localized = (value, options, locale = language) => {
@@ -67,15 +69,16 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
     if (!Number.isFinite(time)) return null;
     try { return new Intl.DateTimeFormat(locale, {timeZone, ...options}).format(time); } catch (_) { return null; }
   };
-  const clock = (value, withOffset = false) => localized(value, {hour:'2-digit', minute:'2-digit', hourCycle, ...(withOffset ? {timeZoneName:'shortOffset'} : {})});
+  const clock = (value, withOffset = false) => localized(value, {hour, minute:'2-digit', hourCycle, ...(withOffset ? {timeZoneName:'shortOffset'} : {})});
   const date = (value, short = false) => localized(value, {day:'numeric', month:'short', ...(short ? {} : {year:'numeric'})}, dateLanguage);
-  const pointLabel = value => localized(value, {year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', hourCycle, timeZoneName:'shortOffset'}, dateLanguage);
+  // The zone offset is shown only where two equal labels need it (a DST hour).
+  const pointLabel = (value, withOffset = false) => localized(value, {year:'numeric', month:'short', day:'numeric', hour, minute:'2-digit', hourCycle, ...(withOffset ? {timeZoneName:'shortOffset'} : {})}, dateLanguage);
   const chartLabels = (values, resolution = 'hour') => {
     const showDate = resolution === 'day' || values.length > 1 && stamp(values.at(-1)) - stamp(values[0]) >= 86400000;
     const labels = values.map(value => resolution === 'day' ? date(value, true) : `${showDate ? date(value, true) + ' ' : ''}${clock(value)}`);
     const counts = new Map();
     for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
-    return labels.map((label, index) => counts.get(label) < 2 ? label : resolution === 'day' ? pointLabel(values[index])
+    return labels.map((label, index) => counts.get(label) < 2 ? label : resolution === 'day' ? pointLabel(values[index], true)
       : `${showDate ? date(values[index], true) + ' ' : ''}${clock(values[index], true)}`);
   };
   // Compact 24-hour axis notation follows the display zone; full point labels
@@ -114,9 +117,8 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
     if (!Number.isFinite(time)) return null;
     try {
       if (short) {
-        const twelve = hourCycle === 'h12' || hourCycle === 'h11';
         return new Intl.DateTimeFormat(dateLanguage, {timeZone, month:'short', day:'numeric', ...(yearOf(time) === yearOf(Date.now()) ? {} : {year:'numeric'}),
-          hour:twelve ? 'numeric' : '2-digit', minute:'2-digit', hourCycle}).format(new Date(time));
+          hour, minute:'2-digit', hourCycle}).format(new Date(time));
       }
       return new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:'medium', timeStyle:'short', hourCycle}).format(new Date(time));
     }
@@ -127,7 +129,7 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
     if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return null;
     try {
       const day = new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:'medium'});
-      const clock = new Intl.DateTimeFormat(language, {timeZone, hour:'2-digit', minute:'2-digit', hourCycle});
+      const clock = new Intl.DateTimeFormat(language, {timeZone, hour, minute:'2-digit', hourCycle});
       return day.format(first) === day.format(last)
         ? `${day.format(first)} (${clock.format(first)}–${clock.format(last)})`
         : `${dateTime(from)} – ${dateTime(to)}`;
@@ -301,6 +303,7 @@ const VWM_WATER_TEXT_PL = {
   "Accepted": "Przyjęty",
   "Not learned": "Nienauczony",
   "Reason unavailable": "Powód niedostępny",
+  "I confirm there are no unmeasured transfers or other water uses from this tank during a measurement cycle.": "Potwierdzam, że w cyklu pomiarowym z tego zbiornika nie ma niemierzonych przelewów ani innego zużycia wody.",
   "Manufacturer data — limited estimate; not used automatically": "Dane producenta — ograniczony szacunek; nieużywany automatycznie",
   "No empty-tank history yet": "Brak historii pustych zbiorników",
   "Typical error": "Typowy błąd",
@@ -3510,7 +3513,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
       mopSystem: device.mop_system || null,
       calibrationLogFactors: _vwmStoredWindow(tankState) || [],
       calibrationHistory: Array.isArray(tankState.calibration_history) ? tankState.calibration_history : [],
-      uncertaintyPercent: userRate || measuredVolume || physicalWhole || nominalActive ? null : device.estimate_basis
+      // One source (5.16.1): the band the integration reports in its health
+      // check (e.g. ±75 % for a vacuum-then-mop estimate); the local
+      // derivation is only a fallback before the first health answer.
+      uncertaintyPercent: Number.isFinite(Number(this._healthFor(device)?.uncertainty_percent)) && this._healthFor(device)?.uncertainty_percent !== null
+        ? Number(this._healthFor(device).uncertainty_percent)
+        : userRate || measuredVolume || physicalWhole || nominalActive ? null : device.estimate_basis
         ? _vwmUncertainty(device.estimate_basis, _vwmStoredWindow(tankState)
           || (Number(tankState.calibration_samples) > 0 && Number(tankState.calibration_factor) > 0 ? [Math.log(Number(tankState.calibration_factor))] : []))
         : (typeof device.uncertainty_percent === 'number' && Number.isFinite(device.uncertainty_percent) ? device.uncertainty_percent : null),
@@ -3841,11 +3849,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const pending = this._waterAction && this._waterAction.vacuum === device.vacuum_entity ? this._waterAction : null;
     const busy = pending?.phase === 'busy';
     const refill = cfg.show_refill_button !== false
-      ? `<button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-plus')}<span>${_esc(L.refilled)}</span></button>` : '';
+      ? `<button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}" title="${_esc(L.refilled)}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-plus')}<span>${_esc(L.refilled)}</span></button>` : '';
     const showEmpty = report && report.manual_empty_button === true && report.tracks_water !== false
       && report.initialized && !report.tank_empty;
     const empty = showEmpty
-      ? `<button type="button" class="vwm-act" data-vwm-act="empty" data-vacuum="${vacuum}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-off-outline')}<span>${_esc(L.markEmpty)}</span></button>` : '';
+      ? `<button type="button" class="vwm-act" data-vwm-act="empty" data-vacuum="${vacuum}" title="${_esc(L.markEmpty)}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-off-outline')}<span>${_esc(L.markEmpty)}</span></button>` : '';
     if (!refill && !empty) return '';
     const remaining = pending?.undo ? Math.max(0, Math.ceil((pending.undo.expires - Date.now()) / 1000)) : 0;
     const undo = pending?.undo && remaining > 0 && allowed
@@ -4273,7 +4281,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return rows;
   }
 
-  _buildDiagnostics(data) {
+  // Rows in the card's language; _buildDiagnostics also builds them once in
+  // English (numbers and dates too) for the support report (5.16.1).
+  _diagnosticRows(data) {
     const rows = [];
     const interruption = data.lastAccountingInterruption;
     if (interruption && typeof interruption === 'object') {
@@ -4388,8 +4398,20 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ? `dostępne (${levels}); nieużywane automatycznie, dopóki model nie potwierdzi, który zbiornik (czysta czy brudna woda) opisują`
         : `available (${levels}); not used automatically until the model confirms which tank (clean or dirty water) they describe`]);
     }
+    return rows;
+  }
+
+  _inEnglish(build) {
+    const lang = this._lang, hass = this._hass;
+    this._lang = 'en';
+    this._hass = hass ? {...hass, language: 'en', locale: {...(hass.locale || {}), language: 'en', number_format: 'language', date_format: 'language'}} : hass;
+    try { return build(); } finally { this._lang = lang; this._hass = hass; }
+  }
+
+  _buildDiagnostics(data) {
+    const rows = this._diagnosticRows(data);
     if (!rows.length && !data.nominalTimeResolution && !data.physicalLearningResolution?.status) return '';
-    const reportRows = rows.map(row => [...row]);
+    const reportRows = this._inEnglish(() => this._diagnosticRows(data));
     const pl = this._lang === 'pl';
     const signalRoles = new Set(Object.keys(data.signals || {}));
     const humanRows = [];
@@ -4777,7 +4799,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <p>${this._waterText("Normal water tracking does not require these measurements. Use them only if you want to provide independently measured data.")}</p>
       <p>${this._waterText("Select a recorded cycle. Optionally enter the water measured to refill the same reservoir to its starting level and your measurement resolution. Review the draft before downloading; nothing is uploaded.")}</p>
       <label>${this._waterText("Recorded cycle")} <select id="cal-cycle" class="maint-input" ${recordedCycles.length ? '' : 'disabled'}>
-        ${recordedCycles.slice(0, 50).map((s, i) => `<option value="${rawCycles.indexOf(s)}" data-cycle-ts="${Number(s.ts)}">${this._waterText("Cycle")} ${i + 1} — ${_esc(this._formatUi().pointLabel(s.ts))}</option>`).join('')}
+        ${recordedCycles.slice(0, 50).map((s, i) => `<option value="${rawCycles.indexOf(s)}" data-cycle-ts="${Number(s.ts)}">${this._waterText("Cycle")} ${i + 1} — ${_esc(this._haDateTime(s.ts) || this._waterText('Time unavailable'))}</option>`).join('')}
       </select></label>
       <label>${this._waterText("Measured refill (ml)")} <input id="cal-observed" class="maint-input" type="number" min="0" step="any" /></label>
       <label>${this._waterText("Measurement resolution (ml)")} <input id="cal-resolution" class="maint-input" type="number" min="0" step="any" /></label>
@@ -4972,6 +4994,14 @@ class HAVacuumWaterMonitor extends HTMLElement {
           </div>
         </div>
       </div>`;
+  }
+
+  // "1 sprzątanie / 2 sprzątania / 5 sprzątań", "1 session / 2 sessions" (5.16.1).
+  _sessionsWord(value) {
+    const pl = this._lang === 'pl';
+    const form = new Intl.PluralRules(pl ? 'pl' : 'en').select(Number(value) || 0);
+    const forms = pl ? {one:'sprzątanie', few:'sprzątania', many:'sprzątań', other:'sprzątania'} : {one:'session', other:'sessions'};
+    return forms[form] || forms.other;
   }
 
   _getSessionsFromStorage(device) {
@@ -5307,9 +5337,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return `<div class="section-block">
       <div class="section-title">${_vwmIcon('calendar-week')} ${this._waterText("This Week (logged)")}</div>
       <div class="stats-grid">
-        <div class="stat-box"><div class="stat-num">${totalSessions}</div><div class="stat-label">${this._waterText("sessions")}</div></div>
-        <div class="stat-box"><div class="stat-num">${knownArea.length ? this._formatUi().number(totalArea, {maximumFractionDigits:0}) : '—'}</div><div class="stat-label">${this._waterText("m² cleaned")} (${knownArea.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
-        <div class="stat-box"><div class="stat-num">${knownWater.length ? this._formatUi().number(totalWater / 1000, {minimumFractionDigits:2,maximumFractionDigits:3}) : '—'}</div><div class="stat-label">${this._waterText("L water")} (${knownWater.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
+        <div class="stat-box"><div class="stat-num">${this._formatUi().number(totalSessions)}</div> <div class="stat-label">${_esc(this._sessionsWord(totalSessions))}</div></div>
+        <div class="stat-box"><div class="stat-num">${knownArea.length ? this._formatUi().number(totalArea, {maximumFractionDigits:0}) : '—'}</div> <div class="stat-label">${this._waterText("m² cleaned")} (${knownArea.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
+        <div class="stat-box"><div class="stat-num">${knownWater.length ? this._formatUi().number(totalWater / 1000, {minimumFractionDigits:2,maximumFractionDigits:3}) : '—'}</div> <div class="stat-label">${this._waterText("L water")} (${knownWater.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
       </div>
     </div>`;
   }
@@ -6686,6 +6716,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .vwm-tile-copy{display:grid;min-width:0}.vwm-tile-copy strong,.vwm-tile-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vwm-tile-copy span{font-size:12px !important}.vwm-tile-short{display:none}
 @container (max-width:279px){.vwm-tile-long{display:none}.vwm-tile-short{display:block}}
 @container (max-width:219px){.vwm-tile-action{display:none}}
+/* Narrow tile: Refilled only, so the level text stays readable; the empty-tank action is one tap away in the open card. */
+@container (max-width:299px){.card .vwm-tile-action [data-vwm-act="empty"]{display:none}}
 @container (max-width:360px){.card .tab-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (max-width:180px){
   .card:has(.vwm-compact:not(.vwm-tile)){padding:8px}
@@ -6748,6 +6780,14 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-link { display:inline-flex; align-items:center; min-height:44px; }
 .card .tab-btn ha-icon.vwm-i { --mdc-icon-size:20px; width:20px; height:20px; }
 @container (max-width:449px){.card .vwm-top{flex-direction:column;align-items:stretch}.card .vwm-top .gauge-wrap{align-self:center}.card .vwm-top .vwm-actions{flex:0 0 auto}.card .vwm-action-buttons{flex-direction:column}.card .vwm-act{flex:0 0 auto;width:100%}}
+/* 5.16.1: the one-row tile keeps its text; its actions are round icon buttons in
+   one row (names stay readable to screen readers and as a tooltip), never a
+   stacked column that spills out of the 56 px tile. */
+.card .vwm-tile-action{flex:0 0 auto;display:flex;align-items:center;min-width:0}
+.card .vwm-tile-action .vwm-actions{flex:0 0 auto;margin:0;padding:0;gap:0}
+.card .vwm-tile-action .vwm-action-buttons{display:flex;flex-direction:row!important;flex-wrap:nowrap;gap:4px}
+.card .vwm-tile-action .vwm-act{flex:0 0 44px!important;width:44px!important;height:44px;min-height:44px;padding:0!important;gap:0}
+.card .vwm-tile-action .vwm-act>span,.card .vwm-tile-action .vwm-action-status{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
