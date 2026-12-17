@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.16.1 (Unreleased)
+## 5.16.1 (2026-12-17)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept.
 
