@@ -10,6 +10,10 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - The Repair no longer shows a raw "Source: unknown" or an ISO time with microseconds. It reads "Recorded on 16 Dec 2026, 14:15 (signal: cleaned-area counter)." in Home Assistant's time zone, and leaves the signal out when it is not known. The card's unknown-balance note and Diagnostics (Last accounting interruption, Balance restored) also use Home Assistant's time zone instead of the browser's, and the interruption reasons are worded instead of codes.
 - SmartThings "vacuum and mop together" is now counted as mopping; before it was charged 0 ml.
 - Polish service description: "przycisk Dolano w karcie" instead of the English button name.
+- Card Diagnostics speak the card's language: in Polish the device calibration, tank percentages, validation error and empty-tank reasons are no longer in English ("5 zbiorników / korekta ×1,36"). Numbers use the local decimal separator ("-11,8%"), and a tank that did not teach the calibration without a recorded reason reads "not used for calibration" instead of "Reason unavailable".
+- One date-and-time format across the card (Diagnostics, History, alerts, Recent refills), following the Home Assistant profile: language, time zone and 12/24-hour clock (12-hour without a leading zero). Before, Diagnostics could show 12-hour time while History showed 24-hour time.
+- Diagnostics show the assigned signals as one row with their number ("13 signals") instead of 13 identical "Assigned signal" rows; the entities stay in "For reporting".
+- Repairs name the button Home Assistant really shows: Polish "Zatwierdź" everywhere (one Repair said "Prześlij"); English "Submit", Italian "Invia".
 
 ### Added
 - **Italian translation** of the integration: setup, options, Repairs, entity names, services and the water notifications (Italiano). Other Home Assistant languages keep English. The card stays in English and Polish; its button names are quoted in English in the Italian texts.

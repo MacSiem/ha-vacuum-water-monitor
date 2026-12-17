@@ -104,11 +104,12 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
   const numbers = new Intl.NumberFormat(language);
   const plurals = new Intl.PluralRules(language);
   const count = (value, forms) => `${numbers.format(value)} ${forms[plurals.select(value)] || forms.other}`;
-  const dateTime = value => {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
-    const time = Date.parse(value);
+  // The one date-and-time format of the card: HA profile language, time zone
+  // and 12/24-hour clock (12-hour without a leading zero), no seconds.
+  const dateTime = (value, short = false) => {
+    const time = typeof value === 'number' ? (value > 0 ? value : NaN) : stamp(value);
     if (!Number.isFinite(time)) return null;
-    try { return new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:'medium', timeStyle:'short', hourCycle}).format(new Date(time)); }
+    try { return new Intl.DateTimeFormat(dateLanguage, {timeZone, dateStyle:short ? 'short' : 'medium', timeStyle:'short', hourCycle}).format(new Date(time)); }
     catch (_) { return null; }
   };
   const range = (from, to) => {
@@ -290,6 +291,7 @@ const VWM_WATER_TEXT_PL = {
   "Accepted": "Przyjęty",
   "Not learned": "Nienauczony",
   "Reason unavailable": "Powód niedostępny",
+  "Manufacturer data — limited estimate; not used automatically": "Dane producenta — ograniczony szacunek; nieużywany automatycznie",
   "No empty-tank history yet": "Brak historii pustych zbiorników",
   "Typical error": "Typowy błąd",
   "Typical error after 3 accepted tanks": "Typowy błąd po 3 zaakceptowanych zbiornikach",
@@ -3633,7 +3635,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const state = entity && this._hass?.states?.[entity];
       const date = state?.last_changed ? new Date(state.last_changed) : ts > 0 ? new Date(ts) : null;
       const time = date && Number.isFinite(date.getTime())
-        ? `<time datetime="${date.toISOString()}">${_esc(date.toLocaleString(this._lang))}</time>`
+        ? `<time datetime="${date.toISOString()}">${_esc(this._haDateTime(date.getTime()) || '')}</time>`
         : `<span class="unknown-time">${this._waterText('Time unavailable')}</span>`;
       reasons.push(`<li data-alert-reason="${key}"><b>${this._waterText(label)}</b><br><small data-alert-source>${this._waterText('Source')}: ${_esc(state?.attributes?.friendly_name || this._waterText(source))} · ${time}</small></li>`);
     };
@@ -3782,10 +3784,22 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <button class="vwm-link" data-open-confidence>${this._waterText('How certain is the estimate?')}</button></section>`;
   }
 
+  _tankErrorPercent(tank) {
+    const value = tank?.error_percent;
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '?';
+    return `${value > 0 ? '+' : ''}${this._formatUi().number(value, {maximumFractionDigits:1})}%`;
+  }
+
+  // Why a tank did not teach the calibration; a plain statement when the
+  // reason was not recorded (never "Reason unavailable").
+  _tankReasonText(tank) {
+    if (tank?.accepted) return this._waterText('Accepted');
+    return (this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[tank?.reason]
+      || (this._lang === 'pl' ? 'nieużyty do kalibracji' : 'not used for calibration');
+  }
+
   _tankErrorText(tank) {
-    const error = typeof tank.error_percent === 'number' && Number.isFinite(tank.error_percent) ? `${tank.error_percent > 0 ? '+' : ''}${tank.error_percent}%` : '?';
-    const reason = (this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[tank.reason] || this._waterText('Reason unavailable');
-    return error + (tank.accepted ? '' : ` (${reason})`);
+    return this._tankErrorPercent(tank) + (tank.accepted ? '' : ` (${this._tankReasonText(tank)})`);
   }
 
   _buildEstimateConfidence(device, data) {
@@ -3795,7 +3809,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const accepted = history.filter(t => t.accepted === true && typeof t.error_percent === 'number' && Number.isFinite(t.error_percent)).length;
     const typical = accepted >= 3 && typeof report?.typical_error_percent === 'number' && Number.isFinite(report.typical_error_percent) ? report.typical_error_percent : null;
     const labels = this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL;
-    const rows = tanks.map((tank,i) => `<tr><th scope="row">${i+1}</th><td data-tank-error>${typeof tank.error_percent === 'number' && Number.isFinite(tank.error_percent) ? `${tank.error_percent>0?'+':''}${tank.error_percent}%` : '?'}</td><td>${tank.accepted ? this._waterText('Accepted') : _esc(labels[tank.reason] || this._waterText('Reason unavailable'))}</td></tr>`).join('');
+    const rows = tanks.map((tank,i) => `<tr><th scope="row">${i+1}</th><td data-tank-error>${_esc(this._tankErrorPercent(tank))}</td><td>${_esc(this._tankReasonText(tank))}</td></tr>`).join('');
     const max = Math.max(1,...tanks.map(t => typeof t.error_percent === 'number' && Number.isFinite(t.error_percent) ? Math.abs(t.error_percent) : 0));
     const chart = tanks.map((tank,i) => `<div class="tank-chart-row"><span>${this._waterText('Tank')} ${i+1}</span><span class="tank-chart-track"><i style="width:${typeof tank.error_percent === 'number' && Number.isFinite(tank.error_percent) ? Math.abs(tank.error_percent)/max*100 : 0}%;background:${tank.accepted ? 'var(--bento-primary,#3b82f6)' : 'var(--bento-text-secondary,#64748b)'}"></i></span><span>${_esc(this._tankErrorText(tank))}</span></div>`).join('');
     return `<details id="vwm-confidence" class="section-block"><summary>${this._waterText('How certain is the estimate?')}</summary>
@@ -4308,7 +4322,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (resolved.source === 'manufacturer_data') {
         rows.push(['Evidence tier', 'Manufacturer data — limited estimate; not used automatically']);
         if (resolved.label) rows.push(['Estimate label', resolved.label]);
-        if (resolved.quantity?.value != null && resolved.quantity?.unit) rows.push(['Declared quantity', `${resolved.quantity.value} ${resolved.quantity.unit}`]);
+        if (resolved.quantity?.value != null && resolved.quantity?.unit) rows.push(['Declared quantity', `${Number.isFinite(Number(resolved.quantity.value)) ? this._formatUi().number(Number(resolved.quantity.value)) : resolved.quantity.value} ${resolved.quantity.unit}`]);
         if (resolved.basis_ids?.length) rows.push(['Estimate basis', resolved.basis_ids.join(', ')]);
         if (resolved.limitations?.length) rows.push(['Estimate limitations', resolved.limitations.join('; ')]);
       } else if (resolved.source === 'verified_model' || resolved.source === 'device_calibration') {
@@ -4319,7 +4333,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (resolved.profile_id) rows.push(['Consumption profile', resolved.profile_id]);
       if (resolved.dataset_version) rows.push(['Dataset version', resolved.dataset_version]);
       if (resolved.confidence) rows.push(['Consumption evidence', resolved.confidence]);
-      if (resolved.validation?.max_error_ml != null) rows.push(['Observed holdout maximum error', `${resolved.validation.max_error_ml} ml (not a guaranteed bound)`]);
+      if (resolved.validation?.max_error_ml != null) rows.push(['Observed holdout maximum error', `${this._formatMl(resolved.validation.max_error_ml)} (${this._lang === 'pl' ? 'to nie gwarantowana granica' : 'not a guaranteed bound'})`]);
       else rows.push(['Independent accuracy', 'Not measured']);
       if (resolved.exposure_domain) rows.push(['Applicable exposure', `${resolved.exposure_domain.min}–${resolved.exposure_domain.max}; ${resolved.unit || ''}`]);
     }
@@ -4336,28 +4350,49 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (entity) rows.push([role, entity]);
     }
     if (data.accountingSource || data.stateReason || data.accountingEvidence) rows.push(['Accounting', [data.accountingSource, data.accountingRate != null ? `rate ${data.accountingRate}` : null, data.stateReason, data.accountingEvidence].filter(Boolean).join(' / ')]);
-    if (data.estimatedM2PerActiveMinute != null && Number.isFinite(Number(data.estimatedM2PerActiveMinute))) rows.push(['Active-time conversion', `${Number(data.estimatedM2PerActiveMinute)} m\u00B2/min`]);
+    if (data.estimatedM2PerActiveMinute != null && Number.isFinite(Number(data.estimatedM2PerActiveMinute))) rows.push(['Active-time conversion', `${this._formatUi().number(Number(data.estimatedM2PerActiveMinute), {maximumFractionDigits:3})} m\u00B2/min`]);
     if (data.estimateBasis) rows.push(['Estimate basis', VWM_BASIS_LABEL[data.estimateBasis] || data.estimateBasis]);
     if (data.mopSystem) rows.push(['Mop system', String(data.mopSystem).replace(/_/g, ' ')]);
-    if (data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent))) rows.push(['Estimate uncertainty', `\u00B1${Number(data.uncertaintyPercent)}%`]);
+    if (data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent))) rows.push(['Estimate uncertainty', `\u00B1${this._formatUi().number(Number(data.uncertaintyPercent), {maximumFractionDigits:1})}%`]);
     const tanks = (data.calibrationHistory || []).slice(0, 5);
-    if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(', ')]);
+    if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(' · ')]);
     if (data.calibrationPending) rows.push(['Calibration check', 'An unusual tank result waits for the next tank to confirm it']);
     if (data.intensityUnmapped) rows.push(['Water level', `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]);
     if (Number(data.bridgedGaps) > 0) rows.push(['Signal gaps bridged', String(Number(data.bridgedGaps))]);
     const refills = (data.refillHistory || []).slice(0, 5);
-    if (refills.length) rows.push(['Recent refills', refills.map(r => `${this._formatReset(r.ts)} (${this._waterText(VWM_REFILL_SOURCE_LABEL[r.source] || r.source)})`).join(', ')]);
+    if (refills.length) rows.push(['Recent refills', refills.map(r => {
+      const how = VWM_REFILL_SOURCE_LABEL[r.source];
+      return `${this._haDateTime(r.ts) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`;
+    }).join(' · ')]);
     const userRateText = this._userRateCorrectionText(data);
     if (userRateText) rows.push([this._lang === 'pl' ? 'Twoja stawka i korekta' : 'Your rate and correction', userRateText]);
-    else if (Number(data.calibrationSamples) > 0) rows.push(['Device calibration', `${Number(data.calibrationSamples)} ${Number(data.calibrationSamples) === 1 ? 'tank' : 'tanks'} / correction \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
+    else if (Number(data.calibrationSamples) > 0) {
+      const samples = Number(data.calibrationSamples);
+      const tanksText = this._formatUi().count(samples, this._lang === 'pl' ? {one:'zbiornik', few:'zbiorniki', many:'zbiorników', other:'zbiornika'} : {one:'tank', other:'tanks'});
+      rows.push(['Device calibration', `${tanksText} / ${this._lang === 'pl' ? 'korekta' : 'correction'} \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
+    }
     if (data.waterAnchorSource || data.waterAnchorKind || data.waterAnchorConfidence) rows.push(['Water anchor', [data.waterAnchorSource, data.waterAnchorKind, data.waterAnchorConfidence].filter(Boolean).join(' / ')]);
     if ((data.tankLevel != null || data.dockTankLevel != null) && !data.tankSemanticsConfirmed) {
-      rows.push(['Tank percentages', `available (${[data.tankLevel, data.dockTankLevel].filter(value => value != null).join(' / ')}), not used automatically until the model confirms clean/dirty semantics`]);
+      const levels = [data.tankLevel, data.dockTankLevel].filter(value => value != null).map(value => Number.isFinite(Number(value)) ? `${this._formatUi().number(Number(value))}%` : String(value)).join(' / ');
+      rows.push(['Tank percentages', this._lang === 'pl'
+        ? `dostępne (${levels}); nieużywane automatycznie, dopóki model nie potwierdzi, który zbiornik (czysta czy brudna woda) opisują`
+        : `available (${levels}); not used automatically until the model confirms which tank (clean or dirty water) they describe`]);
     }
     if (!rows.length && !data.nominalTimeResolution && !data.physicalLearningResolution?.status) return '';
     const reportRows = rows.map(row => [...row]);
     const pl = this._lang === 'pl';
-    const humanRows = rows.map(([label, value]) => this._humanDiagnosticRow(label, value, data));
+    const signalRoles = new Set(Object.keys(data.signals || {}));
+    const humanRows = [];
+    let signalCount = 0;
+    for (const [label, value] of rows) {
+      if (signalRoles.has(label)) { signalCount += 1; continue; }
+      humanRows.push(this._humanDiagnosticRow(label, value, data));
+    }
+    if (signalCount) {
+      const where = humanRows.findIndex(([label]) => label === (pl ? 'Bilans wody' : 'Water accounting'));
+      const row = [pl ? 'Przypisane sygnały' : 'Assigned signals', `${this._formatUi().count(signalCount, pl ? {one:'sygnał', few:'sygnały', many:'sygnałów', other:'sygnału'} : {one:'signal', other:'signals'})}; ${pl ? 'encje w szczegółach zgłoszenia' : 'entities in reporting details'}`];
+      if (where >= 0) humanRows.splice(where, 0, row); else humanRows.push(row);
+    }
     humanRows.push(...this._physicalLearningRows(data.physicalLearningResolution));
     if (data.physicalLearningResolution?.status) reportRows.push(['physical_learning_resolution', JSON.stringify(data.physicalLearningResolution)]);
     const nominal = data.nominalTimeResolution;
@@ -4366,7 +4401,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const stage = nominal.status === 'active' ? (pl ? 'Szacunek czasowy aktywny' : 'Time estimate active')
         : nominal.status === 'provisional' ? (pl ? 'Wstępna nauka zużycia' : 'Provisional consumption learning')
         : (pl ? 'Oczekiwanie na pełny cykl zbiornika' : 'Waiting for a complete tank cycle');
-      humanRows.push([pl ? 'Nauka zużycia' : 'Consumption learning', `${stage} · ${count} ${pl ? 'cykli. Podstawa: nominalny czas od pełnego do pustego zbiornika. Dokładność nie została ustalona.' : 'cycles. Basis: nominal full-to-empty time. Accuracy has not been established.'}`]);
+      const cycles = this._formatUi().count(count, pl ? {one:'cykl', few:'cykle', many:'cykli', other:'cyklu'} : {one:'cycle', other:'cycles'});
+      humanRows.push([pl ? 'Nauka zużycia' : 'Consumption learning', `${stage} · ${cycles}. ${pl ? 'Podstawa: nominalny czas od pełnego do pustego zbiornika. Dokładność nie została ustalona.' : 'Basis: nominal full-to-empty time. Accuracy has not been established.'}`]);
       const rate = Number(nominal.usage_ml_per_active_minute);
       if (nominal.usage_ml_per_active_minute != null && Number.isFinite(rate) && rate > 0) humanRows.push([pl ? 'Nominalne zużycie w czasie' : 'Nominal time consumption', `${this._formatUi().number(rate, {maximumFractionDigits:3})} ml/min · ${pl ? 'szacunek, nie pomiar objętości' : 'estimate, not a volume measurement'}`]);
       const residual = Number(nominal.residual_assumed_percent);
@@ -4379,19 +4415,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _formatUi() { return createFormatUi.forHass(this._hass); }
 
-  // A moment in Home Assistant's own time zone (Settings → System → General),
-  // without seconds, also when the browser is elsewhere (5.16.1, #26).
-  _haDateTime(ts) {
-    const time = Number(ts);
+  // A moment as Home Assistant's profile shows it (language, time zone,
+  // 12/24-hour clock), without seconds; the one formatter of the card (5.16.1).
+  _haDateTime(ts, short = false) {
+    const time = typeof ts === 'string' && !/^\d+$/.test(ts) ? Date.parse(ts) : Number(ts);
     if (!Number.isFinite(time) || time <= 0) return null;
-    const language = this._hass?.locale?.language || this._hass?.language || this._lang || 'en';
-    const options = {dateStyle: 'medium', timeStyle: 'short'};
-    const zone = this._hass?.config?.time_zone;
-    for (const extra of [zone ? {timeZone: zone} : null, {}]) {
-      if (!extra) continue;
-      try { return new Intl.DateTimeFormat(language, {...options, ...extra}).format(new Date(time)); } catch (_) {}
-    }
-    return null;
+    return this._formatUi().dateTime(time, short);
   }
 
   _interruptionWords(reasons) {
@@ -4458,7 +4487,6 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     if (label.startsWith(text('Balanced') + ' ')) return [code(label.slice((text('Balanced')+' ').length)), value];
     if (label in (data.reservoirsMl || {})) return [code(label), value];
-    if (label in (data.signals || {})) return [pl ? 'Przypisany sygnał' : 'Assigned signal', pl ? 'Przypisany; identyfikator w szczegółach zgłoszenia' : 'Assigned; identifier in reporting details'];
     const specific = {
       'Consumption method': [pl ? 'Metoda zużycia' : 'Consumption method', data.consumptionResolution && !(data.estimateBasis && data.consumptionResolution.source === 'unknown') ? [data.consumptionResolution.source,data.consumptionResolution.method,data.consumptionResolution.reason].filter(Boolean).map(code).join(' · ') : text(value)],
       'Resolution': [pl ? 'Dopasowanie modelu' : 'Model matching', codes([data.profileSource,data.profileConfidence])],
@@ -4800,7 +4828,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     sessions=sessions.map(session=>({...session,water:this._sessionNumber(session.water)}));
     const pl=this._lang==='pl', h=this._waterHistory?.vacuum===device?.vacuum_entity?this._waterHistory:null;
     const label=(en,pol)=>pl?pol:en;
-    const time=ts=>new Intl.DateTimeFormat(pl?'pl-PL':'en-GB',{timeZone:this._hass?.config?.time_zone || undefined,dateStyle:'short',timeStyle:'short'}).format(new Date(ts));
+    const time=ts=>this._haDateTime(ts,true)||'';
     const points=h?.points || [], now=Date.now(), first=now-30*86400000;
     const forecast=this._supplyPresentation(device,data), days=forecast.report?.supply?.days_left;
     const showBand=forecast.known && forecast.band!==null && Number(forecast.report?.supply?.basis_runs||0)>=3 && typeof days==='number' && Number.isFinite(days) && days>=0;
