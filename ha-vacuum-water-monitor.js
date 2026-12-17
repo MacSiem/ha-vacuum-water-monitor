@@ -6715,7 +6715,6 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .vwm-tile-surface{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0}
 .vwm-tile-copy{display:grid;min-width:0}.vwm-tile-copy strong,.vwm-tile-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vwm-tile-copy span{font-size:12px !important}.vwm-tile-short{display:none}
 @container (max-width:279px){.vwm-tile-long{display:none}.vwm-tile-short{display:block}}
-@container (max-width:219px){.vwm-tile-action{display:none}}
 /* Narrow tile: Refilled only, so the level text stays readable; the empty-tank action is one tap away in the open card. */
 @container (max-width:299px){.card .vwm-tile-action [data-vwm-act="empty"]{display:none}}
 @container (max-width:360px){.card .tab-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -6788,6 +6787,11 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-tile-action .vwm-action-buttons{display:flex;flex-direction:row!important;flex-wrap:nowrap;gap:4px}
 .card .vwm-tile-action .vwm-act{flex:0 0 44px!important;width:44px!important;height:44px;min-height:44px;padding:0!important;gap:0}
 .card .vwm-tile-action .vwm-act>span,.card .vwm-tile-action .vwm-action-status{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* Narrow tile (half a phone grid, 160-239 px): the level and percentage always
+   fit; the icon gets smaller, the action is 40 px and only the name may shorten.
+   Below 160 px the tile keeps the value and opens the card for Refilled. */
+@container (max-width:239px){.card:has(.vwm-tile){padding:5px 6px 5px 8px}.vwm-tile .vwm-tile-surface{gap:6px}.vwm-tile .vwm-icon{width:24px;height:24px;flex:0 0 24px;--mdc-icon-size:16px}.card .vwm-tile-action .vwm-act{flex:0 0 40px!important;width:40px!important;min-width:40px;height:40px;min-height:40px}}
+@container (max-width:159px){.card .vwm-tile-action{display:none}}
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
