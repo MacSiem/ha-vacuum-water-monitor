@@ -46,7 +46,7 @@ def anchor_scope_matches(device: dict[str, Any], source: str) -> bool:
 REVERT_FIELDS = (
     "used_ml", "cycle_action_totals", "accounting_incomplete", "refill_full_unconfirmed",
     "missing_usage_rate_reason", "initialized", "last_reset_ts", "last_reset_iso", "last_reset_source",
-    "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml",
+    "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml", "cycle_uncounted_interval",
     "cycle_sequential_estimate", "cycle_mode_ml", "cycle_phase_undetected_ml", "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
     "last_accounting_interruption",
 )
@@ -176,6 +176,7 @@ def apply_refill(
         cycle_full_confirmed=full_confirmed,
         cycle_unobserved_refill_possible=False,
         cycle_crossing_spread_ml=0,
+        cycle_uncounted_interval=False,
         cycle_sequential_estimate=False,
         cycle_mode_ml={"reset_ts": now_ts},
         cycle_phase_undetected_ml=0,

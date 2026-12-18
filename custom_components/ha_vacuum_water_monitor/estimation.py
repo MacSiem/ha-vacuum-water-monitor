@@ -349,6 +349,16 @@ def phase_band_percent(undetected_ml: Any, used_ml: Any, share_learned: bool) ->
     return int(math.ceil(share * weight))
 
 
+UNCOUNTED_INTERVAL_BAND_PERCENT = 10
+
+
+def crossing_band_percent(spread_ml: Any, used_ml: Any) -> int:
+    """Extra band for water charged across setting changes without a known rate."""
+    if not _finite(spread_ml) or not _finite(used_ml) or spread_ml <= 0 or used_ml <= 0:
+        return 0
+    return int(round(100 * min(1.0, float(spread_ml) / float(used_ml))))
+
+
 def empty_calibration_window() -> dict[str, Any]:
     return {"log_factors": [], "factor": 1.0, "samples": 0, "pending_log_factor": None, "pending_context": None}
 
@@ -558,7 +568,13 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
     if state.get("cycle_sequential_estimate") and not phase and not isinstance(state.get("cycle_mode_ml"), dict):
         # A tank started by 5.16.x with an undetected phase and nothing to size it.
         phase = UNDETECTED_PHASE_BAND_PERCENT // 2
-    total = min(MAX_TOTAL_BAND_PERCENT, percent + phase) if phase else percent
+    # Intervals at a setting change charged between two rates, or estimated
+    # at the known one (5.17.0): their share of the water is uncertain, and a
+    # lost interval that could not be estimated adds a fixed margin.
+    crossing = crossing_band_percent(state.get("cycle_crossing_spread_ml"), used)
+    if state.get("cycle_uncounted_interval"):
+        crossing += UNCOUNTED_INTERVAL_BAND_PERCENT
+    total = min(MAX_TOTAL_BAND_PERCENT, percent + phase + crossing) if (phase or crossing) else percent
     return {"percent": int(total), "n": n, "mode": mode, "last_ts": view["last_ts"],
             "source": "refills" if n else "prior", "phase_percent": phase,
             "calibration": "robot_pooled" if pooled else None}
