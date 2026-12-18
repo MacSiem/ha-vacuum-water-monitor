@@ -49,7 +49,8 @@ async def test_source_rename_acl_old_id_reuse_and_real_replacement(hass,hass_ws_
  hass.states.async_set(replacement.entity_id,'1');await refresh()
  s=(await storage.async_get_state())['tank_states'][VACUUM]
  assert replacement.id!=stable_id and s['accounting_calibration_context']!=old_digest
- assert s['calibration_factor']==1 and s['calibration_samples']==0
+ # 5.17.0: no tanks of its own yet, so it starts from the robot's pooled scale.
+ assert s['calibration_factor']==1.3 and s['calibration_samples']==0 and s['calibration_basis']=='robot_pooled'
  assert s['nominal_calibration_contexts'][old_digest]['calibration_factor']==1.3
  # Even if the same locator is allowed, the deleted source UUID cannot be resolved.
  await scoped.send_json_auto_id({'type':f'{DOMAIN}/get_state'});result=await scoped.receive_json();assert result['success']
