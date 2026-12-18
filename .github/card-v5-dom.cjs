@@ -308,7 +308,7 @@ test('unknown balance says since when, why and what to do in PL and EN for admin
    card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
    const note=card.shadowRoot.querySelector('.balance-unknown');
    assert.ok(note,`${lang} admin=${admin}`);
-   const since=card._haDateTime(ts); // 5.16.1: Home Assistant's time zone, no seconds
+   const since=card._haDateTime(ts,true); // HA time zone, no seconds; 5.17.0: no year in the current year, like History
    assert.ok(since && note.textContent.includes(`${head} ${since}: ${reason}. ${action}`),note.textContent);
    assert.equal(note.getAttribute('role'),'status');
    assert.ok(!note.closest('details'),'visible without opening Details');

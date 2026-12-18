@@ -283,7 +283,7 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
     throw Error(msg.type);
    }};
   const expectLitres=value=>{
-    if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),Math.round(value*10)/10);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
+    if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),Math.round(value*10)/10);assert.match(unit.textContent,/^\s*\/\s*4[.,]0\s*L$/);}
     else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,new RegExp(value.toFixed(1).replace('.', '[.,]')+'\\s*L'));
   };
   card._hass=hass;card._refreshHealth=()=>null;
@@ -351,7 +351,7 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
   assert.equal(reads,2);assert.equal(lists,2);
   assert.deepEqual([...card._serverState.ambiguous_vacuum_ids],[]);
   assert.doesNotMatch(card.shadowRoot.textContent,/Card paused/);
-  if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),4);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
+  if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),4);assert.match(unit.textContent,/^\s*\/\s*4[.,]0\s*L$/);}
   else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,/4[.,]0\s*L/);
   assert(card.shadowRoot.querySelector('.refill-btn'));
   await new Promise(r=>setTimeout(r,40));assert.equal(reads,2);assert.equal(lists,2);

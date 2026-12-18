@@ -3698,7 +3698,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const state = entity && this._hass?.states?.[entity];
       const date = state?.last_changed ? new Date(state.last_changed) : ts > 0 ? new Date(ts) : null;
       const time = date && Number.isFinite(date.getTime())
-        ? `<time datetime="${date.toISOString()}">${_esc(this._haDateTime(date.getTime()) || '')}</time>`
+        ? `<time datetime="${date.toISOString()}">${_esc(this._haDateTime(date.getTime(), true) || '')}</time>`
         : `<span class="unknown-time">${this._waterText('Time unavailable')}</span>`;
       reasons.push(`<li data-alert-reason="${key}"><b>${this._waterText(label)}</b><br><small data-alert-source>${this._waterText('Source')}: ${_esc(state?.attributes?.friendly_name || this._waterText(source))} · ${time}</small></li>`);
     };
@@ -4173,7 +4173,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
       const bandSource=data.waterEmpty ? null : this._bandSource(device, data, presentation);
       const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
-      const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._litreLocale()))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(this._formatUi().number(data.totalMl/1000,{maximumFractionDigits:2})):''} L</span>`;
+      const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._litreLocale()))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(_vwmLitres(data.totalMl/1000, this._litreLocale())):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
         <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span data-band-source>${_esc(confidence)}</span></div></button>
@@ -4197,7 +4197,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ${noWaterTracking ? '' : `
         <div class="device-body">
           <div class="details">
-            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? `${this._waterText(data.waterEmpty ? 'Tank empty' : 'Unknown')}${data.totalMl > 0 ? ' / '+this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})+' L' : ''}` : `${remainingText} / ${this._formatUi().number(data.totalMl/1000, {minimumFractionDigits:1,maximumFractionDigits:1})} L`}</span></div>
+            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? `${this._waterText(data.waterEmpty ? 'Tank empty' : 'Unknown')}${data.totalMl > 0 ? ' / '+_vwmLitres(data.totalMl/1000, this._litreLocale())+' L' : ''}` : `${remainingText} / ${_vwmLitres(data.totalMl/1000, this._litreLocale())} L`}</span></div>
             <div class="row"><span class="row-label">${_vwmIcon('water-outline')} ${L.used}</span><span class="row-val">${usedText}</span></div>
             ${partialUsedRow}
             ${extraRows}
@@ -4226,7 +4226,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ? (pl ? 'wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika' : 'a refill was detected, but nobody confirmed the tank is full')
       : group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
     const ts = Number(interruption?.ts);
-    const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._haDateTime(ts) : null;
+    const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._haDateTime(ts, true) : null;
     const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (since ? `Water level unknown since ${since}` : 'Water level unknown');
     const action = unconfirmed
       ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : 'If the tank is full now, press Refilled.')
@@ -4355,7 +4355,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const rows = [];
     const interruption = data.lastAccountingInterruption;
     if (interruption && typeof interruption === 'object') {
-      rows.push(['Last accounting interruption', this._haDateTime(interruption.ts) || this._waterText('Time unavailable')]);
+      rows.push(['Last accounting interruption', this._haDateTime(interruption.ts, true) || this._waterText('Time unavailable')]);
       rows.push(['Interruption reason codes', Array.isArray(interruption.reasons) ? interruption.reasons.join(', ') : this._waterText('Reason unavailable')]);
       const sample = interruption.area_observation;
       if (sample && typeof sample === 'object') {
@@ -4369,7 +4369,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       }
       if (interruption.resolved_ts > 0) {
         const how = VWM_REFILL_SOURCE_LABEL[interruption.refill_source];
-        rows.push(['Balance restored', `${this._haDateTime(interruption.resolved_ts) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`]);
+        rows.push(['Balance restored', `${this._haDateTime(interruption.resolved_ts, true) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`]);
       }
     }
     const actionLabels = {floor_mopping:'Recorded floor doses',mop_wash:'Recorded mop-wash doses',whole_cycle:'Recorded whole-cycle doses',real_sensor:'Recorded sensor doses'};
@@ -4457,7 +4457,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const refills = (data.refillHistory || []).slice(0, 5);
     if (refills.length) rows.push(['Recent refills', refills.map(r => {
       const how = VWM_REFILL_SOURCE_LABEL[r.source];
-      return `${this._haDateTime(r.ts) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`;
+      return `${this._haDateTime(r.ts, true) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`;
     }).join(' · ')]);
     const userRateText = this._userRateCorrectionText(data);
     if (userRateText) rows.push([this._lang === 'pl' ? 'Twoja stawka i korekta' : 'Your rate and correction', userRateText]);
