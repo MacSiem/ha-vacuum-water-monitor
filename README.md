@@ -113,7 +113,7 @@ itself on your robot:
    minus its configured residual (5% by default, not a measured pump threshold). The indicative uncertainty
    is retained until the first tank emptied after a full refill. From 5.17 the range comes from
    the real errors of the last such tanks (up to 8 per mode): the card shows it in litres with
-   "from N refills · last <date>", Diagnostics shows the percentage. Before the first refill the
+   one decimal, rounded outwards ("3.6–3.8 L · from 3 refills · last Dec 17"; PL "3,6–3,8 L"), Diagnostics shows the percentage. Before the first refill the
    card says "more accurate after the first refill to full". Agreement between tanks does not
    establish physical accuracy. Vacuum-then-mop and vacuum-and-mop-together tanks each teach
    their own correction; a tank that mixed the modes teaches neither. From 5.17 every setting the

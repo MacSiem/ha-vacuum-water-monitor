@@ -178,14 +178,15 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["root"], out["www"])
         low, high, empty = out["root"]
         # Roller +-50 %, 369 ml used of 4 L: 4 - 0.369 x 1.5 .. 4 - 0.369 x 0.5; the ring is the point estimate.
-        self.assertEqual(low["range"], "3,45–3,82")
-        self.assertIn("3,45–3,82 L", low["answer"])
+        # 3.4465..3.8155 L, rounded outwards to one decimal (5.17.0).
+        self.assertEqual(low["range"], "3,4–3,9")
+        self.assertIn("3,4–3,9 L", low["answer"])
         self.assertAlmostEqual(low["gauge"], 90.775)
         # Near empty the range reaches zero: the risk is not understated.
-        self.assertEqual(high["range"], "0,00–2,20")
+        self.assertEqual(high["range"], "0–2,2")
         self.assertAlmostEqual(high["gauge"], 10.0)
         # Nothing used: no spread.
-        self.assertEqual(empty["range"], "4,00")
+        self.assertEqual(empty["range"], "4,0")
         self.assertEqual(empty["gauge"], 100.0)
 
 class CardPerformanceTests(unittest.TestCase):

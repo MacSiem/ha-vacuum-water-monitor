@@ -199,6 +199,22 @@ const _vwmEmojiIcon = (value) => {
 };
 const _escBase = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const _esc = (s) => _escBase(_asText(s));
+
+// 5.17.0: the ends of a litre range: one decimal, locale-aware; exactly 0 is "0".
+function _vwmLitres(value, lang) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '--';
+  if (Math.abs(n) < 0.05) return '0';
+  return n.toLocaleString(lang === 'pl' ? 'pl-PL' : 'en-US', {minimumFractionDigits:1, maximumFractionDigits:1});
+}
+
+// A litre range rounded outwards to 0.1 L: the lower end down, the upper end up,
+// so it never claims more precision than it has and never collapses to "3.7–3.7".
+function _vwmLitreRange(lower, upper, lang) {
+  const lo = Math.max(0, Math.floor(Number(lower) * 10 + 1e-6) / 10);
+  const hi = Math.max(lo, Math.ceil(Number(upper) * 10 - 1e-6) / 10);
+  return lo === hi ? _vwmLitres(lo, lang) : `${_vwmLitres(lo, lang)}–${_vwmLitres(hi, lang)}`;
+}
 const SUPPORT_DISMISSED_KEY = 'ha-vacuum-water-monitor-support-dismissed';
 const supportDismissed = () => { try { return localStorage.getItem(SUPPORT_DISMISSED_KEY) === '1'; } catch (_) { return false; } };
 const ownDonateFooter = (lang = "en") => `<section class="donate-section" data-source="own-card"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer">${lang === "pl" ? "Opcjonalne wsparcie HA Tools" : "Optional support for HA Tools"}</a><button type="button" class="support-dismiss" aria-label="${lang === "pl" ? "Ukryj odnośnik wsparcia" : "Dismiss support link"}">×</button></section>`;
@@ -3768,8 +3784,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const used = Math.max(0, capacity - remaining);
       const lower = Math.max(0, capacity - used * (1 + band));
       const upper = Math.min(capacity, capacity - used * (1 - band));
-      const format = n => n.toLocaleString(this._lang === 'pl' ? 'pl-PL' : 'en-US', {minimumFractionDigits:2,maximumFractionDigits:2});
-      return format(lower) === format(upper) ? format(lower) : `${format(lower)}–${format(upper)}`;
+      // One decimal, rounded outwards (the range never narrows); a range that
+      // differs only below 0.1 L shows its outer tenths, never "3,7–3,7".
+      return _vwmLitreRange(lower, upper, this._lang);
     };
     return {report, known, band, range, waterRange};
   }
@@ -4015,7 +4032,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
     const presentation = this._supplyPresentation(device, data);
     const waterRange = presentation.known && !data.waterEmpty ? presentation.waterRange(data.remainingL, data.totalMl / 1000) : null;
-    const remainingText = waterRange ? `${waterRange} L` : data.remainingL != null ? `${this._formatUi().number(Number(data.remainingL), {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
+    const remainingText = waterRange ? `${waterRange} L` : data.remainingL === 0 ? '0 L' : data.remainingL != null ? `${this._formatUi().number(Number(data.remainingL), {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const usedText = data.usedMl != null ? `${this._formatUi().number(Number(data.usedMl)/1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
     const partialUsedRow = data.partialUsedMl != null
       ? `<div class="row"><span class="row-label">${this._waterText('Recorded estimate (incomplete)')}</span><span class="row-val">${this._formatUi().number(data.partialUsedMl / 1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L</span></div>` : '';

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -62,8 +63,9 @@ def notification_id(vacuum_entity: str) -> str:
     return f"{DOMAIN}_water_{vacuum_entity.replace('.', '_')}"
 
 
-def _litres(value: float, lang: str) -> str:
-    text = f"{max(0.0, value) / 1000:.2f}"
+def _litres(tenths: int, lang: str) -> str:
+    """Litres with one decimal (the card's format); exactly 0 is "0"."""
+    text = "0" if tenths <= 0 else f"{tenths / 10:.1f}"
     return text.replace(".", ",") if lang in {"pl", "it"} else text
 
 
@@ -76,8 +78,11 @@ def water_range_text(estimate: dict[str, Any], lang: str) -> str:
     if not isinstance(remaining, (int, float)) or not isinstance(total, (int, float)) or total <= 0:
         return f"{percent}%" if isinstance(percent, (int, float)) else "?"
     low = total * low_percent / 100 if isinstance(low_percent, (int, float)) else remaining
-    lower, upper = _litres(min(low, remaining), lang), _litres(remaining, lang)
-    litres = lower if lower == upper else f"{lower}–{upper}"
+    # Rounded outwards to 0.1 L like the card: the range never narrows or collapses.
+    low_tenths = max(0, math.floor(max(0.0, min(low, remaining)) / 100 + 1e-6))
+    high_tenths = max(low_tenths, math.ceil(max(0.0, remaining) / 100 - 1e-6))
+    lower, upper = _litres(low_tenths, lang), _litres(high_tenths, lang)
+    litres = lower if low_tenths == high_tenths else f"{lower}–{upper}"
     shown = f" ({round(percent)}%)" if isinstance(percent, (int, float)) else ""
     return f"{litres} L{shown}"
 
