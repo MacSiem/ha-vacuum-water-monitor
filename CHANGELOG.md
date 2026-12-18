@@ -15,6 +15,9 @@ Update through HACS and restart Home Assistant; settings, calibration, entities 
 - A robot model the database does not know starts from the mop system of its series when the database's models of that series agree (for example a new Roborock Qrevo Edge: rotating pads; a "Flow" model: roller) instead of the flat generic rate. It stays labelled as a generic estimate with the same starting range.
 - Diagnostics list which water-relevant settings the robot's integration reports ("Settings in the estimate") and which it does not ("Not reported by the integration"). A setting that isn't reported is not guessed.
 
+### Fixed
+- **The first square metres of a run are no longer lost when the area counter skips 0.** Ecovacs, Roborock and Dreame report the cleaned area per task; the sensor often still shows the previous task's area when the robot already reports cleaning, and its first update can be a small value (30 m² → 5 m²) instead of 0. 5.16.1 took that drop for a counter glitch: the area before it was not charged (about 50 ml per run on a roller robot) and the tank was marked interrupted, so it could not teach the calibration. While a run has not counted any area yet, such a drop now starts the new task's count. A drop after the run has counted area is still treated as an interruption.
+
 ## 5.16.1 (2026-12-18)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept.

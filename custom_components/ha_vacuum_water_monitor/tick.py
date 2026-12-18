@@ -807,9 +807,19 @@ def _tick_device_pass(
     # keeps the whole run instead of only the last task.
     _previous_area = _float_or_none(state.get("last_area"))
     task_restarted = False
+    start_area = _float_or_none(state.get("session_start_area")) or 0.0
+    # A per-task counter (Ecovacs stats_area, Roborock cleaning_area, Dreame
+    # cleaned area) often still shows the previous task's area when the robot
+    # already reports cleaning; its first update of the new task can then be a
+    # small nonzero value instead of 0. While this session has not counted any
+    # area yet, such a drop is the new task's counter, not a glitch (5.17.0).
+    stale_restart = (state.get("session_start_ts") and curr_area is not None and _previous_area is not None
+                     and curr_area + AREA_COUNTER_JITTER_M2 < _previous_area
+                     and _previous_area <= start_area + AREA_COUNTER_JITTER_M2
+                     and not _float_or_none(state.get("session_area_carry"))
+                     and not (state.get("session_exposures") or {}).get("area_m2"))
     if (state.get("session_start_ts") and curr_area is not None and _previous_area is not None
-            and curr_area + AREA_COUNTER_JITTER_M2 < _previous_area and curr_area < 1.0):
-        start_area = _float_or_none(state.get("session_start_area")) or 0.0
+            and curr_area + AREA_COUNTER_JITTER_M2 < _previous_area and (curr_area < 1.0 or stale_restart)):
         state["session_area_carry"] = round(
             (_float_or_none(state.get("session_area_carry")) or 0.0) + max(0.0, _previous_area - start_area), 2)
         state["session_start_area"] = 0.0
