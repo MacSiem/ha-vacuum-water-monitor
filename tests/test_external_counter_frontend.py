@@ -25,7 +25,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   card._lang=lang;const html=card._buildSupplyAnswer(card._getDevices()[0],data());assert.match(html,expected);assert(!html.includes('data-open-confidence'));
  }
  card._lang='en';
- used=1500;emit({data:{state_changed:true,authorized_vacuums:[id]}});await pause(180);assert.equal(data().usedMl,1500);assert.equal(data().remainingL,2.5);assert.match(card.shadowRoot.textContent,/2\.50/);
+ used=1500;emit({data:{state_changed:true,authorized_vacuums:[id]}});await pause(180);assert.equal(data().usedMl,1500);assert.equal(data().remainingL,2.5);assert.match(card.shadowRoot.textContent,/2\.5 L/);
  used=0;emit({data:{state_changed:true,authorized_vacuums:[id]}});await pause(180);assert.equal(data().usedMl,0);assert.equal(data().remainingL,4);
  used=null;emit({data:{state_changed:true,authorized_vacuums:[id]}});await pause(180);assert.equal(data().usedMl,null);assert.equal(data().remainingL,null);assert(!calls.some(x=>x.endsWith('/reset_tank')));
  card.remove();dom.window.close();

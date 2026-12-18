@@ -283,8 +283,8 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
     throw Error(msg.type);
    }};
   const expectLitres=value=>{
-    if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),value);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
-    else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,new RegExp(value.toFixed(2).replace('.', '[.,]')+'\\s*L'));
+    if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),Math.round(value*10)/10);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
+    else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,new RegExp(value.toFixed(1).replace('.', '[.,]')+'\\s*L'));
   };
   card._hass=hass;card._refreshHealth=()=>null;
   dom.window.document.body.append(card);await card._ensureServerState(true);await new Promise(r=>setTimeout(r,10));
@@ -351,8 +351,8 @@ const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
   assert.equal(reads,2);assert.equal(lists,2);
   assert.deepEqual([...card._serverState.ambiguous_vacuum_ids],[]);
   assert.doesNotMatch(card.shadowRoot.textContent,/Card paused/);
-  if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),3.99);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
-  else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,/3[.,]99\s*L/);
+  if(compact){const number=card.shadowRoot.querySelector('.vwm-main-value'),unit=card.shadowRoot.querySelector('.vwm-main-unit');assert(number&&unit);assert.equal(Number(number.textContent.replace(',','.')),4);assert.match(unit.textContent,/^\s*\/\s*4\s*L$/);}
+  else assert.match(card.shadowRoot.querySelector('#vwm-tab-panel').textContent,/4[.,]0\s*L/);
   assert(card.shadowRoot.querySelector('.refill-btn'));
   await new Promise(r=>setTimeout(r,40));assert.equal(reads,2);assert.equal(lists,2);
   assert.equal(calls.filter(x=>x.endsWith('/set_settings')).length,0);

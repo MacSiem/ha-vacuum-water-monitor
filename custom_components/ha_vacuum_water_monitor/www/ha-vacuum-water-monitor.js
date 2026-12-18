@@ -200,7 +200,8 @@ const _vwmEmojiIcon = (value) => {
 const _escBase = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const _esc = (s) => _escBase(_asText(s));
 
-// 5.17.0: the ends of a litre range: one decimal, locale-aware; exactly 0 is "0".
+// 5.17.0: every litre value shown on the card: one decimal, locale-aware; 0 is "0".
+// Sensor states, attributes and Diagnostics keep their raw precision.
 function _vwmLitres(value, lang) {
   const n = Number(value);
   if (!Number.isFinite(n)) return '--';
@@ -4032,10 +4033,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
     const presentation = this._supplyPresentation(device, data);
     const waterRange = presentation.known && !data.waterEmpty ? presentation.waterRange(data.remainingL, data.totalMl / 1000) : null;
-    const remainingText = waterRange ? `${waterRange} L` : data.remainingL === 0 ? '0 L' : data.remainingL != null ? `${this._formatUi().number(Number(data.remainingL), {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
-    const usedText = data.usedMl != null ? `${this._formatUi().number(Number(data.usedMl)/1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L` : '--';
+    const remainingText = waterRange ? `${waterRange} L` : data.remainingL != null ? `${_vwmLitres(Number(data.remainingL), this._lang)} L` : '--';
+    const usedText = data.usedMl != null ? `${_vwmLitres(Number(data.usedMl)/1000, this._lang)} L` : '--';
     const partialUsedRow = data.partialUsedMl != null
-      ? `<div class="row"><span class="row-label">${this._waterText('Recorded estimate (incomplete)')}</span><span class="row-val">${this._formatUi().number(data.partialUsedMl / 1000, {minimumFractionDigits:2,maximumFractionDigits:2})} L</span></div>` : '';
+      ? `<div class="row"><span class="row-label">${this._waterText('Recorded estimate (incomplete)')}</span><span class="row-val">${_vwmLitres(data.partialUsedMl / 1000, this._lang)} L</span></div>` : '';
 
     const vacStateChip = data.vacState
       ? `<span class="chip ${data.isCleaning || data.isMopWashing ? 'chip-active' : 'chip-idle'}">${data.isMopWashing ? _vwmIcon('water') + ' ' + this._waterText('Mop washing') : data.isCleaning ? _vwmIcon('broom') + ' ' + this._waterText('Cleaning') : _vwmIcon('sleep') + ' ' + this._waterText('Idle')}</span>`
@@ -4143,7 +4144,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const tone = critical ? 'crit' : warning ? 'warn' : 'normal';
       const meter = percent == null ? '' : `<div class="vwm-meter ${tone}" role="progressbar" aria-label="${_esc(L.remaining)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
       const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):'Robot water');
-      const shortValue = data.remainingL == null ? unknown : `${this._formatUi().number(data.remainingL,{maximumFractionDigits:2})} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
+      const shortValue = data.remainingL == null ? unknown : `${_vwmLitres(data.remainingL, this._lang)} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
       if (tile) return `<div class="tab-content vwm-compact vwm-tile"><button type="button" class="vwm-tile-surface" id="vwm-expand" data-r6-open>
         <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy"><strong>${_esc(displayTitle)}</strong>
         <span class="vwm-tile-long">${_esc(data.remainingL == null ? shortTankAdvisory || unknown : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
@@ -4153,7 +4154,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
       const bandSource=data.waterEmpty ? null : this._bandSource(device, data, presentation);
       const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
-      const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(this._formatUi().number(data.remainingL,{minimumFractionDigits:1,maximumFractionDigits:2}))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(this._formatUi().number(data.totalMl/1000,{maximumFractionDigits:2})):''} L</span>`;
+      const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._lang))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(this._formatUi().number(data.totalMl/1000,{maximumFractionDigits:2})):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
         <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span data-band-source>${_esc(confidence)}</span></div></button>
@@ -5392,7 +5393,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <div class="stats-grid">
         <div class="stat-box"><div class="stat-num">${this._formatUi().number(totalSessions)}</div> <div class="stat-label">${_esc(this._sessionsWord(totalSessions))}</div></div>
         <div class="stat-box"><div class="stat-num">${knownArea.length ? this._formatUi().number(totalArea, {maximumFractionDigits:0}) : '—'}</div> <div class="stat-label">${this._waterText("m² cleaned")} (${knownArea.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
-        <div class="stat-box"><div class="stat-num">${knownWater.length ? this._formatUi().number(totalWater / 1000, {minimumFractionDigits:2,maximumFractionDigits:3}) : '—'}</div> <div class="stat-label">${this._waterText("L water")} (${knownWater.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
+        <div class="stat-box"><div class="stat-num">${knownWater.length ? _vwmLitres(totalWater / 1000, this._lang) : '—'}</div> <div class="stat-label">${this._waterText("L water")} (${knownWater.length}/${thisWeek.length} ${this._waterText("known")})</div></div>
       </div>
     </div>`;
   }
@@ -5795,7 +5796,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const value = settings[key] ?? fallback;
       const override = this._authoredConfigKeys?.has(key);
       return `<label>${this._waterText(label)}<input id="vwm-${key.replace('_','-')}" type="number" min="1" max="99" step="any" value="${_esc(String(value))}" ${admin ? '' : 'disabled'}></label>
-        ${data.totalMl > 0 ? `<small>${this._waterText('At this tank capacity')}: <output data-threshold-liters="${key}" data-capacity="${data.totalMl}">${this._formatUi().number(data.totalMl * value / 100000, {minimumFractionDigits:2,maximumFractionDigits:2})} L</output></small>` : ''}
+        ${data.totalMl > 0 ? `<small>${this._waterText('At this tank capacity')}: <output data-threshold-liters="${key}" data-capacity="${data.totalMl}">${_vwmLitres(data.totalMl * value / 100000, this._lang)} L</output></small>` : ''}
         ${override ? `<p>${this._waterText('Card YAML overrides this threshold')}: ${_esc(String(this._config[key]))}%</p>` : ''}`;
     };
     return `<div class="threshold-form">${row('warning_threshold','Warning threshold (%)',20)}${row('critical_threshold','Critical threshold (%)',10)}
@@ -7087,7 +7088,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     for (const key of ['warning_threshold','critical_threshold']) {
       sr.getElementById('vwm-' + key.replace('_','-'))?.addEventListener('input', event => {
         const output = sr.querySelector(`[data-threshold-liters="${key}"]`);
-        if (output) output.textContent = event.target.value !== '' && Number.isFinite(Number(event.target.value)) ? this._formatUi().number(Number(output.dataset.capacity) * Number(event.target.value) / 100000, {minimumFractionDigits:2,maximumFractionDigits:2}) + ' L' : '—';
+        if (output) output.textContent = event.target.value !== '' && Number.isFinite(Number(event.target.value)) ? _vwmLitres(Number(output.dataset.capacity) * Number(event.target.value) / 100000, this._lang) + ' L' : '—';
       });
     }
     sr.querySelectorAll('[data-notify-save],[data-notify-test]').forEach(button => button.addEventListener('click', async () => {

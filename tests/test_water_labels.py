@@ -49,7 +49,7 @@ for (const file of ['ha-vacuum-water-monitor.js', 'custom_components/ha_vacuum_w
     const view = dom.window.document.createElement('div');
     view.innerHTML = card._buildWaterTab(tracked,partial);
     assert.ok(view.textContent.includes(label),`${lang}: label the partial estimate`);
-    assert.ok(view.textContent.includes('0.51 L'),`${lang}: render the recorded amount`);
+    assert.ok(view.textContent.includes(lang === 'pl' ? '0,5 L' : '0.5 L'),`${lang}: render the recorded amount`);
     assert.ok(view.textContent.includes(guidance),`${lang}: distinguish recording from unknown balance`);
     card._serverState.tank_states['vacuum.demo'].used_ml = 520;
     assert.equal(card._calcDeviceData(tracked).partialUsedMl,520,'next observation must update');
