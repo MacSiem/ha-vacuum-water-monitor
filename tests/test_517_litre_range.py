@@ -65,6 +65,34 @@ console.log(JSON.stringify(out));
                 self.assertEqual(got_en, en)
 
 
+class CardNumberFormatTests(unittest.TestCase):
+    """Litres follow Home Assistant's profile "Number format", not only the language."""
+
+    def test_number_format_wins_over_language(self):
+        script = r"""
+const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('assert/strict');
+for(const file of [process.env.CARD_JS, process.env.WWW_JS]){
+ const dom=new JSDOM('<!doctype html>',{url:'http://localhost/',runScripts:'outside-only'});
+ dom.window.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+ dom.window.eval(fs.readFileSync(file,'utf8'));
+ const card=dom.window.document.createElement('ha-vacuum-water-monitor');card._config={};card._healthFor=()=>null;
+ const device={vacuum_entity:'vacuum.demo',profile_key:'tapo_rv50_pro_omni'};
+ for(const [language,format,range,used] of [
+   ['pl','comma_decimal','3.6–3.8','0.3 L'],['en','decimal_comma','3,6–3,8','0,3 L'],
+   ['pl','language','3,6–3,8','0,3 L'],['en',undefined,'3.6–3.8','0.3 L'],['en','space_comma','3,6–3,8','0,3 L']]){
+  card._lang=language;card._hass={language,locale:{language,...(format?{number_format:format}:{})},states:{}};
+  const data={initialized:true,remainingL:3.72,totalMl:4000,usedMl:280,percentRemaining:93,profileKey:'roller',uncertaintyPercent:21.43};
+  assert.equal(card._supplyPresentation({},data).waterRange(3.72,4),range,`${file} ${language}/${format}: range`);
+  const view=dom.window.document.createElement('div');view.innerHTML=card._buildWaterTab(device,{...data,uncertaintyPercent:null});
+  assert.ok(view.textContent.includes(used),`${file} ${language}/${format}: used ${used}`);
+ }
+}
+"""
+        env = {**os.environ, "CARD_JS": str(ROOT / "ha-vacuum-water-monitor.js"), "WWW_JS": str(CARD)}
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+
 class NotificationLitreRangeTests(unittest.TestCase):
     def test_notification_matches_the_card(self):
         water_range_text = _notification_functions()
