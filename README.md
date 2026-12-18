@@ -116,10 +116,12 @@ itself on your robot:
    "from N refills · last <date>", Diagnostics shows the percentage. Before the first refill the
    card says "more accurate after the first refill to full". Agreement between tanks does not
    establish physical accuracy. Vacuum-then-mop and vacuum-and-mop-together tanks each teach
-   their own correction; a tank that mixed the modes teaches neither. The mop route, passes and
-   mop-wash settings form their own calibration combinations; a combination without tanks of its
-   own starts from the robot's correction learned under its other combinations (with a range of at
-   least ±25 %). Diagnostics list the settings the integration reports and those it does not.
+   their own correction; a tank that mixed the modes teaches neither. From 5.17 every setting the
+   integration reports (water level, mop route, passes, cleaning mode, mop-wash mode, frequency
+   and temperature, carpet policy) gets its own learned effect, shared by all combinations: a new
+   combination of values the robot already used is predicted from those tanks, and a value no
+   tank has measured yet starts from the robot's correction (with a range of at least ±25 %).
+   Diagnostics list the settings the integration reports and those it does not.
    Nonfinite, nonpositive or out-of-range correction factors are rejected instead
    of clipped into calibration samples. Repeated cycles that already exceed the configured
    tank capacity cannot teach a correction; rejection does not disable normal refill tracking.
@@ -127,6 +129,44 @@ itself on your robot:
 5. **No mopping, no water.** A run with the water level off or the mop detached uses no water.
    A robot that exposes no signal showing when it mops asks you to map one instead of showing
    a full tank.
+
+### How the estimate is calculated (5.17)
+
+Every run is charged as it happens, at the rate of the settings active at that moment:
+
+- **Floor water** = cleaned m² (or active mopping minutes when the robot reports no area) ×
+  the rate of the mop route × the water-level factor. In vacuum-then-mop mode only the floor
+  after the mop wash between the phases counts; before that wash is seen the water is held and
+  settled when the run ends.
+- **Dock washes** are counted when the station reports them (so the wash frequency enters
+  through them), unless the rate already includes them.
+- **Your robot's scale.** Each tank emptied after a full refill is one equation: the water the
+  estimate charged per group of settings against the tank's usable capacity. The integration fits
+  one base scale for the robot plus one effect per setting value (for example "two passes",
+  "water level high", "deep route"), together, over the last 16 such tanks. Water the scale does
+  not touch (a measured volume, a profile dose, the other cleaning mode) is kept apart. Before
+  the first tank, two passes count about +30 % and a deep route about +20 % (a quick route
+  about −10 %), and only for a labelled estimate, never on top of a rate of your own.
+- **The range** comes from what the estimate really missed at the last tanks (n = 0: ±40 % at
+  most; n = 1: at least ±15 %; from n = 2 the 90th percentile of the errors with a small-sample
+  margin), plus a share for vacuum-then-mop water whose phase was not seen, and at least ±25 %
+  while a setting value has no tank of its own.
+
+**How to make it accurate**
+
+1. Press **Refilled** only after filling the tank to full (or let a lid/tank sensor do it). A
+   top-up is not a refill to full and the tank does not teach.
+2. Let the tank run empty in normal use and press **The tank is empty now** when the robot
+   asks for water (robots that report an empty tank do this themselves). Each such tank narrows
+   the range; three tanks are usually enough.
+3. Enter the real tank size in Settings → Model and capacity if the model is not recognised.
+4. Keep the integration's setting entities enabled (water level, route, passes, wash
+   settings): Diagnostics → "Not reported by the integration" lists what the estimate cannot
+   see. A setting that is not reported is not guessed; its effect ends up in the robot's scale.
+5. Change settings freely: a change in the middle of a tank is counted from that moment, and a
+   new combination of known values does not start from scratch.
+6. In vacuum-then-mop mode, a robot that reports its phase (or a station that reports the mop
+   wash between the phases) is counted much more closely than one that does not.
 
 The method was compared in a synthetic physics benchmark (tests/test_estimation_benchmark.py):
 with the owner-device estimate a pad robot reaches about ±3–4% median error (P90 about ±7–11%)
@@ -136,7 +176,11 @@ tank within about ±14% at P90 instead of ±46%. These are simulation results fo
 quality, not a guarantee for a specific robot. On the first live tank of a Roborock S8 MaxV
 Ultra (three runs, about 71 m²) the uncalibrated estimate was 7.4% above the tank's
 configured empty-tank target when the dock reported it empty; that tank then became the robot's first
-calibration sample.
+calibration sample. With settings changing between and within tanks (300 robots per class,
+seeds 7, 11 and 23) the 5.17 setting model keeps the error at the 90th percentile at about
+12–16 % from the third tank (median about 5–6 %), against about 35–40 % for per-combination
+calibration (5.16.1), with the range covering the real level in at least 87 % of tanks at every
+tank number. In vacuum-then-mop mode the median error fell from about 29 % to about 5 %.
 
 Normal cleaning is enough for automatic tank calibration when supported full-refill and
 empty-tank signals are available. You do not need to measure every cleaning mode or
