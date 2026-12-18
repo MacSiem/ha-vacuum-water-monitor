@@ -161,10 +161,6 @@ Every run is charged as it happens, at the rate of the settings active at that m
 2. Let the tank run empty in normal use and press **The tank is empty now** when the robot
    asks for water (robots that report an empty tank do this themselves). Each such tank narrows
    the range; three tanks are usually enough.
-   If you refill the clean tank only when it is empty, and always to full, turn on
-   **I refill the clean tank only when it is empty** in Settings → Refill: taking the tank out
-   after at least half was used then counts as the empty tank, without a button press, and
-   lifting it earlier is not a refill.
 3. Enter the real tank size in Settings → Model and capacity if the model is not recognised.
 4. Keep the integration's setting entities enabled (water level, route, passes, wash
    settings): Diagnostics → "Not reported by the integration" lists what the estimate cannot

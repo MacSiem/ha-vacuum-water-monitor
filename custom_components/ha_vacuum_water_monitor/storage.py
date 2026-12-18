@@ -969,7 +969,6 @@ class VacuumWaterStorage:
         button_entity: str | None,
         lid_entity: str | None,
         full_refill_practice_confirmed: bool | None = None,
-        refill_only_when_empty: bool | None = None,
     ) -> dict[str, Any]:
         """Replace one vacuum's refill choices and return all settings."""
         if not isinstance(vacuum_entity, str) or not vacuum_entity.startswith("vacuum.") or len(vacuum_entity) <= 7:
@@ -986,8 +985,6 @@ class VacuumWaterStorage:
             raise ValueError("Tank lid sensor must be a binary_sensor entity")
         if full_refill_practice_confirmed is not None and type(full_refill_practice_confirmed) is not bool:
             raise ValueError("Confirm full refill practice with true or false")
-        if refill_only_when_empty is not None and type(refill_only_when_empty) is not bool:
-            raise ValueError("Refill only when empty must be true or false")
         entry = {
             key: value
             for key, value in (("auto_refill", auto_refill), ("button_entity", button_entity), ("lid_entity", lid_entity))
@@ -1002,10 +999,6 @@ class VacuumWaterStorage:
                 entry["full_refill_practice_confirmed"] = full_refill_practice_confirmed
             elif "full_refill_practice_confirmed" in previous:
                 entry["full_refill_practice_confirmed"] = previous["full_refill_practice_confirmed"]
-            if refill_only_when_empty is not None:
-                entry["refill_only_when_empty"] = refill_only_when_empty
-            elif "refill_only_when_empty" in previous:
-                entry["refill_only_when_empty"] = previous["refill_only_when_empty"]
             if entry:
                 all_settings[vacuum_entity] = entry
             else:

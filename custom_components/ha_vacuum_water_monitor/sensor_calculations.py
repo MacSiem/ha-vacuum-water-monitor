@@ -957,10 +957,7 @@ def _apply_refill_settings(effective: dict[str, Any], settings: dict[str, Any]) 
     choices = refill_choices(settings, effective.get("vacuum_entity"))
     if isinstance(choices.get("auto_refill"), bool):
         effective["refill_on_dock_clear"] = choices["auto_refill"]
-    effective["refill_only_when_empty"] = choices.get("refill_only_when_empty") is True
-    # Refilling only an empty tank, always to full, also declares the full level.
-    effective["full_refill_practice_confirmed"] = (choices.get("full_refill_practice_confirmed") is True
-                                                  or effective["refill_only_when_empty"])
+    effective["full_refill_practice_confirmed"] = choices.get("full_refill_practice_confirmed") is True
     button = choices.get("button_entity")
     if isinstance(button, str) and button.startswith(("input_button.", "button.")):
         effective["refill_button_entity"] = button
