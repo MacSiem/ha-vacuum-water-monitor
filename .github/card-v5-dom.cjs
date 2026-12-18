@@ -178,9 +178,9 @@ test('active nominal time data removes the unrelated model prior and describes i
 });
 test('partial recorded consumption follows the HA numeric locale',()=>{
  const {dom,card,device,data}=fixture('pl');
- data.partialUsedMl=1250;data.initialized=true;data.stateReason='accounting_incomplete';
+ data.partialUsedMl=1400;data.initialized=true;data.stateReason='accounting_incomplete';
  card.shadowRoot.innerHTML=card._buildWaterTab(device,data);
- assert.match(card.shadowRoot.textContent,/1,25 L/);assert.doesNotMatch(card.shadowRoot.textContent,/1\.25 L/);
+ assert.match(card.shadowRoot.textContent,/1,4 L/);assert.doesNotMatch(card.shadowRoot.textContent,/1\.4 L/);
  dom.window.close();
 });
 test('recorded history formats decimal summaries, areas and numeric minutes with HA locale',()=>{
@@ -194,10 +194,10 @@ test('recorded history formats decimal summaries, areas and numeric minutes with
 test('threshold volume labels follow HA locale initially and during editing',()=>{
  const {dom,card,device}=fixture('pl');card._hass.user.is_admin=true;
  card.shadowRoot.innerHTML=card._buildThresholdSettings({totalMl:4000});
- assert.match(card.shadowRoot.textContent,/0,80 L/);
+ assert.match(card.shadowRoot.textContent,/0,8 L/);assert.doesNotMatch(card.shadowRoot.textContent,/0\.8 L/);
  card._attachListeners([device],{});
  const field=card.shadowRoot.querySelector('#vwm-warning-threshold');field.value='15';field.dispatchEvent(new dom.window.Event('input'));
- assert.match(card.shadowRoot.textContent,/0,60 L/);
+ assert.match(card.shadowRoot.textContent,/0,6 L/);assert.doesNotMatch(card.shadowRoot.textContent,/0\.6 L/);
  dom.window.close();
 });
 test('Tapo minute attributes render as minutes and unverified area units stay hidden',()=>{
