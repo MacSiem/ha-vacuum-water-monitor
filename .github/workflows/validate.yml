@@ -51,7 +51,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Install unit test deps for manual validation
         if: github.event_name == 'workflow_dispatch'
-        run: pip install pyyaml
+        run: pip install pyyaml pytest
       - name: Run unit tests for manual validation
         if: github.event_name == 'workflow_dispatch'
         run: python -m tests

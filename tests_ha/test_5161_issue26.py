@@ -26,7 +26,7 @@ T90 = [
 ]
 
 
-async def _run(hass, freezer, minutes=5, start=0.0, reload_at=None):
+async def _run(hass, freezer, minutes=5, start=0.0, reload_at=None, settle=False):
     # A new Ecovacs job starts its statistics at zero.
     hass.states.async_set("sensor.bot_area", str(start), {"unit_of_measurement": "m²"})
     hass.states.async_set("sensor.bot_time", "0", {"unit_of_measurement": "min"})
@@ -46,7 +46,8 @@ async def _run(hass, freezer, minutes=5, start=0.0, reload_at=None):
     await _step(hass, freezer, 61)
     # 5.17.0: without a mop wash between the phases the run is settled after
     # 10 idle minutes (the one-minute heartbeat), then charged as an estimate.
-    for _ in range(10):
+    # Only where asked: the test's access token expires after 30 frozen minutes.
+    for _ in range(10 if settle else 0):
         await _step(hass, freezer, 61)
 
 
@@ -62,7 +63,7 @@ async def test_t90_mop_after_vacuum_runs_end_known_without_repair(hass, hass_ws_
     await _step(hass, freezer, 61)
     # A restart of the integration in the middle of the first run (A11).
     await _run(hass, freezer, reload_at=2)
-    await _run(hass, freezer, start=0.0)
+    await _run(hass, freezer, start=0.0, settle=True)
     tank = await _tank(hass)
     assert not tank.get("accounting_incomplete"), tank.get("last_accounting_interruption")
     assert tank["cycle_sequential_estimate"] is True
