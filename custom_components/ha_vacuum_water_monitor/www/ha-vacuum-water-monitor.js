@@ -432,6 +432,8 @@ const VWM_WATER_TEXT_PL = {
   "Contribute confirmed measurements from the History tab. Nominal empty-tank corrections are not physical volume samples.": "Potwierdzone pomiary udostępnisz z zakładki Historia. Nominalne korekty pustego zbiornika nie są próbkami fizycznej objętości.",
   "Closing the lid rebases the estimated level. Full-refill confirmation is required for nominal learning.": "Zamknięcie pokrywy ustawia szacowany poziom od nowa. Nauka nominalna wymaga potwierdzenia pełnego napełnienia.",
   "I always refill to the same full level after these automatic signals.": "Po tych automatycznych sygnałach zawsze napełniam zbiornik do tego samego pełnego poziomu.",
+  "I refill the clean tank only when it is empty, and always to full.": "Dolewam czystą wodę tylko do pustego zbiornika i zawsze do pełna.",
+  "Then taking the clean tank out after at least half of it was used counts as the empty tank (it teaches the estimate like \"Tank empty\") and the refill after it as full. Lifting the tank earlier is not a refill: the count goes on.": "Wtedy wyjęcie zbiornika czystej wody po zużyciu co najmniej połowy liczy się jako pusty zbiornik (uczy szacunek jak „Zbiornik pusty”), a dolanie po nim jako pełny zbiornik. Wcześniejsze podniesienie zbiornika nie jest dolaniem: liczenie trwa dalej.",
   "This declaration qualifies future automatic refills for nominal learning. It does not measure millilitres or change old cycles. Leave it OFF if a lid or cleared error can occur without a full refill.": "Ta deklaracja kwalifikuje przyszłe automatyczne napełnienia do nauki nominalnej. Nie mierzy mililitrów ani nie zmienia starych cykli. Pozostaw ją wyłączoną, jeśli pokrywa lub ustąpienie błędu nie oznacza pełnego napełnienia.",
 
   "active": "aktywny",
@@ -6052,6 +6054,8 @@ target:
 
       <div style="${cardSt}"><label><input type="checkbox" id="vwm-refill-full-practice" ${choices.full_refill_practice_confirmed === true ? 'checked' : ''} /> ${this._waterText('I always refill to the same full level after these automatic signals.')}</label>
         <p style="${descSt}">${this._waterText('This declaration qualifies future automatic refills for nominal learning. It does not measure millilitres or change old cycles. Leave it OFF if a lid or cleared error can occur without a full refill.')}</p></div>
+      <div style="${cardSt}"><label><input type="checkbox" id="vwm-refill-only-empty" ${choices.refill_only_when_empty === true ? 'checked' : ''} /> ${this._waterText('I refill the clean tank only when it is empty, and always to full.')}</label>
+        <p style="${descSt}">${this._waterText('Then taking the clean tank out after at least half of it was used counts as the empty tank (it teaches the estimate like "Tank empty") and the refill after it as full. Lifting the tank earlier is not a refill: the count goes on.')}</p></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn-primary" id="vwm-refill-save" style="padding:8px 16px">${this._waterText("Save refill options")}</button>
         <span id="vwm-refill-status" role="status" aria-live="polite" style="font-size:12px"></span>
@@ -6079,6 +6083,7 @@ target:
         button_entity: button,
         lid_entity: lid,
         ...(sr.getElementById("vwm-refill-full-practice") ? {full_refill_practice_confirmed: sr.getElementById("vwm-refill-full-practice").checked} : {}),
+        ...(sr.getElementById("vwm-refill-only-empty") ? {refill_only_when_empty: sr.getElementById("vwm-refill-only-empty").checked} : {}),
       });
       saved = true;
       if (result && result.settings) {

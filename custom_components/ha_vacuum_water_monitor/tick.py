@@ -144,6 +144,12 @@ WATER_ANCHOR_CONFIRMATION_SECONDS = 60
 DEFAULT_LOW_WATER_REMAINING_PERCENT = 10
 MIN_CALIBRATION_USAGE_FRACTION = 0.05
 MIN_SHORTAGE_ANCHOR_USAGE_FRACTION = 0.25
+# 5.17.0 "I refill only when the tank is empty": a refill signal after at least
+# this share of the tank was used is the empty tank (a calibration sample like
+# "Tank empty"); before it, the tank was only handled and the count goes on. A
+# clean-water box out this long is no dock poll pulse.
+REFILL_PRACTICE_EMPTY_FRACTION = 0.5
+REFILL_PRACTICE_SETTLE_MS = 60_000
 MIN_CALIBRATION_FACTOR = 0.25
 MAX_CALIBRATION_FACTOR = 4.0
 
@@ -764,6 +770,29 @@ def _tick_device_pass(
     user_refill_dirty = False
     user_refill_source, user_refill_evidence = ((None, None) if plumbed_supply else
                                                  _observe_user_refill_signals(hass, device, state, now_ts))
+    pending_practice = state.pop("pending_practice_refill", None)
+    if user_refill_source is None and isinstance(pending_practice, dict):
+        # The empty tank was scored on the previous pass; now the refill itself.
+        user_refill_source = pending_practice.get("source") or "lid"
+        evidence_list = pending_practice.get("evidence")
+        user_refill_evidence = frozenset(evidence_list) if isinstance(evidence_list, list) else None
+    elif (user_refill_source is not None and user_refill_source != "button"
+          and device.get("refill_only_when_empty") is True and not state.get("water_empty_active")):
+        if _refills_only_when_empty(device, state):
+            # The user refills only an empty tank: score this tank as emptied
+            # now (like "Tank empty"), then apply the refill on the next pass.
+            state["user_empty_active"] = True
+            state["pending_practice_refill"] = {
+                "source": user_refill_source, "ts": now_ts,
+                "evidence": sorted(user_refill_evidence) if user_refill_evidence else None}
+            _record_accounting(state, "refill", None, None, "refill_practice_empty_first")
+        else:
+            # Most of the tank is left: it was handled (lifted, checked), not
+            # refilled. The count goes on.
+            state["last_tank_handled_ts"] = now_ts
+            _record_accounting(state, "refill", None, None, "tank_handled_not_refilled")
+        user_refill_source = None
+        user_refill_dirty = True
     if user_refill_source is not None:
         user_refill_dirty = True
         # A report while the dock shows its tank empty again is a new refill even
@@ -3810,6 +3839,10 @@ def _clean_box_empty(device: dict[str, Any], state: dict[str, Any], now_ts: int)
     on_since = _positive_number(state.get("clean_box_on_ts"))
     if on_since is None:
         return None
+    if _refills_only_when_empty(device, state) and now_ts - on_since >= REFILL_PRACTICE_SETTLE_MS:
+        # 5.17.0: the user refills only an empty tank. The clean tank taken out
+        # (lid open or not) after most of it was used is that empty tank.
+        return True
     lid = device.get("reset_door_sensor")
     if isinstance(lid, str) and lid:
         opened = _positive_number(state.get("lid_open_ts")) or 0
@@ -3825,6 +3858,15 @@ def _clean_box_empty(device: dict[str, Any], state: dict[str, Any], now_ts: int)
     if capacity is not None and state.get("initialized") and used < capacity * MIN_SHORTAGE_ANCHOR_USAGE_FRACTION:
         return None  # A barely used tank: a box out of place, not empty.
     return True
+
+
+def _refills_only_when_empty(device: dict[str, Any], state: dict[str, Any]) -> bool:
+    """The user refills only an empty tank and most of this tank was used (5.17.0)."""
+    if device.get("refill_only_when_empty") is not True or state.get("water_empty_active"):
+        return False
+    capacity = _device_capacity_ml(device)
+    used = _positive_number(state.get("used_ml")) or 0
+    return bool(capacity) and bool(state.get("initialized")) and used >= capacity * REFILL_PRACTICE_EMPTY_FRACTION
 
 
 def _open_observation_gap(state: dict[str, Any], started_ts: int) -> None:
