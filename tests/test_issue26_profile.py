@@ -47,14 +47,21 @@ class Issue26Tests(unittest.TestCase):
         for ts, area in ((460000, "5"), (520000, "9")):
             values.update({"vacuum.eco": _S("cleaning"), "sensor.area": _S(area, {"unit_of_measurement": "m²"})})
             state, _ = tick.tick_device(_Hass(values), eff, state, now_ts=ts)
-        # Home Assistant does not say which phase runs (#26): every m2 at the
-        # labelled roller estimate (10 ml/m2), the balance stays known.
+        # Home Assistant does not say which phase runs (#26). 5.17.0 holds the
+        # floor water until the phase is known; a run that ends without a mop
+        # wash between the phases is charged at every m2 of the labelled roller
+        # estimate (10 ml/m2), and the balance stays known.
+        self.assertEqual(state["used_ml"], 0)
+        values["vacuum.eco"] = _S("docked")
+        for minute in range(1, tick.PHASE_RESOLVE_IDLE_SECONDS // 60 + 2):
+            state, _ = tick.tick_device(_Hass(values), eff, state, now_ts=520000 + minute * 60000)
         self.assertEqual(state["used_ml"], 90)
         self.assertFalse(state.get("accounting_incomplete"))
         estimate = sc.estimate_water_state(eff, state, {})
         self.assertEqual(estimate["remaining_ml"], 3910)
         self.assertEqual(estimate["estimate_method"], "sequential_phase_estimate")
         self.assertEqual(estimate["uncertainty_percent"], 75)
+        self.assertEqual(estimate["uncertainty_source"], "prior")
 
     def test_explicit_user_rate_survives(self):
         desc = discovery.discover_descriptors(

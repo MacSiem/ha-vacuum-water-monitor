@@ -211,6 +211,7 @@ def update_calibration(
     *,
     band_fraction: float | None = None,
     pending: float | None = None,
+    prior_log: float | None = None,
 ) -> tuple[list[float], float, bool, str | None, float | None]:
     """Add one tank's observed total factor.
 
@@ -218,7 +219,10 @@ def update_calibration(
     reason, and the log factor now waiting for confirmation (if any).
     """
     window = [float(v) for v in log_factors][-CALIBRATION_WINDOW:]
-    current = math.exp(median(window)) if window else 1.0
+    # An empty window is gated around the scale already applied (prior_log),
+    # for example the simultaneous scale a first sequential tank was charged with.
+    prior = prior_log if prior_log is not None and math.isfinite(prior_log) else 0.0
+    current = math.exp(median(window)) if window else math.exp(prior)
     # Clipping would turn an impossible observation into an apparently valid
     # learning sample, including a pending sample that could be confirmed later.
     if not _positive(observed_factor) or not MIN_FACTOR <= observed_factor <= MAX_FACTOR:
@@ -229,7 +233,7 @@ def update_calibration(
             return window, current, False, "calibration_sample_outlier", None
         window = (window + [value])[-CALIBRATION_WINDOW:]
         return window, math.exp(median(window)), True, None, None
-    center = median(window) if window else 0.0
+    center = median(window) if window else prior
     if band_fraction is None or abs(value - center) <= math.log(1 + max(band_fraction, 0.0)):
         window = (window + [value])[-CALIBRATION_WINDOW:]
         return window, math.exp(median(window)), True, None, None
@@ -265,3 +269,278 @@ def uncertainty_percent(basis: Any, log_factors: Any) -> int | None:
 def _positive(value: Any) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and value > 0)
+
+
+# --- 5.17.0: per-mode calibration, refill residuals and the honest band -------
+#
+# Each robot learns one scale per mode: "simultaneous" (vacuum and mop
+# together, mop only; the legacy top-level calibration keys, unchanged so that
+# 5.16.x can still read them) and "sequential" (vacuum then mop, learned only
+# from tanks whose mopping phase was detected). The band shown with the level
+# comes from what the estimate really missed at the last full-to-empty tanks of
+# that mode (the prequential error recorded before the tank was learned):
+#   n = 0  the cold-start band (at most 40 %, narrower for a measured basis)
+#   n = 1  max(15 %, 2 x |error|)
+#   n >= 2 p90 of |errors| over the last 8 tanks x an inflation (1.8 .. 1.25)
+# plus a share for water charged while the vacuum/mop phase was not detected.
+# tests/test_estimation_benchmark.py checks that the band covers at least 80 %
+# of tanks at every tank number, in both modes.
+
+ESTIMATOR_VERSION = 2
+MODES = ("simultaneous", "sequential")
+RESIDUAL_WINDOW = 8
+COLD_BAND_PERCENT = 40
+MIN_BAND_PERCENT = 5
+MAX_BAND_PERCENT = 40
+ONE_TANK_MIN_BAND_PERCENT = 15
+MAX_TOTAL_BAND_PERCENT = 75
+# Selected on the benchmark so that the band covers >= 80 % of tanks at every
+# tank number in both modes over several seeds (minimum seen: 83 %).
+_SMALL_SAMPLE_INFLATION = {2: 1.8, 3: 1.6, 4: 1.45}
+_LARGE_SAMPLE_INFLATION = 1.25
+# Share of a tank's water charged while the phase was not detected: without a
+# learned wet share it is charged as if all of it was mopped (up to twice the
+# real amount); with a learned share the remaining error is the share's spread.
+UNDETECTED_PHASE_BAND_PERCENT = 100
+UNDETECTED_PHASE_LEARNED_BAND_PERCENT = 30
+# A tank teaches the sequential scale when at most this share of its sequential
+# water was charged with an undetected phase, and teaches a mode at all only
+# when that mode used at least DOMINANT_MODE_SHARE of the tank.
+MAX_UNDETECTED_LEARNING_SHARE = 0.2
+DOMINANT_MODE_SHARE = 0.8
+WET_SHARE_WINDOW = 8
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def percentile(values: list[float], q: float) -> float:
+    """Linear-interpolation percentile (the benchmark uses the same one)."""
+    ordered = sorted(values)
+    if not ordered:
+        raise ValueError("percentile of an empty list")
+    k = (len(ordered) - 1) * q
+    low, high = math.floor(k), math.ceil(k)
+    return ordered[low] if low == high else ordered[low] + (ordered[high] - ordered[low]) * (k - low)
+
+
+def residual_band_percent(residuals: Any, cold_percent: Any = COLD_BAND_PERCENT) -> int:
+    """The band from the last refills' errors (percent of the water used)."""
+    values = [abs(float(v)) for v in residuals if _finite(v)][-RESIDUAL_WINDOW:] if isinstance(residuals, list) else []
+    n = len(values)
+    if n == 0:
+        cold = float(cold_percent) if _finite(cold_percent) and cold_percent > 0 else COLD_BAND_PERCENT
+        return int(round(min(cold, COLD_BAND_PERCENT)))
+    if n == 1:
+        return int(round(min(MAX_BAND_PERCENT, max(ONE_TANK_MIN_BAND_PERCENT, 2 * values[0]))))
+    spread = percentile(values, 0.9) * _SMALL_SAMPLE_INFLATION.get(n, _LARGE_SAMPLE_INFLATION)
+    return int(round(min(MAX_BAND_PERCENT, max(MIN_BAND_PERCENT, spread))))
+
+
+def phase_band_percent(undetected_ml: Any, used_ml: Any, share_learned: bool) -> int:
+    """Extra band for the part of the tank charged without a detected phase."""
+    if not _finite(undetected_ml) or not _finite(used_ml) or undetected_ml <= 0 or used_ml <= 0:
+        return 0
+    share = min(1.0, float(undetected_ml) / float(used_ml))
+    weight = UNDETECTED_PHASE_LEARNED_BAND_PERCENT if share_learned else UNDETECTED_PHASE_BAND_PERCENT
+    return int(math.ceil(share * weight))
+
+
+def empty_calibration_window() -> dict[str, Any]:
+    return {"log_factors": [], "factor": 1.0, "samples": 0, "pending_log_factor": None, "pending_context": None}
+
+
+def sequential_window(state: dict[str, Any]) -> dict[str, Any]:
+    """The stored sequential calibration, normalised (never the legacy keys)."""
+    stored = state.get("calibration_sequential")
+    window = empty_calibration_window()
+    if not isinstance(stored, dict):
+        return window
+    factors = stored.get("log_factors")
+    if isinstance(factors, list) and all(_finite(v) for v in factors):
+        window["log_factors"] = [float(v) for v in factors][-CALIBRATION_WINDOW:]
+    window["samples"] = len(window["log_factors"])
+    window["factor"] = (math.exp(median(window["log_factors"])) if window["log_factors"] else 1.0)
+    pending = stored.get("pending_log_factor")
+    window["pending_log_factor"] = float(pending) if _finite(pending) else None
+    window["pending_context"] = stored.get("pending_context") if window["pending_log_factor"] is not None else None
+    return window
+
+
+def sequential_factor(state: dict[str, Any]) -> float | None:
+    """The learned sequential scale, or None until a sequential tank taught it."""
+    window = sequential_window(state)
+    if not window["log_factors"]:
+        return None
+    return min(MAX_FACTOR, max(MIN_FACTOR, window["factor"]))
+
+
+def learned_wet_share(state: dict[str, Any]) -> float | None:
+    """Median share of a vacuum-then-mop run that was mopped, where the boundary was seen."""
+    values = state.get("sequential_wet_share")
+    values = [float(v) for v in values if _finite(v) and 0 < v <= 1] if isinstance(values, list) else []
+    return round(median(values[-WET_SHARE_WINDOW:]), 4) if values else None
+
+
+def add_wet_share(state: dict[str, Any], share: float) -> None:
+    values = state.get("sequential_wet_share")
+    values = [float(v) for v in values if _finite(v)] if isinstance(values, list) else []
+    state["sequential_wet_share"] = (values + [round(min(1.0, max(0.05, share)), 4)])[-WET_SHARE_WINDOW:]
+
+
+def _history_residuals(state: dict[str, Any], since_ts: Any = None) -> dict[str, list[tuple[int, float]]]:
+    """Accepted tanks of the calibration history, oldest first, by mode.
+
+    A record without "mode" was written by 5.16.x or earlier, which learned only
+    simultaneous tanks (vacuum-then-mop tanks were never accepted there). The
+    first accepted tank of a mode was predicted by the prior alone, before
+    anything was learned; its error says nothing about the calibrated estimate
+    and is left out (the cold-start band covers that tank).
+    """
+    out: dict[str, list[tuple[int, float]]] = {mode: [] for mode in MODES}
+    history = state.get("calibration_history")
+    seen: set[str] = set()
+    for record in reversed(history if isinstance(history, list) else []):
+        if not isinstance(record, dict) or record.get("accepted") is not True:
+            continue
+        error = record.get("error_percent")
+        ts = record.get("ts")
+        if not _finite(error) or not isinstance(ts, (int, float)):
+            continue
+        mode = record.get("mode") if record.get("mode") in MODES else "simultaneous"
+        # 5.17 records say whether the prediction was calibrated; for older ones
+        # the oldest accepted tank in the history is taken as the prior-only one.
+        prior_only = (record.get("calibrated") is False if "calibrated" in record else mode not in seen)
+        seen.add(mode)
+        if prior_only:
+            continue
+        if since_ts is not None and ("mode" in record or ts <= since_ts):
+            continue
+        out[mode].append((int(ts), float(error)))
+    return out
+
+
+def estimator_residuals(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Residuals per mode as 5.17 sees them, without changing the state.
+
+    The stored lists plus any accepted tank that an older version (a rollback)
+    recorded after the last sync, so a re-upgrade never loses a tank.
+    """
+    stored = state.get("estimator_residuals")
+    stored_ts = state.get("estimator_residual_ts")
+    synced = state.get("estimator_history_synced_ts")
+    migrated = state.get("estimator_version") == ESTIMATOR_VERSION and isinstance(stored, dict)
+    result: dict[str, dict[str, Any]] = {}
+    extra = _history_residuals(state, since_ts=synced if migrated else None)
+    for mode in MODES:
+        values = [float(v) for v in (stored.get(mode) or []) if _finite(v)] if migrated else []
+        last = (stored_ts or {}).get(mode) if migrated and isinstance(stored_ts, dict) else None
+        for ts, error in extra[mode]:
+            values.append(error)
+            last = max(ts, last or 0)
+        result[mode] = {"residuals": values[-RESIDUAL_WINDOW:], "last_ts": last}
+    return result
+
+
+def migrate_estimator_state(state: dict[str, Any]) -> bool:
+    """Bring a tank state to the 5.17 estimator; idempotent, additive only.
+
+    The legacy keys (calibration_factor, calibration_log_factors, ...) stay the
+    simultaneous calibration and are never rewritten here, so 5.16.x reads the
+    same values after a rollback. Returns True when the state changed.
+    """
+    if not isinstance(state, dict):
+        return False
+    view = estimator_residuals(state)
+    history = state.get("calibration_history")
+    newest = max((int(r["ts"]) for r in history if isinstance(r, dict) and isinstance(r.get("ts"), (int, float))),
+                 default=None) if isinstance(history, list) else None
+    updates: dict[str, Any] = {
+        "estimator_version": ESTIMATOR_VERSION,
+        "estimator_residuals": {mode: [round(v, 2) for v in view[mode]["residuals"]] for mode in MODES},
+        "estimator_residual_ts": {mode: view[mode]["last_ts"] for mode in MODES},
+        "estimator_history_synced_ts": max(newest or 0, state.get("estimator_history_synced_ts") or 0) or None,
+    }
+    if not isinstance(state.get("calibration_sequential"), dict):
+        updates["calibration_sequential"] = empty_calibration_window()
+    reset_ts = state.get("last_reset_ts") or 0
+    modes = state.get("cycle_mode_ml")
+    if not isinstance(modes, dict) or modes.get("reset_ts") != reset_ts:
+        # The water of this tank by mode, for a tank started before 5.17 (or
+        # refilled while rolled back): what it used so far, in the mode that
+        # version charged it as (an undetected phase when it was an estimate).
+        used = float(state.get("used_ml")) if _finite(state.get("used_ml")) and state.get("used_ml") > 0 else 0.0
+        sequential = bool(state.get("cycle_sequential_estimate"))
+        seeded: dict[str, Any] = {"reset_ts": reset_ts}
+        if used:
+            seeded["sequential" if sequential else "simultaneous"] = round(used, 2)
+        updates["cycle_mode_ml"] = seeded
+        updates["cycle_phase_undetected_ml"] = round(used, 2) if sequential else 0
+    if not isinstance(state.get("sequential_wet_share"), list):
+        updates["sequential_wet_share"] = []
+    changed = any(state.get(key) != value for key, value in updates.items())
+    if changed:
+        state.update(updates)
+    return changed
+
+
+def record_residual(state: dict[str, Any], mode: str, error_percent: float, ts: int) -> None:
+    """Add one accepted, calibrated tank's prequential error to its mode."""
+    migrate_estimator_state(state)
+    residuals = {key: list(value) for key, value in (state.get("estimator_residuals") or {}).items()}
+    residuals[mode] = (residuals.get(mode, []) + [round(float(error_percent), 2)])[-RESIDUAL_WINDOW:]
+    stamps = dict(state.get("estimator_residual_ts") or {})
+    stamps[mode] = int(ts)
+    state["estimator_residuals"] = residuals
+    state["estimator_residual_ts"] = stamps
+    state["estimator_history_synced_ts"] = max(int(ts), state.get("estimator_history_synced_ts") or 0)
+
+
+def tank_mode(state: dict[str, Any]) -> str | None:
+    """The mode a tank can teach: one mode used at least 80 % of its water."""
+    totals = state.get("cycle_mode_ml")
+    if not isinstance(totals, dict):
+        return None if state.get("cycle_sequential_estimate") else "simultaneous"
+    seq = float(totals.get("sequential") or 0)
+    sim = float(totals.get("simultaneous") or 0)
+    total = seq + sim
+    if total <= 0:
+        return "simultaneous"
+    if seq / total >= DOMINANT_MODE_SHARE:
+        return "sequential"
+    if sim / total >= DOMINANT_MODE_SHARE:
+        return "simultaneous"
+    return None
+
+
+def current_mode(state: dict[str, Any]) -> str:
+    """The mode whose band describes the tank now: its dominant water, else the last run."""
+    totals = state.get("cycle_mode_ml")
+    if isinstance(totals, dict):
+        seq = float(totals.get("sequential") or 0)
+        sim = float(totals.get("simultaneous") or 0)
+        if seq or sim:
+            return "sequential" if seq > sim else "simultaneous"
+    return state.get("last_run_mode") if state.get("last_run_mode") in MODES else "simultaneous"
+
+
+def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False) -> dict[str, Any]:
+    """The band of the labelled estimate now, with where it comes from."""
+    mode = current_mode(state)
+    view = estimator_residuals(state)[mode]
+    n = len(view["residuals"])
+    cold = BASIS_UNCERTAINTY_PERCENT.get(str(basis)) if basis else None
+    percent = residual_band_percent(view["residuals"], cold if cold is not None else COLD_BAND_PERCENT)
+    if n == 0 and time_prior:
+        # Charged by active time at a typical pace: wider until a tank is measured.
+        percent = max(percent, TIME_PRIOR_UNCERTAINTY_PERCENT)
+    used = state.get("used_ml")
+    phase = phase_band_percent(state.get("cycle_phase_undetected_ml"), used,
+                               learned_wet_share(state) is not None)
+    if state.get("cycle_sequential_estimate") and not phase and not isinstance(state.get("cycle_mode_ml"), dict):
+        # A tank started by 5.16.x with an undetected phase and nothing to size it.
+        phase = UNDETECTED_PHASE_BAND_PERCENT // 2
+    total = min(MAX_TOTAL_BAND_PERCENT, percent + phase) if phase else percent
+    return {"percent": int(total), "n": n, "mode": mode, "last_ts": view["last_ts"],
+            "source": "refills" if n else "prior", "phase_percent": phase}

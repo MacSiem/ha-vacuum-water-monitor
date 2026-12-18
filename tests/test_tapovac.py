@@ -79,6 +79,12 @@ class TapoVacTests(unittest.TestCase):
         dev = device()
         first = observe(dev, mode="Vacuum then Mop", water="high")
         result = observe(dev, first, mode="Vacuum then Mop", water="high", area=10, minutes=1, now=1_060_000)
+        # 5.17.0: held until the phase is known; the run ends without a wash between the phases.
+        self.assertEqual(result["used_ml"], 0)
+        self.assertEqual(result["sequential_phase"]["pending_ml"], 40)
+        for minute in range(1, tick.PHASE_RESOLVE_IDLE_SECONDS // 60 + 2):
+            result = observe(dev, result, mode="Vacuum then Mop", water="high", area=10, minutes=1, code=5,
+                             now=1_060_000 + minute * 60_000)
         self.assertEqual(result["used_ml"], 40)
         self.assertTrue(result["cycle_sequential_estimate"])
         self.assertFalse(result.get("accounting_incomplete"))

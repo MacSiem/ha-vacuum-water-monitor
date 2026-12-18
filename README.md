@@ -111,8 +111,12 @@ itself on your robot:
    after that an abnormal tank is ignored. A tank whose signals were missing for more than a
    short, bridgeable gap does not teach the robot. An estimated dock tank is closed at capacity
    minus its configured residual (5% by default, not a measured pump threshold). The indicative uncertainty
-   is retained for fewer than three accepted cycles. After that, Diagnostics shows
-   the spread between complete cycles; agreement does not establish physical accuracy.
+   is retained until the first tank emptied after a full refill. From 5.17 the range comes from
+   the real errors of the last such tanks (up to 8 per mode): the card shows it in litres with
+   "from N refills · last <date>", Diagnostics shows the percentage. Before the first refill the
+   card says "more accurate after the first refill to full". Agreement between tanks does not
+   establish physical accuracy. Vacuum-then-mop and vacuum-and-mop-together tanks each teach
+   their own correction; a tank that mixed the modes teaches neither.
    Nonfinite, nonpositive or out-of-range correction factors are rejected instead
    of clipped into calibration samples. Repeated cycles that already exceed the configured
    tank capacity cannot teach a correction; rejection does not disable normal refill tracking.
@@ -156,8 +160,10 @@ Each cleaning run is stored with its area, duration, water and settings (the las
 A run keeps its water when you change the mop settings or refill midway, and when the robot
 resumes after an error as a new task. Water stays unknown only when counting was really
 interrupted (a signal gap it could not bridge, a missing rate). A vacuum-then-mop run whose
-robot does not report the running phase is counted as a labelled estimate (±75 %), not as
-unknown, and is not used to learn a rate. After the dock reports the
+robot does not report the running phase is split at the mop wash between the phases: only
+the floor after the wash is counted as mopped. A run without such a wash is counted as a
+labelled estimate with a wider range (by the mopped share learned from earlier runs, or as if
+all of it was mopped), not as unknown, and is not used to learn a rate. After the dock reports the
 clean tank empty, nothing more is counted until the refill.
 
 ### Refill options
@@ -278,8 +284,8 @@ A Tapo RV50 Pro Omni connected only through Matter reports when it mops, but not
 much floor it covered. Until 5.15 its remaining water therefore stayed unknown. From
 5.16 the integration charges each active mopping minute at a **labelled estimate**:
 the model's typical water per m² multiplied by a typical 1.2 m² mopped per minute
-(about 8 ml per minute for this model). The uncertainty shown is at least ±75 % until
-three tanks are calibrated, and Diagnostics shows the method as *active time estimate*.
+(about 8 ml per minute for this model). The uncertainty is at least ±75 % until
+the first tank emptied after a full refill (from 5.17 the range then comes from such tanks), and Diagnostics shows the method as *active time estimate*.
 It is not a measurement. Press **The tank is empty now** when the tank runs dry: the
 calibration it records takes precedence over the estimate. A rate you enter replaces the
 estimate; a correction learned from a real empty tank still scales your rate, and the card
@@ -658,9 +664,10 @@ Devices & services.
   Matter exposes no water, wash or area signals.
 - **Ecovacs DEEBOT T90 Pro Omni**: recognised out of the box, tracking the 4 L station
   clean-water tank with a labelled estimate for roller mops (±50 %). In **mop after vacuum**
-  mode Home Assistant does not report which phase is running, so all cleaned floor is
-  counted as mopped, labelled as an estimate (±75 %) until the next full refill; the
-  simultaneous **vacuum and mop** mode is counted more closely. The station gives no automatic empty or refill
+  mode Home Assistant does not report which phase is running; from 5.17 the station's mop
+  wash between the phases (station state "washing mop") marks the end of vacuuming, so only
+  the floor after it is counted. A run without that wash is a labelled estimate with a wider
+  range until the next full refill. The station gives no automatic empty or refill
   signal: press **Refilled** after filling and **The tank is empty now** when it runs dry.
 - **Roborock Saros 10R** (`roborock.vacuum.a144`) and **Qrevo Curv 2 Flow** (`a245`):
   the 4 L dock clean-water tank is tracked out of the box. **Roborock S5 Max**

@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.17.0 (2026-12-18)
+
+Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept. Downgrading to 5.16.1 keeps working: the new data is stored next to the old keys, which are not rewritten.
+
+### Changed
+- **Vacuum-then-mop tells the phases apart (#26).** In a sequential mode (Ecovacs "mop after vacuum", Roborock "vacuum then mop", Dreame "mopping after sweeping", Matter "Vacuum then Mop") the robot washes its mop at the dock before it starts mopping. A mop wash that follows cleaned floor (m², or active minutes without an area counter) and after which the robot returns to the floor is now taken as the end of the vacuum phase: only the floor after it is counted as mopped. A wash before anything was cleaned (the pre-wash) and the wash at the end of the run are not taken as that boundary. A robot that reports its phase (a "mopping"/"sweeping" status, Matter current phase) is counted by that report. Floor water of a run whose phase is not known yet is held until the run ends (the station dries the mop, or 10 minutes without activity) and then counted as before: by the mopped share learned from earlier runs of this robot, or, without one, as if all of it was mopped. If two runs in a row show no wash between the phases, the floor water is counted live again.
+- **Separate calibration per mode.** A tank emptied with at least 80 % of its water in one mode (vacuum-then-mop or vacuum-and-mop together) teaches that mode's correction; a tank that mixed the modes, or whose vacuum-then-mop phase was not detected for much of its water, teaches nothing ("not learned: this tank mixed …" in Diagnostics). The existing correction stays the vacuum-and-mop one.
+- **Honest range from your refills.** The range of the water level now comes from the real errors of the last tanks emptied after a full refill (up to 8 per mode), not from a fixed band. The card shows the range in litres and what it rests on: "3.6–3.8 L · from 3 refills · last Dec 17". Before the first full refill it says "Estimate … · more accurate after the first refill to full". The percentage is in Diagnostics ("Estimate uncertainty" and "Uncertainty from"), not on the main card. In a synthetic benchmark of 300 robots per mode the range covered the real level in at least 85 % of tanks for every tank number; the median error in vacuum-then-mop mode fell from about 29 % to about 5 % from the fifth tank.
+- After the update the range starts from the empty-tank history already stored (the first tank, which scored the starting estimate, is left out).
+
 ## 5.16.1 (2026-12-18)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept.

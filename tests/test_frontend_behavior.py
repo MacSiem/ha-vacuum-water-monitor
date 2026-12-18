@@ -224,7 +224,9 @@ process.stdout.write(JSON.stringify({ dock, dockEmpty, dockMissing, guidance, aw
     def test_time_fallback_explains_source_and_uncertainty(self) -> None:
         guidance = self.output["guidance"]
         self.assertIn("active time", guidance)
-        self.assertIn("60%", guidance)
+        # 5.17.0: the band in % is in Diagnostics, not in this text.
+        self.assertIn("more accurate after the first refill to full", guidance)
+        self.assertNotIn("60%", guidance)
 
     def test_unknown_water_state_explains_the_required_refill_baseline(self) -> None:
         guidance = self.output["awaitingRefillGuidance"]

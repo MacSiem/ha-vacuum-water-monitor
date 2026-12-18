@@ -1,9 +1,14 @@
-"""5.16.1 (#26): a vacuum-then-mop run without a reported phase is a labelled
-estimate, the balance stays known and the Repair does not come back after
-every run. Scenario matrix: versions/5.16.1/qa/SCENARIUSZE.md (A*, B*, C4).
+"""5.16.1 (#26) scenarios for vacuum-then-mop, as counted since 5.17.0.
 
-On 5.16.0 the T90 tests below fail: every such run made the balance unknown
-("sequential_phase_unobserved") and raised the "water count paused" Repair.
+5.16.1: a run without a reported phase is a labelled estimate, the balance
+stays known and the Repair does not come back after every run. Scenario
+matrix: versions/5.16.1/qa/SCENARIUSZE.md (A*, B*, C4).
+
+5.17.0: the vacuum phase is told apart by the mop wash between the phases
+(phase_detection). Floor water before it is held; a run that returns to the
+floor after such a wash counts only the mop pass. A run that ends without that
+boundary (the station dries the mop, or the robot stays idle for 10 minutes)
+is charged as before, as a labelled estimate with the wider band.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import importlib
 refill = importlib.import_module("vwmruntimepkg.refill")
 health = importlib.import_module("vwmruntimepkg.health")
 estimation = importlib.import_module("vwmruntimepkg.estimation")
+phase_detection = importlib.import_module("vwmruntimepkg.phase_detection")
 
 AREA = {"unit_of_measurement": "m²"}
 MINUTES = {"unit_of_measurement": "min"}
@@ -69,6 +75,20 @@ class T90:
         self.state, _ = tick.tick_device(_Hass(self.values), self.device, self.state, now_ts=self.ts)
         return self.state
 
+    def finish(self):
+        """Back at the station: final mop wash, then drying (ends the run)."""
+        self.step(vacuum="docked")
+        self.step(station="washing_mop")
+        self.step(station="drying_mop")
+        return self.step(station="idle")
+
+    def settle(self):
+        """Idle long enough for a run without a drying signal to be settled
+        (with the integration's one-minute heartbeat)."""
+        for _ in range(tick.PHASE_RESOLVE_IDLE_SECONDS // 60):
+            self.step()
+        return self.state
+
     def run(self, areas, start=0):
         self.step(vacuum="cleaning", area=start)
         for minute, value in enumerate(areas, 1):
@@ -85,57 +105,91 @@ class T90:
 class T90ReportedRunTests(unittest.TestCase):
     """A1: the reported run (#26) ends with a known balance and no Repair."""
 
-    def test_t90_full_run_is_a_labelled_estimate_without_repair(self):
+    def test_t90_full_run_without_a_mid_run_wash_is_a_labelled_estimate(self):
         robot = T90()
         robot.step()
         robot.run([5, 10, 15, 20])
-        robot.step(vacuum="returning", area=22)  # the last interval is charged on the way home
-        robot.step(vacuum="docked")
-        robot.step(station="washing_mop")
-        robot.step(station="drying_mop")
-        robot.step(station="idle")
+        # The vacuum phase is not charged while the phase is undetermined.
+        robot.step(vacuum="returning", area=22)
+        self.assertEqual(robot.state["used_ml"], 0)
+        self.assertEqual(robot.state["sequential_phase"]["pending_ml"], 220)
+        robot.finish()
         state = robot.state
-        # 22 m2 x 10 ml/m2 (labelled roller estimate) + one 200 ml mop wash.
+        # Drying ends the run: 22 m2 x 10 ml/m2 (labelled roller estimate) + one 200 ml mop wash.
         self.assertEqual(state["used_ml"], 420)
+        self.assertIsNone(state.get("sequential_phase"))
         self.assertFalse(state.get("accounting_incomplete"))
         self.assertNotIn("last_accounting_interruption", state)
         self.assertTrue(state["cycle_sequential_estimate"])
+        self.assertEqual(state["cycle_phase_undetected_ml"], 220)
         estimate = robot.estimate()
         self.assertEqual(estimate["remaining_ml"], 3580)
         self.assertEqual(estimate["estimate_method"], "sequential_phase_estimate")
-        self.assertEqual(estimate["uncertainty_percent"], estimation.SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT)
+        # Cold band 40 % + 53 % of the tank charged without a detected phase, capped.
+        self.assertEqual(estimate["uncertainty_percent"], estimation.MAX_TOTAL_BAND_PERCENT)
         checks = robot.checks()
         self.assertNotIn("accounting_paused", checks)
         self.assertNotIn("missing_usage_rate", checks)
         report = health.robot_health(robot.device, robot.device, state, estimate)
         self.assertEqual(report["estimate_method"], "sequential_phase_estimate")
+        self.assertEqual(state["automatic_sessions"][0]["water"], 420)
+
+    def test_t90_run_with_the_wash_between_the_phases_counts_only_the_mop_pass(self):
+        robot = T90()
+        robot.step(station="washing_mop")  # pre-wash before anything was cleaned: ignored
+        robot.step(station="idle")
+        robot.run([5, 10, 15, 20])
+        robot.step(vacuum="returning", area=22)
+        robot.step(vacuum="docked", station="washing_mop")
+        robot.step(station="idle", vacuum="cleaning")
+        robot.step(area=27, minutes=6)
+        robot.step(area=32, minutes=7)
+        robot.step(area=44, minutes=8)
+        robot.finish()
+        state = robot.state
+        # 22 m2 mopped x 10 ml/m2 + the washes between the phases and at the end
+        # (a pre-wash before the run is not charged in either mode).
+        self.assertEqual(state["used_ml"], 22 * 10 + 2 * 200)
+        self.assertEqual(state["sequential_phase"] if "sequential_phase" in state else None, None)
+        self.assertFalse(state.get("cycle_sequential_estimate"))
+        self.assertEqual(state["sequential_wet_share"], [0.5])
+        self.assertEqual(state["sequential_undetected_runs"], 0)
+        estimate = robot.estimate()
+        self.assertEqual(estimate["estimate_method"], "sequential_phase_detected")
+        self.assertEqual(estimate["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(estimate["uncertainty_source"], "prior")
+        self.assertEqual(estimate["uncertainty_mode"], "sequential")
 
     def test_three_runs_in_a_row_never_raise_the_repair(self):
         robot = T90()
         robot.step()
         for _ in range(3):
             robot.run([4, 8])
-            robot.step(vacuum="docked")
-            robot.step(station="washing_mop")
-            robot.step(station="idle")
+            robot.finish()
             self.assertNotIn("accounting_paused", robot.checks())
         self.assertEqual(robot.state["used_ml"], 3 * (8 * 10 + 200))
+        # Two runs without a boundary: from the third on the floor water is charged live.
+        self.assertEqual(robot.state["sequential_undetected_runs"], 3)
+        robot.run([4])
+        self.assertEqual(robot.state["used_ml"], 3 * (8 * 10 + 200) + 40)
 
 
 class SequentialScenarioTests(unittest.TestCase):
     def test_interrupted_runs(self):
-        # A2/A3: Ecovacs cannot tell the phases apart; any stop keeps what was counted.
+        # A2/A3: any stop keeps what was counted; without a boundary it is settled after 10 minutes idle.
         for stop in ("docked", "returning", "idle", "paused"):
             with self.subTest(stop=stop):
                 robot = T90()
                 robot.step()
                 robot.run([4, 8])
                 robot.step(vacuum=stop)
+                self.assertEqual(robot.state["used_ml"], 0)
+                robot.settle()
                 self.assertEqual(robot.state["used_ml"], 80)
                 self.assertFalse(robot.state.get("accounting_incomplete"))
                 self.assertIsNotNone(robot.estimate()["remaining_ml"])
 
-    def test_wash_mid_run_counted_once_and_resume_continues(self):
+    def test_wash_mid_run_ends_the_vacuum_phase(self):
         # A4/A5: a mid-run return for a mop wash, then the run resumes on the same counter.
         robot = T90()
         robot.step()
@@ -147,8 +201,39 @@ class SequentialScenarioTests(unittest.TestCase):
         robot.step(area=15, minutes=3)
         robot.step(area=20, minutes=4)
         robot.step(vacuum="docked")
-        self.assertEqual(robot.state["used_ml"], 10 * 10 + 200 + 10 * 10)
+        # The first 10 m2 were vacuumed: only the 10 m2 after the wash are mopped.
+        self.assertEqual(robot.state["used_ml"], 10 * 10 + 200)
         self.assertFalse(robot.state.get("accounting_incomplete"))
+        self.assertFalse(robot.state.get("cycle_sequential_estimate"))
+
+    def test_counter_restarting_for_the_mop_pass(self):
+        # The area counter may restart at zero for the mop pass after the wash.
+        robot = T90()
+        robot.step()
+        robot.run([5, 10])
+        robot.step(vacuum="docked", station="washing_mop")
+        robot.step(station="idle", vacuum="cleaning", area=0)
+        robot.step(area=4, minutes=3)
+        robot.step(area=9, minutes=4)
+        robot.finish()
+        self.assertEqual(robot.state["used_ml"], 9 * 10 + 2 * 200)
+        self.assertFalse(robot.state.get("accounting_incomplete"))
+        self.assertEqual(robot.state["sequential_wet_share"], [round(9 / 19, 4)])
+
+    def test_final_wash_followed_by_a_new_run_is_not_a_boundary(self):
+        # A wash that nothing follows for 8 minutes ended the run, even without drying.
+        robot = T90()
+        robot.step()
+        robot.run([5, 10])
+        robot.step(vacuum="docked", station="washing_mop")
+        robot.step(station="idle")
+        robot.step(seconds=phase_detection.CANDIDATE_TIMEOUT_SECONDS)
+        robot.run([4, 8], start=0)
+        self.assertEqual(robot.state["used_ml"], 200)
+        robot.step(vacuum="docked")
+        robot.settle()
+        self.assertEqual(robot.state["used_ml"], 200 + 18 * 10)
+        self.assertTrue(robot.state["cycle_sequential_estimate"])
 
     def test_return_to_dock_and_resume_with_a_new_counter(self):
         # A5: the next task restarts the area counter at zero; nothing is lost or doubled.
@@ -158,6 +243,8 @@ class SequentialScenarioTests(unittest.TestCase):
         robot.step(vacuum="docked")
         robot.step(vacuum="docked")
         robot.run([3, 6], start=0)
+        robot.step(vacuum="docked")
+        robot.settle()
         self.assertEqual(robot.state["used_ml"], 160)
         self.assertFalse(robot.state.get("accounting_incomplete"))
 
@@ -168,13 +255,15 @@ class SequentialScenarioTests(unittest.TestCase):
                 robot = T90(mode=mode)
                 robot.step(mop=mop)
                 robot.run([5, 10])
+                robot.step(vacuum="docked")
+                robot.settle()
                 self.assertEqual(robot.state["used_ml"], 0)
                 self.assertFalse(robot.state.get("cycle_sequential_estimate"))
                 self.assertFalse(robot.state.get("accounting_incomplete"))
                 self.assertIsNone(robot.estimate()["estimate_method"])
 
     def test_simultaneous_and_mop_only_unchanged(self):
-        # A7: as in 5.16.0, with the class band.
+        # A7: counted live as before, with the 5.17.0 cold-start band.
         for mode in ("vacuum_and_mop", "mop"):
             with self.subTest(mode=mode):
                 robot = T90(mode=mode)
@@ -183,7 +272,8 @@ class SequentialScenarioTests(unittest.TestCase):
                 self.assertEqual(robot.state["used_ml"], 100)
                 self.assertFalse(robot.state.get("cycle_sequential_estimate"))
                 estimate = robot.estimate()
-                self.assertEqual(estimate["uncertainty_percent"], 50)
+                self.assertEqual(estimate["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+                self.assertEqual(estimate["uncertainty_mode"], "simultaneous")
                 self.assertIsNone(estimate["estimate_method"])
 
     def test_mode_change_mid_run(self):
@@ -195,9 +285,12 @@ class SequentialScenarioTests(unittest.TestCase):
         robot.step(mode="mop_after_vacuum", area=15, minutes=3)
         robot.step(area=20, minutes=4)
         robot.step(vacuum="docked")
+        robot.settle()
         self.assertTrue(robot.state["cycle_sequential_estimate"])
         self.assertFalse(robot.state.get("accounting_incomplete"))
         self.assertEqual(robot.state["used_ml"], 200)
+        self.assertEqual({k: v for k, v in robot.state["cycle_mode_ml"].items() if k != "reset_ts"},
+                         {"simultaneous": 100, "sequential": 100})
 
     def test_gaps_follow_the_same_rules_as_the_simultaneous_mode(self):
         # A10/A12: the estimate never hides a gap; outcomes match vacuum_and_mop.
@@ -210,6 +303,7 @@ class SequentialScenarioTests(unittest.TestCase):
             robot.step(vacuum="cleaning", area=40, minutes=20)
             robot.step(area=42, minutes=21)
             robot.step(vacuum="docked")
+            robot.settle()
             return robot.state
         for name, gap in (("area unavailable", {"raw": {"sensor.t90_area": _S("unavailable")}}),
                           ("area unknown", {"raw": {"sensor.t90_area": _S("unknown")}}),
@@ -243,6 +337,7 @@ class SequentialScenarioTests(unittest.TestCase):
             robot.step(area=15, minutes=3)
             robot.step(vacuum="returning", area=17)
             robot.step(vacuum="docked")
+            robot.settle()
         self.assertEqual(restarted.state["used_ml"], plain.state["used_ml"])
         self.assertEqual(restarted.state["used_ml"], 170)
         self.assertTrue(restarted.state["cycle_sequential_estimate"])
@@ -255,10 +350,13 @@ class SequentialScenarioTests(unittest.TestCase):
         for area in (5, 10):
             for robot in (first, second):
                 robot.step(vacuum="cleaning", area=area)
+        for robot in (first, second):
+            robot.step(vacuum="docked")
+            robot.settle()
         self.assertTrue(first.state["cycle_sequential_estimate"])
         self.assertFalse(second.state.get("cycle_sequential_estimate"))
-        self.assertEqual(first.estimate()["uncertainty_percent"], 75)
-        self.assertEqual(second.estimate()["uncertainty_percent"], 50)
+        self.assertEqual(first.estimate()["uncertainty_percent"], estimation.MAX_TOTAL_BAND_PERCENT)
+        self.assertEqual(second.estimate()["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
 
     def test_mode_between_runs_and_refill_resets_band(self):
         # A14 / B1: the band stays wide until the next full refill.
@@ -266,28 +364,34 @@ class SequentialScenarioTests(unittest.TestCase):
         robot.step()
         robot.run([5])
         robot.step(vacuum="docked")
+        robot.settle()
         robot.step(mode="vacuum_and_mop")
         robot.run([5], start=0)
         robot.step(vacuum="docked")
-        self.assertEqual(robot.estimate()["uncertainty_percent"], 75)
+        # 40 % + half of the tank charged without a detected phase.
+        self.assertEqual(robot.estimate()["uncertainty_percent"], estimation.MAX_TOTAL_BAND_PERCENT)
         refill.apply_refill(robot.state, robot.ts + 1000, "card", rebaseline=False)
         self.assertFalse(robot.state["cycle_sequential_estimate"])
         robot.run([5], start=0)
-        self.assertEqual(robot.estimate()["uncertainty_percent"], 50)
+        self.assertEqual(robot.estimate()["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
         self.assertIsNone(robot.estimate()["estimate_method"])
 
     def test_refill_during_a_run(self):
-        # B1: a refill mid-run starts a new tank; the next interval marks it again.
+        # B1: a refill mid-run starts a new tank; what the old tank held stays with it.
         robot = T90()
         robot.step()
         robot.run([5])
         refill.apply_refill(robot.state, robot.ts + 1000, "card", rebaseline=False)
         self.assertEqual(robot.state["used_ml"], 0)
+        self.assertEqual(robot.state["sequential_phase"]["pending_ml"], 0)
         self.assertFalse(robot.state["cycle_sequential_estimate"])
         robot.step(area=10, minutes=2)
+        robot.step(vacuum="docked")
+        robot.settle()
         self.assertEqual(robot.state["used_ml"], 50)
         self.assertTrue(robot.state["cycle_sequential_estimate"])
         self.assertIn("cycle_sequential_estimate", refill.REVERT_FIELDS)
+        self.assertIn("cycle_mode_ml", refill.REVERT_FIELDS)
 
     def test_no_rate_stays_unknown_with_the_rate_repair(self):
         # A17 / C2: without any rate the balance is unknown and the Repair asks for the rate.
@@ -344,9 +448,11 @@ class BalanceInteractionTests(unittest.TestCase):
         # B2 / B7: the learned factor is applied, but this tank never rescales it.
         robot = self._used_tank(calibration_factor=1.2, calibration_samples=3,
                                 calibration_log_factors=[math.log(1.2)] * 3)
-        self.assertAlmostEqual(robot.state["used_ml"], 3000 + 10 * 10 * 1.2, places=3)
+        self.assertEqual(robot.state["used_ml"], 3000)  # held: the phase is not known yet
         robot.state["user_empty_active"] = True
         robot.step()
+        # The empty tank settles the held water first, so the scored prediction includes it.
+        self.assertAlmostEqual(robot.state["calibration_history"][0]["predicted_ml"], 3000 + 10 * 10 * 1.2, places=1)
         self.assertEqual(robot.state["calibration_factor"], 1.2)
         self.assertEqual(robot.state["calibration_samples"], 3)
         self.assertEqual(robot.state["calibration_history"][0]["reason"], "calibration_sample_sequential_estimate")
@@ -388,16 +494,22 @@ class BalanceInteractionTests(unittest.TestCase):
 
     def test_thresholds_use_the_wider_band(self):
         # B4: 1600 of 4000 ml used: 60 % left; cautious bound 30 % at ±75 %, 40 % at ±50 %.
+        # 5.17.0: the extra band is sized by the share charged without a detected phase.
         robot = T90(state={"used_ml": 1490, "initialized": True, "last_reset_ts": 1, "cycle_full_confirmed": True})
         robot.step()
         robot.run([5, 11])
+        robot.step(vacuum="docked")
+        robot.settle()
         self.assertEqual(robot.state["used_ml"], 1600)
         estimate = robot.estimate()
         self.assertEqual(estimate["remaining_percent"], 60)
-        self.assertEqual(estimate["remaining_percent_low"], 30)
-        self.assertEqual(sc.water_level_alert(estimate, 35, 15), "warning")
-        simultaneous = sc.estimate_water_state(robot.device, {**robot.state, "cycle_sequential_estimate": False}, {})
-        self.assertEqual(sc.water_level_alert(simultaneous, 35, 15), "ok")
+        # 40 % + ceil(110 / 1600 x 100 %) = 47 %: 4000 - 1600 x 1.47 = 1648 ml left.
+        self.assertEqual(estimate["uncertainty_percent"], 47)
+        self.assertEqual(estimate["remaining_percent_low"], 41.2)
+        simultaneous = sc.estimate_water_state(robot.device, {**robot.state, "cycle_sequential_estimate": False,
+                                                              "cycle_phase_undetected_ml": 0}, {})
+        self.assertEqual(simultaneous["uncertainty_percent"], 40)
+        self.assertLess(estimate["remaining_percent_low"], simultaneous["remaining_percent_low"])
 
     def test_volume_sensor_wins(self):
         # B6: a physical reading is never replaced by the estimate.
@@ -418,6 +530,7 @@ class BalanceInteractionTests(unittest.TestCase):
         robot.step()
         robot.run([5, 10])
         robot.step(vacuum="docked")
+        robot.settle()
         self.assertEqual(robot.state["used_ml"], 50)
         self.assertEqual(robot.state["calibration_factor"], 0.5)
         session = robot.state["automatic_sessions"][0]
@@ -432,9 +545,11 @@ class BalanceInteractionTests(unittest.TestCase):
             robot.device.pop(key, None)
         robot.step()
         robot.run([5, 10])
+        robot.step(vacuum="docked")
+        robot.settle()
         self.assertEqual(robot.state["used_ml"], 20)
         estimate = robot.estimate()
-        self.assertEqual(estimate["uncertainty_percent"], 75)
+        self.assertEqual(estimate["uncertainty_percent"], estimation.MAX_TOTAL_BAND_PERCENT)
         self.assertEqual(estimate["estimate_method"], "sequential_phase_estimate")
 
     def test_matter_rv50_vacuum_then_mop_time_estimate(self):
@@ -455,6 +570,10 @@ class BalanceInteractionTests(unittest.TestCase):
         values = {"vacuum.robot": _S("cleaning"), "sensor.status": _S("running"), "select.mode": _S("Vacuum then Mop")}
         for minute in range(1, 11):
             state, _ = tick.tick_device(_Hass(values), eff, state, now_ts=1_000_000 + minute * 60_000)
+        self.assertEqual(state["used_ml"], 0)  # held until the run is over
+        docked = {**values, "vacuum.robot": _S("docked"), "sensor.status": _S("docked")}
+        for ts in (1_720_000, 1_720_000 + tick.PHASE_RESOLVE_IDLE_SECONDS * 1000):
+            state, _ = tick.tick_device(_Hass(docked), eff, state, now_ts=ts)
         self.assertAlmostEqual(state["used_ml"], 84, places=0)
         self.assertFalse(state.get("accounting_incomplete"))
         estimate = sc.estimate_water_state(device, state, {})
@@ -476,6 +595,8 @@ class StoreCompatibilityTests(unittest.TestCase):
         self.assertIn("accounting_paused", robot.checks())
         refill.apply_refill(robot.state, robot.ts + 1000, "repair", rebaseline=False)
         robot.run([5, 10], start=0)
+        robot.step(vacuum="docked")
+        robot.settle()
         self.assertFalse(robot.state.get("accounting_incomplete"))
         self.assertNotIn("accounting_paused", robot.checks())
         stored = json.loads(json.dumps(robot.state))

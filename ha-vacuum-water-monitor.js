@@ -1,4 +1,4 @@
-/* HA Vacuum Water Monitor v5.16.1 (2026-12-16) — HACS integration bundled card */
+/* HA Vacuum Water Monitor v5.17.0 (2026-12-18) — HACS integration bundled card */
 (function() {
 'use strict';
 
@@ -213,7 +213,7 @@ const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-close
 const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
 const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
 let vwmIntegrationNoticePending = null;
-const VWM_VERSION = '5.16.1';
+const VWM_VERSION = '5.17.0';
 const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
@@ -309,6 +309,7 @@ const VWM_WATER_TEXT_PL = {
   "Typical error": "Typowy błąd",
   "Typical error after 3 accepted tanks": "Typowy błąd po 3 zaakceptowanych zbiornikach",
   "Estimate uncertainty": "Niepewność szacunku",
+  "Uncertainty from": "Źródło niepewności",
   "Error": "Błąd",
 
   "Warning threshold (%)": "Próg ostrzeżenia (%)",
@@ -982,6 +983,7 @@ const VWM_TANK_REASON_LABEL = {
   calibration_sample_incomplete_cycle: 'not learned: signals were missing',
   calibration_sample_no_refill_since_empty: 'not learned: no refill since the last empty tank',
   calibration_sample_sequential_estimate: 'not learned: a vacuum-then-mop run was estimated in this tank',
+  calibration_sample_mixed_modes: 'not learned: this tank mixed vacuum-then-mop and vacuum-and-mop',
   calibration_sample_setting_crossing: 'not learned: settings changed too often in this tank',
   calibration_sample_partial_refill_possible: 'waiting: the tank may have been only partly refilled',
 };
@@ -993,6 +995,7 @@ const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_incomplete_cycle: 'nienauczony: brakowa\u0142o sygna\u0142\u00F3w',
   calibration_sample_no_refill_since_empty: 'nienauczony: bez dolania od poprzedniego pustego zbiornika',
   calibration_sample_sequential_estimate: 'nienauczony: w tym zbiorniku szacowano tryb „najpierw odkurzanie, potem mop”',
+  calibration_sample_mixed_modes: 'nienauczony: w tym zbiorniku mieszano tryby sprzątania',
   calibration_sample_setting_crossing: 'nienauczony: ustawienia zbyt często zmieniały się w tym zbiorniku',
   calibration_sample_partial_refill_possible: 'czeka: zbiornik mógł być dolany tylko częściowo',
 };
@@ -3510,6 +3513,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       estimateSources: userRate || measuredVolume || physicalWhole || nominalActive ? [] : (device.estimate_sources || []),
       uncertaintyKind: nominalActive ? 'nominal_tank_repeatability' : !userRate && !measuredVolume && !physicalWhole && device.estimate_basis
         ? (calibrationWindow.length >= 3 ? 'calibration_spread' : 'prior_band') : null,
+      // 5.17.0: where the band comes from (the last full-to-empty tanks).
+      ...(r => ({uncertaintySource:r?.uncertainty_source || null, uncertaintyRefills:r?.uncertainty_refills >= 0 ? Number(r.uncertainty_refills) : null,
+        uncertaintyLastTs:r?.uncertainty_last_ts > 0 ? Number(r.uncertainty_last_ts) : null, uncertaintyMode:r?.uncertainty_mode || null}))(this._healthFor(device)),
       mopSystem: device.mop_system || null,
       calibrationLogFactors: _vwmStoredWindow(tankState) || [],
       calibrationHistory: Array.isArray(tankState.calibration_history) ? tankState.calibration_history : [],
@@ -3765,6 +3771,26 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return {report, known, band, range, waterRange};
   }
 
+  // 5.17.0: the range in litres and the refills it rests on; the band in % is in Diagnostics.
+  _bandSource(device, data, p = this._supplyPresentation(device, data)) {
+    const water = p.known && !data.waterEmpty ? p.waterRange(data.remainingL, data.totalMl / 1000) : null;
+    if (!water) return null;
+    const pl = this._lang === 'pl', n = data.uncertaintyRefills, f = this._formatUi();
+    if (data.uncertaintySource !== 'refills' || !(n >= 1)) return {line: pl ? `Szacunek ${water} L · dokładniej po pierwszym dolaniu do pełna` : `Estimate ${water} L · more accurate after the first refill to full`,
+      note: pl ? ' Dokładniej po pierwszym dolaniu do pełna.' : ' More accurate after the first refill to full.'};
+    const count = `${pl ? 'z' : 'from'} ${f.number(n)} ${pl ? (n === 1 ? 'dolania' : 'dolań') : n === 1 ? 'refill' : 'refills'}`;
+    const last = data.uncertaintyLastTs ? `${pl ? 'ostatnie' : 'last'} ${f.date(data.uncertaintyLastTs, true)}` : '';
+    return {line: [`${water} L`, count, last].filter(Boolean).join(' · '), note: ` ${pl ? 'Zakres' : 'Range'} ${count} ${pl ? 'do pełna' : 'to full'}${last ? ` (${last})` : ''}.`};
+  }
+
+  _bandSourceDiagnostic(d) {
+    const pl = this._lang === 'pl', n = d.uncertaintyRefills, f = this._formatUi();
+    const mode = {sequential: pl ? 'najpierw odkurzanie, potem mop' : 'vacuum then mop', simultaneous: pl ? 'odkurzanie i mop razem' : 'vacuum and mop together'}[d.uncertaintyMode];
+    const tail = (mode ? ` (${mode})` : '') + (d.uncertaintyLastTs && n >= 1 ? `, ${pl ? 'ostatnie' : 'last'} ${f.date(d.uncertaintyLastTs, true)}` : '');
+    if (d.uncertaintySource === 'refills' && n >= 1) return f.count(n, pl ? {one:'dolanie', few:'dolania', many:'dolań', other:'dolania'} : {one:'refill', other:'refills'}) + (pl ? ' do pełna' : ' to full') + tail;
+    return d.uncertaintySource === 'prior' ? (pl ? 'wstępny szacunek, jeszcze bez dolania do pełna' : 'initial estimate, no refill to full yet') + tail : null;
+  }
+
   _buildSupplyAnswer(device, data) {
     if (data.stateReason === 'plumbed_supply_unmeasured') {
       const explanation = this._lang === 'pl' ? 'Stacja jest podłączona do wody; brak pomiaru poboru i prognozy pozostałych sprzątań.' : 'The dock uses a plumbed supply; water draw and remaining cleanings are not measured.';
@@ -3798,7 +3824,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     return `<section class="supply-answer"><h3>${this._waterText('Will the water last?')}</h3>${answer}
       ${water ? `<p data-water-range>${this._setupText().remaining}: <b>${water} L</b></p>` : ''}
-      ${data.waterEmpty ? '' : `<small>${this._waterText('Estimated range; not a physical volume measurement.')}${known && band != null ? ` ±${this._formatUi().number(band*100, {maximumFractionDigits:2})}%` : ''}</small>`}
+      ${data.waterEmpty ? '' : `<small data-band-source>${this._waterText('Estimated range; not a physical volume measurement.')}${known && band != null ? _esc(this._bandSource(device, data)?.note || '') : ''}</small>`}
       <button class="vwm-link" data-open-confidence>${this._waterText('How certain is the estimate?')}</button></section>`;
   }
 
@@ -4105,11 +4131,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <div class="vwm-tile-action">${compactRefill}</div></div>`;
       const name=device.name || device.device_name || device.vacuum_entity || '';
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
-      const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : presentation.known && presentation.band!=null ? (this._lang==='pl'?'Szacunek · niepewność ±':'Estimate · uncertainty ±')+this._formatUi().number(presentation.band*100,{maximumFractionDigits:1})+'%' : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
+      const bandSource=data.waterEmpty ? null : this._bandSource(device, data, presentation);
+      const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
       const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(this._formatUi().number(data.remainingL,{minimumFractionDigits:1,maximumFractionDigits:2}))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(this._formatUi().number(data.totalMl/1000,{maximumFractionDigits:2})):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
-        <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span>${_esc(confidence)}</span></div></button>
+        <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span data-band-source>${_esc(confidence)}</span></div></button>
         <div class="vwm-compact-actions">${compactRefill}<button type="button" data-r6-details>${this._lang==='pl'?'Szczegóły':'Details'}</button></div>
       </div>`;
     }
@@ -4219,12 +4246,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const active = Boolean(data.accountingSource && Number.isFinite(Number(data.accountingRate)) && Number(data.accountingRate) > 0 && !data.stateReason);
     const hasUncertainty = data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent));
     const uncertainty = hasUncertainty
-      ? (this._lang === 'pl' ? ` Początkowa niepewność: około ${Number(data.uncertaintyPercent)}%.` : ` Initial uncertainty: approximately ${Number(data.uncertaintyPercent)}%.`)
+      ? (this._lang === 'pl' ? ' Wstępny szacunek; dokładniej po pierwszym dolaniu do pełna.' : ' Initial estimate; more accurate after the first refill to full.')
       : '';
     const samples = Math.max(0, Number(data.calibrationSamples) || 0);
-    const accuracy = hasUncertainty ? (data.uncertaintyKind === 'calibration_spread'
-      ? (this._lang === 'pl' ? ` Rozrzut między cyklami zbiornika: około ±${Number(data.uncertaintyPercent)}%. Dokładność fizyczna nie jest potwierdzona.` : ` Spread between tank cycles: about \u00B1${Number(data.uncertaintyPercent)}%. Physical accuracy is not verified.`)
-      : (this._lang === 'pl' ? ` Wstępne pasmo niepewności: około ±${Number(data.uncertaintyPercent)}%; dokładność fizyczna nie jest potwierdzona.` : ` Estimated prior band: about \u00B1${Number(data.uncertaintyPercent)}%; physical accuracy is not verified.`)) : '';
+    const accuracy = hasUncertainty ? (data.uncertaintySource === 'refills' && data.uncertaintyRefills >= 1 ? '' : uncertainty)
+      + (this._lang === 'pl' ? ' Dokładność fizyczna nie jest potwierdzona.' : ' Physical accuracy is not verified.') : '';
     if (samples > 0) {
       const factor = Number.isFinite(Number(data.calibrationFactor)) ? Number(data.calibrationFactor) : 1;
       return box('Calibrated for this robot.', (this._lang === 'pl' ? `Kalibracja na ${samples} cyklach zbiornika (współczynnik ×${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Kolejne poprawne cykle pełnego zbiornika ulepszają szacunek automatycznie.` : `Calibrated on ${samples} empty ${samples === 1 ? 'tank' : 'tanks'} (correction \u00D7${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Complete refill-to-empty cycles refine it automatically.`), '#22c55e');
@@ -4376,6 +4402,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.estimateBasis) rows.push(['Estimate basis', VWM_BASIS_LABEL[data.estimateBasis] || data.estimateBasis]);
     if (data.mopSystem) rows.push(['Mop system', String(data.mopSystem).replace(/_/g, ' ')]);
     if (data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent))) rows.push(['Estimate uncertainty', `\u00B1${this._formatUi().number(Number(data.uncertaintyPercent), {maximumFractionDigits:1})}%`]);
+    const bandSource = this._bandSourceDiagnostic(data);
+    if (bandSource) rows.push(['Uncertainty from', bandSource]);
     const tanks = (data.calibrationHistory || []).slice(0, 5);
     if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(' · ')]);
     if (data.calibrationPending) rows.push(['Calibration check', 'An unusual tank result waits for the next tank to confirm it']);
@@ -4477,11 +4505,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       || (report?.estimate_method == null && data.sequentialEstimate);
     if (!sequential) return '';
     const pl = this._lang === 'pl';
-    const value = Number(report?.uncertainty_percent);
-    const band = Number.isFinite(value) && value > 0 ? ` (±${this._formatUi().number(value, {maximumFractionDigits:0})}%)` : '';
     const text = pl
-      ? `Tryb „najpierw odkurzanie, potem mop”: robot nie zgłasza, która faza trwa, więc cała sprzątnięta powierzchnia jest liczona jak mopowana — to szacunek${band}. Dokładniej policzy tryb jednoczesny (odkurzanie i mop razem).`
-      : `Vacuum-then-mop mode: the robot does not report which phase is running, so all cleaned floor is counted as mopped — an estimate${band}. The simultaneous mode (vacuum and mop together) is counted more closely.`;
+      ? 'Tryb „najpierw odkurzanie, potem mop”: robot nie umył mopa między fazami, więc część powierzchni liczona jest szacunkowo jak mopowana — zakres jest szerszy.'
+      : 'Vacuum-then-mop mode: the robot did not wash its mop between the phases, so part of the floor is estimated as mopped — the range is wider.';
     return `<p class="sequential-estimate" role="note" data-sequential-estimate>${_esc(text)}</p>`;
   }
 

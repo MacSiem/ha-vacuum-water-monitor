@@ -88,7 +88,14 @@ def test_ecovacs_sequential_mode_is_estimated_and_never_a_measurement():
         state, _ = tick.tick_device(_Hass(values), device, initial, now_ts=120_000)
         values['sensor.area'] = _S('2', {'unit_of_measurement': 'm²'})
         values['sensor.time'] = _S('1', {'unit_of_measurement': 'min'})
-        return tick.tick_device(_Hass(values), device, state, now_ts=180_000)[0]
+        state = tick.tick_device(_Hass(values), device, state, now_ts=180_000)[0]
+        if mode == 'mop_after_vacuum':
+            # 5.17.0: held until the phase is known; the station drying the mop ends the run.
+            assert state['used_ml'] == 0
+            values['vacuum.test'], values['sensor.station'] = _S('docked'), _S('drying_mop')
+            state = tick.tick_device(_Hass(values), device, state, now_ts=240_000)[0]
+            values['vacuum.test'], values['sensor.station'] = _S('cleaning'), _S('idle')
+        return state
     sequential = run('mop_after_vacuum')
     # 5.16.1 (#26): a labelled estimate, 2 m2 x 10 ml/m2; never a learning sample.
     assert sequential['used_ml'] == 20
@@ -115,8 +122,11 @@ def test_ecovacs_sequential_mode_is_estimated_and_never_a_measurement():
     values['sensor.station'] = _S('washing_mop')
     wash, _ = tick.tick_device(_Hass(values), wash_device, wash, now_ts=180_000)
     assert wash['last_wash_charged_ml'] == 150
-    # The wash once plus the estimated 2 m2 (20 ml) of the floor interval before it.
-    assert wash['used_ml'] == 170
+    # 5.17.0: the wash once; the 2 m2 before it are held as the likely vacuum
+    # phase (dropped if the robot returns to the floor, charged if the run ends).
+    assert wash['used_ml'] == 150
+    assert wash['sequential_phase']['pending_ml'] == 20
+    assert wash['sequential_phase']['candidate'] is True
 
 
 def test_flow_level_without_a_published_range_is_not_guessed():

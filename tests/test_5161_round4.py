@@ -30,7 +30,7 @@ const opt=JSON.parse(process.env.OPT);
  const tank={initialized:true,used_ml:280,last_reset_ts:now-86400000,cycle_full_confirmed:true,automatic_sessions:sessions,
   calibration_factor:1.364,calibration_samples:5,calibration_history:[{ts:now-86400000,error_percent:-11.8,accepted:true}],refill_history:[{ts:now-86400000,source:'card'}]};
  const report={vacuum_entity:id,initialized:true,tracks_water:true,tank_empty:false,manual_empty_button:true,checks:[],
-  estimate_basis:'class_prior',estimate_method:opt.method,uncertainty_percent:opt.uncertainty,remaining_percent:93,remaining_ml:3720,capacity_ml:4000,
+  estimate_basis:'class_prior',estimate_method:opt.method,uncertainty_percent:opt.uncertainty,uncertainty_source:opt.source,uncertainty_refills:opt.refills,uncertainty_last_ts:opt.refills?now-86400000:null,uncertainty_mode:opt.mode,remaining_percent:93,remaining_ml:3720,capacity_ml:4000,
   supply:{cleanings_left:12.5,days_left:6.5,basis_runs:5}};
  const hass={language:opt.lang,locale:{language:opt.lang,time_format:opt.clock,time_zone:'server',number_format:'language'},config:{time_zone:'Europe/Rome'},
   user:{id:'u',is_admin:true,is_active:true},states:{[id]:{entity_id:id,state:'docked',attributes:{friendly_name:'T90'}}},
@@ -69,9 +69,10 @@ const opt=JSON.parse(process.env.OPT);
 """
 
 
-def render(lang="en", clock="language", uncertainty=50, method="area", sessions=6):
+def render(lang="en", clock="language", uncertainty=50, method="area", sessions=6,
+           source="prior", refills=0, mode="simultaneous"):
     opt = {"lang": lang, "clock": clock, "uncertainty": uncertainty, "method": method,
-           "sessions": sessions, "morning": MORNING}
+           "sessions": sessions, "morning": MORNING, "source": source, "refills": refills, "mode": mode}
     env = {**os.environ, "CARD_JS": str(CARD), "OPT": json.dumps(opt), "TZ": "America/Los_Angeles"}
     result = subprocess.run(["node", "-e", HARNESS], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     if result.returncode:
@@ -160,8 +161,10 @@ class MeasurementPlanTextTests(unittest.TestCase):
 
 
 class UncertaintySourceTests(unittest.TestCase):
-    """Owner decision: the health report, the card note, the Diagnostics row and
-    the support report show one band (±75 % vacuum-then-mop, ±50 % together)."""
+    """One band from one source (5.17.0): the health report, the Diagnostics
+    row and the support report carry the percentage; the card shows only the
+    range and what it rests on (refills, or "more accurate after the first
+    refill to full" before the first one)."""
 
     @staticmethod
     def backend_band(mode):
@@ -170,20 +173,38 @@ class UncertaintySourceTests(unittest.TestCase):
         for area in (5, 10):
             robot.step(vacuum="cleaning", area=area)
         estimate = robot.estimate()
-        return health.robot_health(robot.device, robot.device, robot.state, estimate)["uncertainty_percent"]
+        report = health.robot_health(robot.device, robot.device, robot.state, estimate)
+        return report["uncertainty_percent"], report["uncertainty_source"], report["uncertainty_refills"]
 
     def test_four_places_agree_for_both_modes(self):
-        for mode, method, expected in (("mop_after_vacuum", "sequential_phase_estimate", 75),
-                                       ("vacuum_and_mop", "area", 50)):
-            band = self.backend_band(mode)
-            self.assertEqual(band, expected)
-            for lang, label, note in (("pl", "Niepewność szacunku", f"niepewność ±{band}%"),
-                                      ("en", "Estimate uncertainty", f"uncertainty ±{band}%")):
+        # Cold start: no refill to full yet, so the band is the prior capped at 40 %.
+        for mode, method, uimode in (("mop_after_vacuum", "sequential_phase_estimate", "sequential"),
+                                     ("vacuum_and_mop", "area", "simultaneous")):
+            band, source, refills = self.backend_band(mode)
+            self.assertEqual((band, source, refills), (40, "prior", 0))
+            for lang, label, from_label, cold in (
+                    ("pl", "Niepewność szacunku", "Źródło niepewności", "dokładniej po pierwszym dolaniu do pełna"),
+                    ("en", "Estimate uncertainty", "Uncertainty from", "more accurate after the first refill to full")):
                 with self.subTest(mode=mode, lang=lang):
-                    out = render(lang, uncertainty=band, method=method)
-                    self.assertEqual(dict(out["rows"])[label], f"±{band}%")
+                    out = render(lang, uncertainty=band, method=method, mode=uimode)
+                    rows = dict(out["rows"])
+                    self.assertEqual(rows[label], f"±{band}%")
+                    self.assertIn("(", rows[from_label])
                     self.assertIn(f"Estimate uncertainty: ±{band}%", out["report"])
-                    self.assertIn(note, out["compact"])
+                    self.assertIn(cold, out["compact"])
+                    self.assertNotIn(f"±{band}%", out["compact"])
+
+    def test_learned_band_names_its_refills(self):
+        for lang, line, row in (("pl", "z 3 dolań · ostatnie", "3 dolania do pełna (odkurzanie i mop razem)"),
+                                ("en", "from 3 refills · last", "3 refills to full (vacuum and mop together)")):
+            with self.subTest(lang=lang):
+                out = render(lang, uncertainty=12, source="refills", refills=3)
+                self.assertIn(line, out["compact"])
+                self.assertNotIn("±12%", out["compact"])
+                rows = dict(out["rows"])
+                self.assertEqual(rows["Niepewność szacunku" if lang == "pl" else "Estimate uncertainty"], "±12%")
+                self.assertTrue(rows["Źródło niepewności" if lang == "pl" else "Uncertainty from"].startswith(row))
+        self.assertIn("z 1 dolania", render("pl", uncertainty=30, source="refills", refills=1)["compact"])
 
     def test_no_fixed_band_for_the_sequential_estimate_in_the_card(self):
         source = CARD.read_text(encoding="utf-8")

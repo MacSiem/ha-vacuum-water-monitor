@@ -139,7 +139,8 @@ TapoVac source applies and the resolved profile has a labelled class estimate pe
 active mopping minutes are charged at `usage_ml_per_m2 × 1.2 m²/min`
 (`estimation.time_prior_ml_per_minute`). Evidence is `labeled_estimate`, Diagnostics
 reports `estimate_method: active_time_prior`, and the uncertainty band is at least
-±75 % while fewer than three calibration samples exist. Device calibration from an
+±75 % until the first accepted tank emptied after a full refill; from 5.17.0 the band is
+then sized from the prequential errors of such tanks (`estimation.estimate_band`). Device calibration from an
 empty boundary, a qualified nominal rate and user rates take precedence. A user rate
 replaces the estimate, but a device correction learned from an empty tank still scales
 it (`effective rate = user rate × calibration_factor`); the card names both. The estimate

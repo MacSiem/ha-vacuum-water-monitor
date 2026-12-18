@@ -14,9 +14,24 @@ WINDOW_05_12 = [0.251421, 0.309347, 0.388421, 0.230583]          # before 05.12,
 WINDOW_11_12 = WINDOW_05_12 + [0.405799]                         # before 11.12, factor 1.3625
 
 
+# The accepted tanks of the production calibration history (newest first, as
+# stored), 5.16.x records without "mode". The oldest was predicted by the prior
+# alone (factor 1) and does not size the 5.17.0 band.
+HISTORY_05_12 = [
+    {"ts": 1795820187517, "error_percent": 8.2, "accepted": True, "factor_before": 1.3625},
+    {"ts": 1795547503836, "error_percent": -10.2, "accepted": True, "factor_before": 1.3236},
+    {"ts": 1795271685879, "error_percent": 7.7, "accepted": False, "reason": "calibration_sample_full_unconfirmed"},
+    {"ts": 1791901308533, "error_percent": -26.6, "accepted": True, "factor_before": 1},
+]
+HISTORY_11_12 = [{"ts": 1796466025359, "error_percent": -11.8, "accepted": True, "factor_before": 1.3236},
+                 *HISTORY_05_12]
+
+
 def at(used, window):
+    history = HISTORY_11_12 if len(window) == len(WINDOW_11_12) else HISTORY_05_12
     tank = {"used_ml": used, "initialized": True, "last_reset_iso": "2026-12-05T12:30:02+00:00",
-            "calibration_factor": 1.3625, "calibration_samples": len(window), "calibration_log_factors": window}
+            "calibration_factor": 1.3625, "calibration_samples": len(window), "calibration_log_factors": window,
+            "calibration_history": history}
     estimate = sc.estimate_water_state(S8, tank, {})
     return estimate, sc.water_level_alert(estimate, 20, 10)
 
@@ -25,8 +40,10 @@ class ConservativeWarningTests(unittest.TestCase):
     def test_prod_05_12_warns_critical_before_the_empty_alarm(self):
         estimate, alert = at(3351.97, WINDOW_05_12)
         self.assertEqual(estimate["remaining_percent"], 16.2)
-        self.assertEqual(estimate["uncertainty_percent"], 11)
-        self.assertEqual(estimate["remaining_percent_low"], 7.0)
+        # 5.17.0: p90 of the two calibrated refill errors (10.2 %, 8.2 %) x 1.8.
+        self.assertEqual(estimate["uncertainty_refills"], 2)
+        self.assertEqual(estimate["uncertainty_percent"], 18)
+        self.assertEqual(estimate["remaining_percent_low"], 1.1)
         self.assertEqual(alert, "critical")
 
     def test_prod_11_12_warns_critical_before_the_empty_alarm(self):

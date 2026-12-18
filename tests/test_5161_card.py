@@ -59,10 +59,13 @@ class SequentialEstimateCardTests(unittest.TestCase):
     def test_label_and_tolerance_in_english_and_polish(self):
         out = run()
         self.assertIn("Vacuum-then-mop mode", out["note"])
-        self.assertIn("(±75%)", out["note"])
+        # 5.17.0: no percentage on the card; the band in % is in Diagnostics.
+        self.assertIn("the range is wider", out["note"])
+        self.assertNotIn("%", out["note"])
         out = run(lang="pl")
         self.assertIn("najpierw odkurzanie, potem mop", out["note"])
-        self.assertIn("(±75%)", out["note"])
+        self.assertIn("zakres jest szerszy", out["note"])
+        self.assertNotIn("%", out["note"])
 
     def test_no_label_for_other_estimates(self):
         out = run(method=None, band=50, tank={"initialized": True, "used_ml": 420, "last_reset_ts": 1})

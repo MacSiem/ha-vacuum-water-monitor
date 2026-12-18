@@ -22,7 +22,7 @@ from .profiles import resolve_consumption_profile, CONSUMPTION_SETTINGS, _compat
 from . import profiles as consumption_profiles
 from . import accounting_v2
 from . import estimation
-from . import nominal_time_learning, physical_learning, split_observation
+from . import nominal_time_learning, phase_detection, physical_learning, split_observation
 from .const import VERSION
 
 # Persisted lock evidence is not proof of continuity across a process restart.
@@ -76,6 +76,14 @@ _CLEAN_BOX_EMPTY_WITHOUT_LID_MS = _LID_TANK_OUT_MAX_MS
 OVER_CAPACITY_OBSERVED_TOLERANCE = 0.15
 _PASS_FIRST_SOURCE_KEY = "_pass_first_source"
 _PASS_AREA_OBSERVATION_KEY = "_pass_area_observation"
+# 5.17.0 sequential phase: the mode of this pass's water and where its floor
+# water goes while the vacuum/mop phase is undetermined (see phase_detection).
+_PASS_RUN_MODE_KEY = "_pass_run_mode"
+_PASS_SEQ_BUCKET_KEY = "_pass_sequential_bucket"
+_FLOOR_ACTIONS = frozenset({"floor_mopping", "whole_cycle"})
+# A vacuum-then-mop run is settled this long after the robot stopped cleaning
+# and washing: a dock visit for the mop wash between the phases is shorter.
+PHASE_RESOLVE_IDLE_SECONDS = 600
 # Reasons that prove water was dispensed without an applicable rate.
 _MISSING_RATE_REASONS = frozenset({"missing_area_rate", "missing_time_rate", "missing_intensity_factor"})
 # Reasons that only mean an exposure baseline was lost; they make the balance
@@ -311,8 +319,23 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
     if (state.get("water_empty_active") and state.get("water_anchor_kind") == "empty"
             and not state.get("water_empty_acknowledged") and source != "real_sensor"):
         return
+    bucket = state.get(_PASS_SEQ_BUCKET_KEY)
+    if (bucket in (phase_detection.BUCKET_PENDING, phase_detection.BUCKET_CANDIDATE)
+            and action in _FLOOR_ACTIONS and source != "real_sensor"
+            and isinstance(state.get("sequential_phase"), dict)):
+        # Vacuum-then-mop before the phase is known: hold, do not charge.
+        state["sequential_phase"] = phase_detection.hold(dict(state["sequential_phase"]), bucket, amount)
+        return
     amount = round(amount, 2)
     state["used_ml"] = round(_number(state.get("used_ml"), 0) + amount, 2)
+    mode = state.get(_PASS_RUN_MODE_KEY)
+    if mode in estimation.MODES:
+        modes = dict(state.get("cycle_mode_ml") or {"reset_ts": state.get("last_reset_ts") or 0})
+        modes[mode] = round(_number(modes.get(mode), 0) + amount, 2)
+        state["cycle_mode_ml"] = modes
+    if bucket == "undetected" and action in _FLOOR_ACTIONS:
+        state["cycle_phase_undetected_ml"] = round(_number(state.get("cycle_phase_undetected_ml"), 0) + amount, 2)
+        state["cycle_sequential_estimate"] = True
     context = deepcopy(state.get("last_consumption_context") or {})
     if context:
         context["action"] = action
@@ -334,6 +357,58 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
         for key, value in (exposure or {}).items():
             exposures[key] = round(_number(exposures.get(key), 0) + value, 3)
         state["session_exposures"] = exposures
+
+
+def _resolve_phase_tracker(state: dict[str, Any], now_ts: int, *, keep: bool = False) -> bool:
+    """Settle a vacuum-then-mop run: learn its wet share, charge what is still held.
+
+    Held water of a run whose boundary was never confirmed is charged at the
+    learned wet share, or as if all of it was mopped, and labelled as an
+    undetected phase (it widens the band). With keep the run goes on (the tank
+    reported empty in the middle of it) and only the held water is settled.
+    """
+    tracker = state.get("sequential_phase")
+    if not isinstance(tracker, dict):
+        return False
+    held = phase_detection.unresolved_ml(tracker)
+    if not keep:
+        share = phase_detection.wet_share(tracker)
+        if share is not None:
+            estimation.add_wet_share(state, share)
+            state["sequential_undetected_runs"] = 0
+        elif (tracker.get("source") is None
+              and float(tracker.get("pending_exposure") or 0) >= phase_detection.MIN_PHASE_EXPOSURE):
+            state["sequential_undetected_runs"] = int(state.get("sequential_undetected_runs") or 0) + 1
+    if held > 0:
+        share = estimation.learned_wet_share(state) or 1.0
+        saved = {key: state.get(key) for key in (_PASS_RUN_MODE_KEY, _PASS_SEQ_BUCKET_KEY)}
+        state[_PASS_RUN_MODE_KEY] = "sequential"
+        state[_PASS_SEQ_BUCKET_KEY] = "undetected"
+        used_before = _number(state.get("used_ml"), 0)
+        _charge_consumption(state, held * share, "floor_mopping", "sequential_phase", estimation.LABELED_ESTIMATE,
+                            now_ts, {"held_ml": held, "wet_share": share})
+        charged = round(_number(state.get("used_ml"), 0) - used_before, 2)
+        sessions = state.get("automatic_sessions")
+        if (charged > 0 and not state.get("session_start_ts") and isinstance(sessions, list) and sessions
+                and isinstance(sessions[0], dict) and isinstance(sessions[0].get("water"), (int, float))
+                and _number(sessions[0].get("started_ts"), 0) >= _number(tracker.get("started_ts"), 0) - 60_000):
+            # The run already closed in the history: its water includes what it held.
+            last = deepcopy(sessions[0])
+            last["water"] = round(last["water"] + charged, 2)
+            totals = dict(last.get("action_totals") or {})
+            totals["floor_mopping"] = round(_number(totals.get("floor_mopping"), 0) + charged, 2)
+            last["action_totals"] = totals
+            state["automatic_sessions"] = [last, *sessions[1:]]
+        for key, value in saved.items():
+            if value is None:
+                state.pop(key, None)
+            else:
+                state[key] = value
+    if keep:
+        state["sequential_phase"] = {**tracker, "pending_ml": 0.0, "candidate_ml": 0.0}
+    else:
+        state["sequential_phase"] = None
+    return True
 
 
 def _crossing_rates(device, *, mop_active, usage_per_m2, usage_per_minute, calibration_factor,
@@ -481,6 +556,9 @@ def tick_device(
                   and not state.get("water_empty_acknowledged") and not device.get("water_volume_sensor"))
     used_before = _number(state.get("used_ml"), 0)
     reset_before = state.get("last_reset_ts")
+    # 5.17 estimator keys are added, never rewritten: 5.16.x keeps reading its own.
+    state = dict(state)
+    migrated = estimation.migrate_estimator_state(state)
     new_state, dirty = _tick_device_pass(hass, device, state, now_ts=now_ts)
     # Dreame tank enums are current advisories only, never water quantities or
     # refill/empty evidence. Recompute even when accounting returns early.
@@ -508,7 +586,9 @@ def tick_device(
     new_state.pop(_PASS_REASONS_KEY, None)
     new_state.pop(_PASS_FIRST_SOURCE_KEY, None)
     new_state.pop(_PASS_AREA_OBSERVATION_KEY, None)
-    return new_state, dirty
+    new_state.pop(_PASS_RUN_MODE_KEY, None)
+    new_state.pop(_PASS_SEQ_BUCKET_KEY, None)
+    return new_state, dirty or migrated
 
 
 def _dreame_clean_tank_advisory(hass: HomeAssistant, device: dict[str, Any]) -> str | None:
@@ -550,6 +630,8 @@ def _tick_device_pass(
     state[_PASS_REASONS_KEY] = []
     state.pop(_PASS_FIRST_SOURCE_KEY, None)
     state.pop(_PASS_AREA_OBSERVATION_KEY, None)
+    state.pop(_PASS_RUN_MODE_KEY, None)
+    state.pop(_PASS_SEQ_BUCKET_KEY, None)
     if "cycle_full_confirmed" not in state:
         # Migration accepts the saved explicit full gesture, not initialization
         # or a lid/alarm transition. Existing quality vetoes still apply.
@@ -987,40 +1069,6 @@ def _tick_device_pass(
         and _is_mop_active(cleaning_mode, mop_mode, None, None, mop_intensity=mop_intensity,
             intensity_is_evidence=bool(device.get("mop_intensity_is_evidence")),
             require_evidence=True, attachment_is_evidence=False) and mop_active)
-    # A sequential plan ("vacuum then mop", "mopping after sweeping") does not
-    # say which phase is running; the selected mode, pad and water setting
-    # describe the plan, not the current phase. An explicit current-phase
-    # status decides: a mopping status is positive evidence (counted at the
-    # usual rate), a sweeping status is dry. Without one (Ecovacs
-    # "mop_after_vacuum", Matter "Vacuum then Mop", Dreame "mopping after
-    # sweeping" without a phase) the interval is charged as a labelled
-    # estimate (5.16.1): every reported m2 or active minute at the robot's own
-    # rate, as if it were mopped. That errs toward using water sooner, so the
-    # balance stays known, and the tank carries a wider uncertainty and never
-    # teaches the calibration. A robot without any rate keeps the missing-rate
-    # path (the balance is unknown and the Repair asks for the rate).
-    sequential_plan = _is_sequential_plan(cleaning_mode)
-    sequential_phase_unknown = False
-    sequential_vetoed = (_intensity_water_state(mop_intensity) is False
-                         or mop_mode in _MOP_DISABLED_MODES or "vacuum_only" in (mop_mode or ""))
-    if (sequential_plan and _is_cleaning(vac_state, curr_status, cleaning_active)
-            and curr_status not in MOP_WASH_STATES and curr_dock_status not in DOCK_WASH_STATES
-            and mop_attached is not False and water_box_attached is not False):
-        if curr_status in _MOP_PHASE_STATES and not tapovac:
-            # Water off or a dry mop mode still vetoes the mopping status.
-            mop_active = not sequential_vetoed
-        elif curr_status in _DRY_PHASE_STATES:
-            mop_active = False
-        else:
-            sequential_phase_unknown = not sequential_vetoed
-            mop_active = not sequential_vetoed
-    sequential_estimate = sequential_phase_unknown and not device.get("water_volume_sensor")
-    if sequential_estimate:
-        # The estimate is never a clean measurement: no forecast, sharing or
-        # learned profile is fed from it.
-        state.update(session_accounting_valid=False, session_exposure_complete=False)
-        if not state.get("cycle_sequential_estimate"):
-            state["cycle_sequential_estimate"] = True
     curr_duration_seconds = _duration_seconds(
         hass, device.get("duration_sensor")
     )
@@ -1029,6 +1077,113 @@ def _tick_device_pass(
             vac.attributes.get(device["duration_attribute"]),
             device.get("duration_attribute_unit"),
         )
+    # A sequential plan ("vacuum then mop", "mopping after sweeping") does not
+    # say which phase is running; the selected mode, pad and water setting
+    # describe the plan, not the current phase. An explicit current-phase
+    # status decides: a mopping status (or a wet Matter current_phase) is
+    # positive evidence counted at the usual rate, a sweeping status is dry.
+    # Without one (Ecovacs "mop_after_vacuum", Matter "Vacuum then Mop" without
+    # a phase list, Dreame "mopping after sweeping" without a phase) the phase
+    # is detected from the mop wash between the phases (5.17.0, see
+    # phase_detection): the floor water of the still-undetermined part is held
+    # and dropped once the robot returns to the floor after a wash that
+    # followed cleaning; a run that ends without that boundary is charged at
+    # the learned wet share, or as if every m2 or minute was mopped (the 5.16.1
+    # labelled estimate). Such water widens the band and a tank that has much
+    # of it does not teach the sequential calibration. A robot without any
+    # rate keeps the missing-rate path (the balance is unknown and the Repair
+    # asks for the rate).
+    sequential_plan = _is_sequential_plan(cleaning_mode)
+    sequential_phase_unknown = False
+    sequential_vetoed = (_intensity_water_state(mop_intensity) is False
+                         or mop_mode in _MOP_DISABLED_MODES or "vacuum_only" in (mop_mode or ""))
+    washing_now = curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES
+    cleaning_now = _is_cleaning(vac_state, curr_status, cleaning_active)
+    explicit_phase = ("wet" if curr_status in _MOP_PHASE_STATES and not tapovac
+                      else "dry" if curr_status in _DRY_PHASE_STATES
+                      else phase_detection.classify_phase(_state_value(hass, device.get("current_phase_sensor")))
+                      if device.get("current_phase_sensor") else None)
+    phase_tracker = state.get("sequential_phase") if isinstance(state.get("sequential_phase"), dict) else None
+    phase_exposure = (curr_area if curr_area is not None
+                      else curr_duration_seconds / 60 if curr_duration_seconds is not None else None)
+    if phase_exposure is None and sequential_plan:
+        # Neither area nor duration: count active minutes between observations.
+        previous_tick = _positive_number(state.get("last_tick_ts"))
+        elapsed = ((now_ts - previous_tick) / 60_000 if previous_tick and cleaning_now
+                   and _is_cleaning(None, state.get("last_status"), None) else 0.0)
+        phase_exposure = round(float((phase_tracker or {}).get("last_exposure") or 0.0)
+                               + max(0.0, min(elapsed, 10.0)), 3)
+    phase_bucket = None
+    phase_release = 0.0
+    phase_detection_live = not device.get("water_volume_sensor") and not (
+        int(state.get("sequential_undetected_runs") or 0) >= phase_detection.MAX_UNDETECTED_RUNS
+        and estimation.learned_wet_share(state) is None)
+    if (sequential_plan and (cleaning_now or washing_now or state.get("session_start_ts")) and not sequential_vetoed
+            and not device.get("water_volume_sensor")):
+        if phase_tracker is None:
+            # Start from the previous observation, so the interval that is
+            # charged on this tick also counts as exposure growth.
+            previous_duration = _float_or_none(state.get("last_duration_seconds"))
+            start_exposure = (_float_or_none(state.get("last_area")) if curr_area is not None
+                              else previous_duration / 60 if curr_duration_seconds is not None
+                              and previous_duration is not None else phase_exposure)
+            phase_tracker = phase_detection.new_tracker(start_exposure, now_ts)
+        phase_tracker, phase_bucket, phase_release = phase_detection.observe(
+            phase_tracker, exposure=phase_exposure, washing=washing_now, explicit=explicit_phase, now_ts=now_ts)
+    if phase_tracker is not None and phase_tracker != state.get("sequential_phase"):
+        state["sequential_phase"] = phase_tracker
+        dirty = True
+    run_mode = "sequential" if sequential_plan else "simultaneous"
+    if (sequential_plan or phase_tracker is not None) and (cleaning_now or washing_now):
+        run_mode = "sequential"
+    state[_PASS_RUN_MODE_KEY] = run_mode
+    if (cleaning_now or washing_now) and state.get("last_run_mode") != run_mode:
+        state["last_run_mode"] = run_mode
+    if phase_release > 0:
+        # Back on the floor after the wash: what was held since it was mopped.
+        _charge_consumption(state, phase_release, "floor_mopping", "sequential_phase",
+                            state.get("last_accounting_evidence") or estimation.LABELED_ESTIMATE, now_ts,
+                            {"area_m2": phase_tracker.get("wet_exposure")} if curr_area is not None else {})
+        dirty = True
+    drying_now = (curr_dock_status in phase_detection.DRYING_STATES or curr_status in phase_detection.DRYING_STATES
+                  or _binary_active(_state_value(hass, device.get("mop_drying_sensor"))) is True)
+    if phase_tracker is not None and drying_now and not cleaning_now and not washing_now:
+        # The station dries the mop: the run is over, settle it now.
+        _resolve_phase_tracker(state, now_ts)
+        phase_tracker, phase_bucket = None, None
+        dirty = True
+    if phase_tracker is not None:
+        idle_since = None if (cleaning_now or washing_now) else (phase_tracker.get("idle_since") or now_ts)
+        if phase_tracker.get("idle_since") != idle_since:
+            phase_tracker = {**phase_tracker, "idle_since": idle_since}
+            state["sequential_phase"] = phase_tracker
+            dirty = True
+        if idle_since is not None and now_ts - idle_since >= PHASE_RESOLVE_IDLE_SECONDS * 1000:
+            _resolve_phase_tracker(state, now_ts)
+            phase_tracker, phase_bucket = None, None
+            dirty = True
+    if (sequential_plan and cleaning_now and not washing_now
+            and mop_attached is not False and water_box_attached is not False):
+        if explicit_phase == "wet":
+            # Water off or a dry mop mode still vetoes the mopping status.
+            mop_active = not sequential_vetoed
+        elif explicit_phase == "dry":
+            mop_active = False
+        elif (phase_tracker or {}).get("phase") == phase_detection.PHASE_WET and phase_bucket is None:
+            mop_active = not sequential_vetoed
+        else:
+            sequential_phase_unknown = not sequential_vetoed
+            mop_active = not sequential_vetoed
+    sequential_estimate = sequential_phase_unknown and not device.get("water_volume_sensor")
+    if sequential_estimate:
+        # The estimate is never a clean measurement: no forecast, sharing or
+        # learned profile is fed from it.
+        state.update(session_accounting_valid=False, session_exposure_complete=False)
+    if phase_bucket is not None and phase_detection_live:
+        state[_PASS_SEQ_BUCKET_KEY] = phase_bucket
+    elif phase_bucket is not None or sequential_estimate:
+        # Detection does not work for this robot: charge live, as an estimate.
+        state[_PASS_SEQ_BUCKET_KEY] = "undetected"
     distance_sensor = device.get("mopped_distance_sensor")
     distance_state = hass.states.get(distance_sensor) if distance_sensor else None
     distance_unit = (getattr(distance_state, "attributes", {}) or {}).get("unit_of_measurement") if distance_state else None
@@ -1095,6 +1250,11 @@ def _tick_device_pass(
         MIN_CALIBRATION_FACTOR,
         MAX_CALIBRATION_FACTOR,
     )
+    learned_sequential = estimation.sequential_factor(state)
+    if run_mode == "sequential" and learned_sequential is not None:
+        # A vacuum-then-mop run uses the scale learned from detected sequential
+        # tanks; until one taught it, the robot's own (simultaneous) scale.
+        calibration_factor = _clamp(learned_sequential, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
     if plumbed_supply:
         calibration_factor = 1
     usage_per_minute = _mapping_number(
@@ -2083,9 +2243,16 @@ def _tick_device_pass(
                         and not (state.get("session_exposures") or {}).get("area_m2"))
         if prewash_zero and state.get("session_start_ts"):
             state["session_start_area"] = 0
+        # A counter that restarts for the mop pass of a vacuum-then-mop run
+        # (right after the wash between the phases) starts from zero as well.
+        sequential_restart = bool((state.get("sequential_phase") or {}).get("candidate")
+                                  or ((state.get("sequential_phase") or {}).get("phase") == phase_detection.PHASE_WET
+                                      and (state.get("sequential_phase") or {}).get("boundary_ts") is not None
+                                      and float((state.get("sequential_phase") or {}).get("wet_exposure") or 0)
+                                      <= curr_area + phase_detection.MIN_PHASE_EXPOSURE))
         if delta < 0 and ((task_restarted and whole_cycle_calibration is None)
                           or (not previously_active and not had_open_session)
-                          or prewash_zero):
+                          or prewash_zero or sequential_restart):
             # Per-session counters (for example Roborock cleaning_area) restart
             # at zero when a new session starts: the area since restart is new.
             area_baseline = 0.0
@@ -2454,6 +2621,10 @@ def _tick_device_pass(
     if water_empty_now and not water_empty_before:
         assert active_anchor is not None
         anchor_source, anchor_kind = active_anchor
+        if phase_detection.unresolved_ml(state.get("sequential_phase")) > 0:
+            # The tank ran dry inside a vacuum-then-mop run: settle what is held
+            # so the prediction scored below includes it.
+            _resolve_phase_tracker(state, now_ts, keep=True)
         refilled_since_last_anchor = int(state.get("last_empty_anchor_ts") or 0) <= reset_ts
         if nominal_time_context is not None and anchor_kind == "empty" and refilled_since_last_anchor:
             learned = nominal_time_learning.finish_empty(state.get("nominal_time_learning") or {},
@@ -2508,15 +2679,37 @@ def _tick_device_pass(
             )
             accepted = False
             reason = "calibration_sample_full_unconfirmed"
+            learn_mode = estimation.tank_mode(state)
+            # The scale each mode's water was charged with in this tank.
+            simultaneous_factor = (_clamp(_positive_number(state.get("calibration_factor")) or 1,
+                                          MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+                                   if run_mode == "sequential" and learned_sequential is not None
+                                   and calibration_factor == _clamp(learned_sequential, MIN_CALIBRATION_FACTOR,
+                                                                    MAX_CALIBRATION_FACTOR)
+                                   else calibration_factor)
+            sequential_applied = (_clamp(learned_sequential, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+                                  if learned_sequential is not None else simultaneous_factor)
+            factor_before = sequential_applied if learn_mode == "sequential" else simultaneous_factor
+            # Whether this tank's prediction already used a scale learned from
+            # an earlier tank of its mode (else it was the prior alone).
+            calibrated_prediction = bool(estimation.sequential_window(state)["log_factors"]
+                                         if learn_mode == "sequential" else estimation.seed_log_factors(state))
             if not refilled_since_last_anchor:
                 reason = "calibration_sample_no_refill_since_empty"
             elif (state.get("accounting_incomplete") or
                   state.get("dreame_lock_unverified_reset") == (state.get("last_reset_ts") or 0)):
                 reason = "calibration_sample_incomplete_cycle"
-            elif state.get("cycle_sequential_estimate"):
-                # A vacuum-then-mop tank was charged by an assumption about the
-                # phase split; it must not rescale the learned calibration.
+            elif state.get("cycle_sequential_estimate") and (
+                    not isinstance(state.get("cycle_mode_ml"), dict)
+                    or _number(state.get("cycle_phase_undetected_ml"), 0) > estimation.MAX_UNDETECTED_LEARNING_SHARE
+                    * _number((state.get("cycle_mode_ml") or {}).get("sequential"), 0)):
+                # Much of this vacuum-then-mop tank was charged by an assumption
+                # about the phase split (no wash between the phases was seen);
+                # it must not rescale the learned calibration.
                 reason = "calibration_sample_sequential_estimate"
+            elif learn_mode is None:
+                # Neither mode used 80% of the tank: it cannot teach either scale.
+                reason = "calibration_sample_mixed_modes"
             elif (predicted_used is not None and _number(state.get("cycle_crossing_spread_ml"), 0)
                   > SETTING_CROSSING_CALIBRATION_FRACTION * predicted_used):
                 # Setting changes left too much of this tank between two rates;
@@ -2524,6 +2717,29 @@ def _tick_device_pass(
                 reason = "calibration_sample_setting_crossing"
             elif not cycle_long_enough:
                 reason = "low_water_detected_without_sample"
+            elif state.get("cycle_full_confirmed") is True and learn_mode == "sequential":
+                # A detected vacuum-then-mop tank teaches its own scale; the
+                # simultaneous (legacy) calibration keys are left as they are.
+                stored = estimation.sequential_window(state)
+                pending = (stored["pending_log_factor"]
+                           if stored["pending_context"] == calibration_context else None)
+                observed_factor = sequential_applied * calibration_target / predicted_used
+                window, learned, accepted, reason, pending = estimation.update_calibration(
+                    stored["log_factors"], observed_factor,
+                    band_fraction=estimation.band_fraction(device.get("estimate_basis"), device.get("uncertainty_percent")),
+                    pending=pending, prior_log=math.log(sequential_applied))
+                watched_refills = bool(device.get("reset_door_sensor") or str(
+                    device.get("dock_clean_water_sensor") or "").startswith("binary_sensor.")) and not state.get(
+                    "cycle_unobserved_refill_possible")
+                overshoot_limit = capacity * (1 + OVER_CAPACITY_OBSERVED_TOLERANCE) if watched_refills else capacity
+                if predicted_used > overshoot_limit and reason != "calibration_sample_out_of_range":
+                    window, learned = stored["log_factors"], stored["factor"]
+                    accepted, reason, pending = False, "calibration_sample_over_capacity", None
+                state["calibration_sequential"] = {
+                    "log_factors": [round(value, 6) for value in window], "factor": round(learned, 4),
+                    "samples": len(window),
+                    "pending_log_factor": round(pending, 6) if pending is not None else None,
+                    "pending_context": calibration_context if pending is not None else None}
             elif state.get("cycle_full_confirmed") is True:
                 # One confirmed full-to-empty cycle fits the effective balance
                 # against nominal usable capacity. It is NOT a measured volume.
@@ -2575,7 +2791,13 @@ def _tick_device_pass(
                              calibration_basis="confirmed_full_nominal_empty")
             if predicted_used is not None and cycle_long_enough:
                 _append_calibration_history(state, now_ts, predicted_used, calibration_target,
-                                            calibration_factor, accepted, reason)
+                                            factor_before, accepted, reason, mode=learn_mode,
+                                            calibrated=calibrated_prediction)
+                if accepted and calibrated_prediction:
+                    # What the estimate missed before learning from this tank
+                    # sizes the band of the next ones (same mode).
+                    estimation.record_residual(state, learn_mode or "simultaneous",
+                                               state["calibration_history"][0]["error_percent"], now_ts)
                 state["last_calibration_predicted_ml"] = round(predicted_used, 2)
                 state["last_calibration_target_ml"] = round(calibration_target, 2)
             # Preserve legacy factor/windows/history for upgrade and rollback.
@@ -2797,7 +3019,8 @@ def _empty_residual_percent(device: dict[str, Any]) -> float:
     return 0.0
 
 
-def _append_calibration_history(state, now_ts, predicted, target, factor_before, accepted, reason, wash_refund=0.0):
+def _append_calibration_history(state, now_ts, predicted, target, factor_before, accepted, reason, wash_refund=0.0,
+                                mode=None, calibrated=None):
     """Keep a prequential record: the prediction was made before learning from this tank."""
     error = (predicted - target) / target * 100 if target else None
     record = {"ts": now_ts, "predicted_ml": round(predicted, 1), "target_ml": round(target, 1),
@@ -2807,6 +3030,10 @@ def _append_calibration_history(state, now_ts, predicted, target, factor_before,
         record["failed_wash_refund_ml"] = round(wash_refund, 1)
     record["basis"] = "nominal_capacity"
     record["measurement_confirmed"] = False
+    if mode is not None:
+        record["mode"] = mode
+    if calibrated is not None:
+        record["calibrated"] = bool(calibrated)
     state["calibration_history"] = [record, *(state.get("calibration_history") or [])][:12]
 
 

@@ -273,7 +273,8 @@ def estimate_water_state(
     nominal_active = (nominal.get("status") == "active"
                       and tank_state.get("last_accounting_evidence") == "nominal_full_to_empty_time")
     estimate_basis = None if user_rate or measured_volume or nominal_active else (device.get("estimate_basis") or profile.get("estimate_basis"))
-    log_factors = estimation.uncertainty_log_factors(tank_state)
+    band = (estimation.estimate_band(tank_state, estimate_basis, time_prior=bool(tank_state.get("time_prior_active")))
+            if estimate_basis else None)
     initialized = bool(tank_state.get("initialized")) or parse_refill_datetime(tank_state) is not None
     total_ml = _water_capacity_ml(device, settings)
     metadata = {
@@ -289,19 +290,24 @@ def estimate_water_state(
         "accounting_evidence": tank_state.get("last_accounting_evidence") or device.get("accounting_evidence") or profile["accounting_evidence"],
         "estimate_basis": estimate_basis,
         "estimate_sources": list(device.get("estimate_sources") or profile.get("estimate_sources") or []) if estimate_basis else [],
-        "uncertainty_kind": ("calibration_spread" if len(log_factors) >= 3 else "prior_band") if estimate_basis else None,
+        "uncertainty_kind": ("refill_residuals" if band["n"] else "prior_band") if band else None,
+        # Where the band comes from (5.17.0): the errors of the last full-to-empty
+        # tanks of this mode ("refills", with their number and the newest one)
+        # or the cold-start prior until the first such tank.
+        "uncertainty_source": band["source"] if band else None,
+        "uncertainty_refills": band["n"] if band else None,
+        "uncertainty_last_ts": band["last_ts"] if band else None,
+        "uncertainty_mode": band["mode"] if band else None,
         "physical_accuracy_verified": False,
         "nominal_time_resolution": deepcopy(nominal),
         "physical_learning_resolution": deepcopy(tank_state.get("physical_learning_resolution") or {}),
         "mop_system": device.get("mop_system") or profile.get("mop_system"),
         "estimate_method": _estimate_method(estimate_basis, tank_state, measured_volume),
-        "uncertainty_percent": _sequential_band(_time_prior_band(estimation.uncertainty_percent(
-            estimate_basis,
-            log_factors,
-        ), tank_state, log_factors) if estimate_basis else None if user_rate or measured_volume else (
-            device.get("uncertainty_percent")
-            if device.get("uncertainty_percent") is not None
-            else profile.get("uncertainty_percent")), tank_state, measured_volume),
+        "uncertainty_percent": band["percent"] if band else _sequential_band(
+            None if user_rate or measured_volume else (
+                device.get("uncertainty_percent")
+                if device.get("uncertainty_percent") is not None
+                else profile.get("uncertainty_percent")), tank_state, measured_volume),
         "calibration_history": list(tank_state.get("calibration_history") or [])[:12],
         "calibration_factor": _number(tank_state.get("calibration_factor"), 1),
         "calibration_basis": tank_state.get("calibration_basis") or "legacy_nominal",
@@ -459,29 +465,30 @@ def estimate_water_state(
     }
 
 
-def _time_prior_band(percent: Any, tank_state: dict[str, Any], log_factors: list[float]) -> Any:
-    """Water charged by time at a labelled per-m2 estimate has a wider band
-    until three empty tanks calibrated it."""
-    if not tank_state.get("time_prior_active") or len(log_factors) >= 3 or not isinstance(percent, (int, float)):
-        return percent
-    return max(int(percent), estimation.TIME_PRIOR_UNCERTAINTY_PERCENT)
-
-
 def _estimate_method(estimate_basis: Any, tank_state: dict[str, Any], measured_volume: bool) -> str | None:
     """How the labelled water of this tank was charged, when it is not a plain rate."""
     if tank_state.get("cycle_sequential_estimate") and not measured_volume:
         return "sequential_phase_estimate"
+    modes = tank_state.get("cycle_mode_ml")
+    if not measured_volume and isinstance(modes, dict) and _number(modes.get("sequential"), 0) > 0:
+        return "sequential_phase_detected"
     return "active_time_prior" if estimate_basis and tank_state.get("time_prior_active") else None
 
 
 def _sequential_band(percent: Any, tank_state: dict[str, Any], measured_volume: bool) -> Any:
-    """A vacuum-then-mop tank was charged as if every reported m2 or minute was
-    mopped: its band is at least the sequential-phase uncertainty, also on top
-    of your own rate or a calibrated factor (the phase split is still unknown)."""
+    """Water of a vacuum-then-mop run whose phase was not detected was charged
+    by an assumption about the phase split: that share of the tank widens the
+    band also on top of your own rate (the split is still unknown)."""
     if not tank_state.get("cycle_sequential_estimate") or measured_volume:
         return percent
     base = int(percent) if isinstance(percent, (int, float)) and not isinstance(percent, bool) else 0
-    return max(base, estimation.SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT)
+    phase = estimation.phase_band_percent(tank_state.get("cycle_phase_undetected_ml"), tank_state.get("used_ml"),
+                                          estimation.learned_wet_share(tank_state) is not None)
+    if not phase and not isinstance(tank_state.get("cycle_mode_ml"), dict):
+        phase = estimation.SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT
+    if base and phase:
+        return min(estimation.MAX_TOTAL_BAND_PERCENT, base + phase)
+    return min(estimation.MAX_TOTAL_BAND_PERCENT, max(base, phase)) or percent
 
 
 def conservative_remaining_percent(total_ml: float, used_ml: float, uncertainty_percent: Any) -> float:

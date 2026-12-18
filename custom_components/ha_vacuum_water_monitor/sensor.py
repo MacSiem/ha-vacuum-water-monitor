@@ -486,6 +486,8 @@ def _water_state_attributes(
         "capability": estimate.get("capability"),
         "uncertainty_kind": estimate.get("uncertainty_kind"),
         "uncertainty_percent": estimate.get("uncertainty_percent"),
+        "uncertainty_source": estimate.get("uncertainty_source"),
+        "uncertainty_refills": estimate.get("uncertainty_refills"),
         "physical_accuracy_verified": estimate.get("physical_accuracy_verified", False),
         "water_empty_active": bool(tank_state.get("water_empty_active")),
         "clean_tank_advisory": tank_state.get("clean_tank_advisory"),

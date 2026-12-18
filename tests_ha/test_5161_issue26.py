@@ -1,4 +1,4 @@
-"""5.16.1 (#26) inside a real Home Assistant core: the Ecovacs T90 in
+"""5.16.1 (#26) inside a real Home Assistant core (counted as 5.17.0 does): the Ecovacs T90 in
 "mop after vacuum" keeps a known balance and raises no Repair after each run;
 the Repair from 5.16.0 is confirmable and does not come back; its text is in
 words, in HA's time zone and language (Italian, or English for German).
@@ -44,6 +44,10 @@ async def _run(hass, freezer, minutes=5, start=0.0, reload_at=None):
     hass.states.async_set(VAC, "docked", {"friendly_name": "Bot"})
     await _step(hass, freezer)
     await _step(hass, freezer, 61)
+    # 5.17.0: without a mop wash between the phases the run is settled after
+    # 10 idle minutes (the one-minute heartbeat), then charged as an estimate.
+    for _ in range(10):
+        await _step(hass, freezer, 61)
 
 
 async def _tank(hass):

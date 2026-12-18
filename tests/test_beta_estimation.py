@@ -140,7 +140,8 @@ class EndToEndEstimateTests(unittest.TestCase):
         result = estimate_water_state(device, state, {})
         self.assertEqual(result["source"], "stored_estimate")
         self.assertEqual(result["estimate_basis"], "class_prior")
-        self.assertEqual(result["uncertainty_percent"], 50)
+        # 5.17.0: the cold-start band (no full-to-empty tank yet) is at most 40 %.
+        self.assertEqual(result["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
         self.assertEqual(result["remaining_ml"], 3700)
         self.assertEqual(state["automatic_sessions"][0]["water"], 300)
 
@@ -180,11 +181,17 @@ class CalibratorTests(unittest.TestCase):
         self.assertEqual(state["calibration_history"][0]["reason"], "calibration_sample_incomplete_cycle")
 
     def test_uncertainty_shrinks_with_consistent_tanks(self):
+        # 5.17.0: the band follows what the estimate missed at the last refills,
+        # not the spread of the learned factors.
         device = a245_device()
         uncalibrated = estimate_water_state(device, {"initialized": True, "used_ml": 100}, {})
+        history = [{"ts": ts, "error_percent": error, "accepted": True, "mode": "simultaneous", "calibrated": True}
+                   for ts, error in ((4, 3.0), (3, -2.0), (2, 4.0))]
         calibrated = estimate_water_state(device, {"initialized": True, "used_ml": 100,
-                                                   "calibration_log_factors": [0.29, 0.28, 0.3]}, {})
-        self.assertEqual(uncalibrated["uncertainty_percent"], 50)
+                                                   "calibration_log_factors": [0.29, 0.28, 0.3],
+                                                   "calibration_history": history}, {})
+        self.assertEqual(uncalibrated["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(calibrated["uncertainty_refills"], 3)
         self.assertLess(calibrated["uncertainty_percent"], 10)
 
     def test_inferred_dock_contract_does_not_trust_robot_error(self):

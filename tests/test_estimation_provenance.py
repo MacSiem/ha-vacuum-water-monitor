@@ -48,13 +48,18 @@ class EstimationEvidenceTests(unittest.TestCase):
         self.assertIsNone(result["uncertainty_percent"])
         self.assertEqual(result.get("estimate_sources"), [])
 
-    def test_three_tanks_report_repeatability_separately_from_prior(self):
+    def test_three_tanks_report_refill_errors_separately_from_prior(self):
+        # 5.17.0: after full-to-empty tanks the band is what the estimate missed there.
+        history = [{"ts": ts, "error_percent": error, "accepted": True, "mode": "simultaneous", "calibrated": True}
+                   for ts, error in ((3, 4.0), (2, -6.0), (1, 5.0))]
         result = estimate_water_state(
             {"profile_key": "roborock_s8_maxv_ultra", "vacuum_entity": "vacuum.qa"},
             {"initialized": True, "used_ml": 100, "calibration_samples": 3,
-             "calibration_log_factors": [math.log(1.2)] * 3}, {},
+             "calibration_log_factors": [math.log(1.2)] * 3, "calibration_history": history}, {},
         )
-        self.assertEqual(result.get("uncertainty_kind"), "calibration_spread")
+        self.assertEqual(result.get("uncertainty_kind"), "refill_residuals")
+        self.assertEqual(result.get("uncertainty_source"), "refills")
+        self.assertEqual(result.get("uncertainty_refills"), 3)
         self.assertLess(result["uncertainty_percent"], 20)
         self.assertFalse(result.get("physical_accuracy_verified", True))
 

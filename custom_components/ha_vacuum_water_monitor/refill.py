@@ -47,7 +47,7 @@ REVERT_FIELDS = (
     "used_ml", "cycle_action_totals", "accounting_incomplete", "refill_full_unconfirmed",
     "missing_usage_rate_reason", "initialized", "last_reset_ts", "last_reset_iso", "last_reset_source",
     "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml",
-    "cycle_sequential_estimate", "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
+    "cycle_sequential_estimate", "cycle_mode_ml", "cycle_phase_undetected_ml", "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
     "last_accounting_interruption",
 )
 
@@ -177,6 +177,8 @@ def apply_refill(
         cycle_unobserved_refill_possible=False,
         cycle_crossing_spread_ml=0,
         cycle_sequential_estimate=False,
+        cycle_mode_ml={"reset_ts": now_ts},
+        cycle_phase_undetected_ml=0,
         cycle_full_confirmation_source=full_reason if full_confirmed else None,
         water_empty_active=acknowledged,
         water_empty_acknowledged=acknowledged,
@@ -186,6 +188,10 @@ def apply_refill(
         last_wash_charged_ts=0,
         last_wash_charged_ml=0,
     )
+    if isinstance(state.get("sequential_phase"), dict):
+        # Water a vacuum-then-mop run still holds was drawn from the tank that
+        # was just refilled; the phase detection itself goes on.
+        state["sequential_phase"] = {**state["sequential_phase"], "pending_ml": 0.0, "candidate_ml": 0.0}
     state["nominal_time_start_pending"] = state["cycle_full_confirmed"]
     state.pop("nominal_time_waiting_for_settings", None)
     record = {

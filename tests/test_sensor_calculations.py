@@ -324,8 +324,8 @@ class VacuumSensorCalculationTests(unittest.TestCase):
         self.assertEqual(estimate["water_anchor_confidence"], "estimated")
         self.assertEqual(estimate["calibration_factor"], 1.22)
         self.assertEqual(estimate["calibration_samples"], 2)
-        # A migrated factor is not enough evidence to narrow the rotating-pad prior band.
-        self.assertEqual(estimate["uncertainty_percent"], 50)
+        # A migrated factor without recorded refill errors keeps the cold-start band.
+        self.assertEqual(estimate["uncertainty_percent"], 40)
 
     def test_exact_empty_anchor_reports_zero_remaining(self) -> None:
         estimate = estimate_water_state(
@@ -682,7 +682,7 @@ class VacuumSensorCalculationTests(unittest.TestCase):
         self.assertEqual(water["estimate_basis"], "class_prior")
         self.assertEqual(water["uncertainty_kind"], "prior_band")
         self.assertEqual(water["estimate_sources"], selected["estimate_sources"])
-        self.assertEqual(water["uncertainty_percent"], 50)
+        self.assertEqual(water["uncertainty_percent"], 40)  # 5.17.0 cold-start band
 
     def test_locked_robot_tank_does_not_inherit_a_dock_anchor(self):
         discovered = sensor_calculations.resolve_profile({"model_id": "a97"})

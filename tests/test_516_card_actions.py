@@ -272,4 +272,6 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
         self.assertNotIn("const MODEL_ALIASES", source)
         resolver = source.split("  _resolveProfileKey(device) {", 1)[1].split("\n  }\n", 1)[0]
         self.assertNotIn("vacuum_entity", resolver)
-        self.assertLess(CARD.stat().st_size, 560_000)
+        # The catalog stays out of the card (5.16.0: 954 KB -> 518 KB); 5.17.0 adds
+        # the band-source line and its Diagnostics row.
+        self.assertLess(CARD.stat().st_size, 565_000)

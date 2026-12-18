@@ -76,12 +76,15 @@ class CardEstimateTests(unittest.TestCase):
 
     def test_missing_uncertainty_is_not_rendered_as_zero_percent(self):
         self.assertNotIn("0%", self.result["guidanceNull"])
-        self.assertIn("20%", self.result["guidance20"])
+        # 5.17.0: no percentage in the card text; the band in % is in Diagnostics.
+        self.assertNotIn("%", self.result["guidance20"])
+        self.assertIn("more accurate after the first refill to full", self.result["guidance20"])
 
     def test_learned_spread_is_not_presented_as_verified_physical_accuracy(self):
-        self.assertIn("between tank cycles", self.result["learnedGuidance"])
         self.assertIn("Physical accuracy is not verified", self.result["learnedGuidance"])
-        self.assertIn("prior band", self.result["fewGuidance"])
+        self.assertIn("Physical accuracy is not verified", self.result["fewGuidance"])
+        for text in (self.result["learnedGuidance"], self.result["fewGuidance"]):
+            self.assertNotIn("%", text)
 
     def test_measured_card_volume_does_not_show_prior_uncertainty(self):
         measured = self.result["measuredData"]
