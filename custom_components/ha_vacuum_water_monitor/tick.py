@@ -2221,12 +2221,14 @@ def _tick_device_pass(
         state["session_idle_closed"] = False
     starts_wash = (wash_now and not wash_active and previous_status is not None)
     if (not state.get("session_start_ts") and state.get("accounting_incomplete")
-            and _only_context_change_interruption(state)):
+            and _only_context_change_interruption(state)
+            and _float_or_none(state.get("used_ml")) is not None):
         # 5.17.0: a run lost one interval at a setting change that could not
         # even be estimated (a side without a rate). Once that run has ended
         # (or at the next run's start) the count is shown again; the lost
         # interval widens the range and the tank does not teach (see
-        # estimation.estimate_band).
+        # estimation.estimate_band). A balance an older version already dropped
+        # (used_ml None) has nothing to resume from and waits for a refill.
         state.update(accounting_incomplete=False, cycle_uncounted_interval=True)
         interruption = dict(state.get("last_accounting_interruption") or {})
         state["last_accounting_interruption"] = {**interruption, "resolved_ts": now_ts,
