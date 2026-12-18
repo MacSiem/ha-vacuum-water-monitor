@@ -116,7 +116,10 @@ itself on your robot:
    "from N refills · last <date>", Diagnostics shows the percentage. Before the first refill the
    card says "more accurate after the first refill to full". Agreement between tanks does not
    establish physical accuracy. Vacuum-then-mop and vacuum-and-mop-together tanks each teach
-   their own correction; a tank that mixed the modes teaches neither.
+   their own correction; a tank that mixed the modes teaches neither. The mop route, passes and
+   mop-wash settings form their own calibration combinations; a combination without tanks of its
+   own starts from the robot's correction learned under its other combinations (with a range of at
+   least ±25 %). Diagnostics list the settings the integration reports and those it does not.
    Nonfinite, nonpositive or out-of-range correction factors are rejected instead
    of clipped into calibration samples. Repeated cycles that already exceed the configured
    tank capacity cannot teach a correction; rejection does not disable normal refill tracking.

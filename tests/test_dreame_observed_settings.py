@@ -59,7 +59,9 @@ class DreameObservedSettings(unittest.TestCase):
   old=state['accounting_calibration_context'];state=event(dev,state,5,ts=10_060_000)
   changed=event(dev,state,7,wetness=17,ts=10_120_000)
   self.assertEqual(changed['nominal_calibration_contexts'][old]['calibration_factor'],1.3)
-  self.assertEqual(changed['calibration_factor'],1)
+  # 5.17.0: the new wetness combination starts from the robot's scale, with no tanks of its own.
+  self.assertEqual(changed['calibration_factor'],1.3)
+  self.assertEqual(changed['calibration_basis'],'robot_pooled')
   self.assertEqual(changed['calibration_samples'],0)
  def test_personal_profile_does_not_cross_new_context(self):
   from vwmruntimepkg import profiles

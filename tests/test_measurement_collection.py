@@ -1,4 +1,5 @@
 """Prospective context declarations cannot alter old measurements or HA facts."""
+import math
 import unittest
 from copy import deepcopy
 from test_beta_runtime_path import BASE, descriptor, effective, run, _S
@@ -56,7 +57,10 @@ class CollectionTests(unittest.TestCase):
                      calibration_history=[{'reason':'retained audit'}])
         device['measurement_plan']['settings']['wash_mode'] = 'deep'
         state = run(device, state, [dict()], ts=10060000)
-        self.assertEqual(state['calibration_factor'], 1)
+        # 5.17.0: a combination without its own tanks starts from the robot's
+        # pooled scale (median of its tanks), not from the prior.
+        self.assertEqual(state['calibration_factor'], round(math.exp(0.18), 4))
+        self.assertEqual(state['calibration_basis'], 'robot_pooled')
         self.assertEqual(state['calibration_samples'], 0)
         device['measurement_plan']['settings']['wash_mode'] = 'standard'
         state = run(device, state, [dict()], ts=10120000)

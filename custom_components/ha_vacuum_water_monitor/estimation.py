@@ -535,6 +535,13 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
     if n == 0 and time_prior:
         # Charged by active time at a typical pace: wider until a tank is measured.
         percent = max(percent, TIME_PRIOR_UNCERTAINTY_PERCENT)
+    pooled = (mode == "simultaneous" and state.get("calibration_basis") == "robot_pooled"
+              and not state.get("calibration_samples"))
+    if pooled:
+        # A setting combination without tanks of its own, charged at the
+        # robot's scale from its other combinations (benchmark: 25 % keeps the
+        # coverage at least 82 % at every tank number with setting changes).
+        percent = max(percent, POOLED_COMBINATION_BAND_PERCENT)
     used = state.get("used_ml")
     phase = phase_band_percent(state.get("cycle_phase_undetected_ml"), used,
                                learned_wet_share(state) is not None)
@@ -543,4 +550,29 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
         phase = UNDETECTED_PHASE_BAND_PERCENT // 2
     total = min(MAX_TOTAL_BAND_PERCENT, percent + phase) if phase else percent
     return {"percent": int(total), "n": n, "mode": mode, "last_ts": view["last_ts"],
-            "source": "refills" if n else "prior", "phase_percent": phase}
+            "source": "refills" if n else "prior", "phase_percent": phase,
+            "calibration": "robot_pooled" if pooled else None}
+
+
+POOLED_COMBINATION_BAND_PERCENT = 25
+
+
+def pooled_log_factor(entries: Any) -> float | None:
+    """The robot's scale across its setting combinations (5.17.0).
+
+    The median of the accepted tanks' log factors of every banked combination;
+    a combination stored with only a learned scalar counts once. Used for a
+    combination that has no tanks of its own yet (hierarchy: combination ->
+    robot -> class prior).
+    """
+    values: list[float] = []
+    for entry in entries or ():
+        if not isinstance(entry, dict):
+            continue
+        window = entry.get("calibration_log_factors")
+        logs = [float(v) for v in window if _finite(v)] if isinstance(window, list) else []
+        if logs:
+            values.extend(logs[-CALIBRATION_WINDOW:])
+        elif _positive(entry.get("calibration_factor")) and (entry.get("calibration_samples") or 0) > 0:
+            values.append(math.log(float(entry["calibration_factor"])))
+    return median(values) if values else None

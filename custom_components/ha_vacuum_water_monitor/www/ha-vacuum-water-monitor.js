@@ -310,6 +310,8 @@ const VWM_WATER_TEXT_PL = {
   "Typical error after 3 accepted tanks": "Typowy błąd po 3 zaakceptowanych zbiornikach",
   "Estimate uncertainty": "Niepewność szacunku",
   "Uncertainty from": "Źródło niepewności",
+  "Settings in the estimate": "Ustawienia w szacunku",
+  "Not reported by the integration": "Integracja nie podaje",
   "Error": "Błąd",
 
   "Warning threshold (%)": "Próg ostrzeżenia (%)",
@@ -3515,7 +3517,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ? (calibrationWindow.length >= 3 ? 'calibration_spread' : 'prior_band') : null,
       // 5.17.0: where the band comes from (the last full-to-empty tanks).
       ...(r => ({uncertaintySource:r?.uncertainty_source || null, uncertaintyRefills:r?.uncertainty_refills >= 0 ? Number(r.uncertainty_refills) : null,
-        uncertaintyLastTs:r?.uncertainty_last_ts > 0 ? Number(r.uncertainty_last_ts) : null, uncertaintyMode:r?.uncertainty_mode || null}))(this._healthFor(device)),
+        uncertaintyLastTs:r?.uncertainty_last_ts > 0 ? Number(r.uncertainty_last_ts) : null, uncertaintyMode:r?.uncertainty_mode || null,
+        consumptionSettings:r?.consumption_settings || null}))(this._healthFor(device)),
       mopSystem: device.mop_system || null,
       calibrationLogFactors: _vwmStoredWindow(tankState) || [],
       calibrationHistory: Array.isArray(tankState.calibration_history) ? tankState.calibration_history : [],
@@ -4404,6 +4407,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent))) rows.push(['Estimate uncertainty', `\u00B1${this._formatUi().number(Number(data.uncertaintyPercent), {maximumFractionDigits:1})}%`]);
     const bandSource = this._bandSourceDiagnostic(data);
     if (bandSource) rows.push(['Uncertainty from', bandSource]);
+    const cs = data.consumptionSettings, pl = this._lang === 'pl';
+    const csName = k => (pl ? {water_level:'poziom wody',cleaning_mode:'tryb sprzątania',mop_route:'trasa mopowania',passes:'liczba przejazdów',wash_frequency:'częstotliwość mycia mopa',wash_mode:'tryb mycia mopa',carpet:'dywany',mop_drying:'suszenie mopa',tank_empty_signal:'sygnał pustego zbiornika'}
+      : {water_level:'water level',cleaning_mode:'cleaning mode',mop_route:'mop route',passes:'passes',wash_frequency:'mop wash frequency',wash_mode:'mop wash mode',carpet:'carpets',mop_drying:'mop drying',tank_empty_signal:'empty-tank signal'})[k] || k;
+    if (cs?.read?.length) rows.push(['Settings in the estimate', cs.read.map(csName).join(', ')]);
+    if (cs?.unavailable?.length) rows.push(['Not reported by the integration', cs.unavailable.map(csName).join(', ')]);
     const tanks = (data.calibrationHistory || []).slice(0, 5);
     if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(' · ')]);
     if (data.calibrationPending) rows.push(['Calibration check', 'An unusual tank result waits for the next tank to confirm it']);

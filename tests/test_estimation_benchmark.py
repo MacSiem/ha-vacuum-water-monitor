@@ -317,5 +317,151 @@ class ModeBenchmark517Tests(unittest.TestCase):
         print("\n" + "\n".join(lines))
 
 
+# --- 5.17.0: robot and dock settings that change between and within tanks ---
+#
+# Truth per robot: its own non-linear water-level curve (the estimator assumes
+# the linear level factor), unknown true effects of the mop route (deep/fast),
+# of two passes, carpets the mop avoids, and mop washes by an area threshold
+# (washes are observed events, so the wash frequency enters through them). The
+# settings change between tanks (35 %) and between runs within a tank (15 %).
+# The estimator charges each run at the scale of the setting combination active
+# then (route, passes, wash threshold; the level stays a known factor shared by
+# the combinations): its own tanks, or else the robot's pooled scale (5.17.0)
+# or the uncalibrated prior (5.16.1 "reset"). The combination active at the
+# empty moment learns from the tank, as the integration does.
+
+SET_CLASSES = {"pad": (6.0, 150.0), "roller": (10.0, 200.0)}
+SET_LEVELS = {"low": 0.7, "medium": 1.0, "high": 1.3}
+
+
+def _settings_robot(rng, cls):
+    rate, wash = SET_CLASSES[cls]
+    return {"rate": rate * math.exp(rng.gauss(0, .3)), "wash": wash * math.exp(rng.gauss(0, .3)),
+            "curve": rng.uniform(0.7, 1.4),
+            "route": {"standard": 1.0, "deep": rng.uniform(1.25, 1.8), "fast": rng.uniform(0.6, 0.85)},
+            "passes": {1: 1.0, 2: rng.uniform(1.4, 2.0)}, "carpet": rng.uniform(0, .25),
+            "residual": min(.12, max(0, rng.gauss(.05, .03))),
+            "settings": {"level": rng.choice(list(SET_LEVELS)), "route": "standard", "passes": 1,
+                         "wash_area": rng.choice((10, 15, 20))}}
+
+
+def _settings_change(rng, settings, p):
+    settings = dict(settings)
+    if rng.random() < p:
+        settings["level"] = rng.choice(list(SET_LEVELS))
+    if rng.random() < p:
+        settings["route"] = rng.choice(("standard", "deep", "fast"))
+    if rng.random() < p / 2:
+        settings["passes"] = rng.choice((1, 2))
+    if rng.random() < p / 2:
+        settings["wash_area"] = rng.choice((10, 15, 20))
+    return settings
+
+
+def _settings_run(rng, robot, settings, cls):
+    area = rng.uniform(15, 60)
+    level = SET_LEVELS[settings["level"]]
+    floor = (robot["rate"] * level ** robot["curve"] * robot["route"][settings["route"]]
+             * robot["passes"][settings["passes"]] * (1 - robot["carpet"]) * area * math.exp(rng.gauss(0, .12)))
+    washes = 1 + math.ceil(area / settings["wash_area"])
+    truth = floor + sum(robot["wash"] * math.exp(rng.gauss(0, .15)) for _ in range(washes))
+    seen = sum(1 for _ in range(washes) if rng.random() < .97)
+    return truth, SET_CLASSES[cls][0] * level * area + SET_CLASSES[cls][1] * seen
+
+
+def _simulate_settings(cls, variant, robots=300, tanks=10, seed=7, p_tank=.35, p_run=.15):
+    rng = random.Random(seed)
+    errors = [[] for _ in range(tanks)]
+    covered = [[] for _ in range(tanks)]
+    bands = [[] for _ in range(tanks)]
+    for _ in range(robots):
+        robot = _settings_robot(rng, cls)
+        bank: dict = {}
+        residuals: list[float] = []
+        settings = robot["settings"]
+
+        def factor(combo):
+            if bank.get(combo):
+                return math.exp(estimation.median(bank[combo]))
+            if variant == "reset":
+                return 1.0
+            pooled = estimation.pooled_log_factor({"calibration_log_factors": v} for v in bank.values())
+            return math.exp(pooled) if pooled is not None else 1.0
+
+        for tank in range(tanks):
+            settings = _settings_change(rng, settings, p_tank) if tank else settings
+            target_true = CAP_517 * (1 - robot["residual"])
+            used = predicted = 0.0
+            current = settings
+            while used < target_true:
+                current = _settings_change(rng, current, p_run)
+                truth, prior = _settings_run(rng, robot, current, cls)
+                part = min(1.0, (target_true - used) / truth)
+                used += truth * part
+                predicted += part * prior * factor((current["route"], current["passes"], current["wash_area"]))
+            combo = (current["route"], current["passes"], current["wash_area"])
+            band = estimation.residual_band_percent(residuals, estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
+            if variant != "reset" and bank and not bank.get(combo):
+                band = max(band, estimation.POOLED_COMBINATION_BAND_PERCENT)
+            error = abs(predicted - used) / used * 100
+            errors[tank].append(error)
+            covered[tank].append(error <= band)
+            bands[tank].append(band)
+            applied = factor(combo)
+            target = CAP_517 * (1 - RES_517)
+            calibrated = bool(bank.get(combo))
+            window, _f, accepted, _r, _p = estimation.update_calibration(
+                bank.get(combo, []), applied * target / predicted, band_fraction=0.5, prior_log=math.log(applied))
+            if accepted:
+                bank[combo] = window
+                if calibrated:
+                    residuals = (residuals + [(predicted - target) / target * 100])[-estimation.RESIDUAL_WINDOW:]
+    return {tank + 1: {"median": round(estimation.percentile(errors[tank], 0.5), 1),
+                       "p90": round(estimation.percentile(errors[tank], 0.9), 1),
+                       "coverage": round(100 * sum(covered[tank]) / len(covered[tank])),
+                       "band_median": round(estimation.percentile(bands[tank], 0.5))} for tank in range(tanks)}
+
+
+class SettingsBenchmark517Tests(unittest.TestCase):
+    """Setting changes (level, route, passes, wash frequency) per robot class."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = {(kind, variant): _simulate_settings(kind, variant)
+                       for kind in SET_CLASSES for variant in ("pooled", "reset")}
+
+    def test_band_covers_at_least_80_percent_at_every_tank_number(self):
+        for seed in (7, 11, 23):
+            for kind in SET_CLASSES:
+                table = self.results[(kind, "pooled")] if seed == 7 else _simulate_settings(kind, "pooled", seed=seed, robots=200)
+                for tank, row in table.items():
+                    self.assertGreaterEqual(row["coverage"], 80, (kind, seed, tank, row))
+
+    def test_pooled_scale_beats_the_reset_to_the_prior(self):
+        for kind in SET_CLASSES:
+            new, old = self.results[(kind, "pooled")], self.results[(kind, "reset")]
+            for tank in range(2, 11):
+                self.assertLessEqual(new[tank]["median"], old[tank]["median"], (kind, tank))
+            for tank in range(3, 11):
+                self.assertLess(new[tank]["p90"], old[tank]["p90"], (kind, tank))
+
+    def test_error_per_tank_number(self):
+        for kind in SET_CLASSES:
+            table = self.results[(kind, "pooled")]
+            for tank in range(3, 11):
+                self.assertLessEqual(table[tank]["median"], 10, (kind, tank, table[tank]))
+                # Unknown route/pass effects of a new combination keep the tail wide.
+                self.assertLessEqual(table[tank]["p90"], 35, (kind, tank, table[tank]))
+
+    def test_print_table(self):
+        lines = []
+        for (kind, variant), table in self.results.items():
+            for tank in (1, 2, 3, 5, 10):
+                row = table[tank]
+                lines.append(f"settings {kind}/{variant} tank {tank}: median {row['median']}% p90 {row['p90']}% "
+                             f"band {row['band_median']}% coverage {row['coverage']}%")
+        print("\n" + "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()

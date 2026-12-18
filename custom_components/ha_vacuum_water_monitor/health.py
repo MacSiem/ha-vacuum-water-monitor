@@ -119,6 +119,32 @@ def tracks_water(device: dict[str, Any], effective: dict[str, Any], estimate: di
     return any(effective.get(key) or device.get(key) for key in _MOP_KEYS + _EMPTY_ANCHOR_KEYS)
 
 
+# 5.17.0: the robot and dock settings that change water use, by what the
+# integration exposes. "read" settings enter the estimate (the water level as a
+# known factor, the others as their own calibration combination with fallback
+# to the robot's scale); "unavailable" ones are not reported and not guessed.
+CONSUMPTION_SETTING_ROLES = (
+    ("water_level", ("mop_intensity_entity", "context_wetness_level_entity")),
+    ("cleaning_mode", ("cleaning_mode_entity",)),
+    ("mop_route", ("mop_mode_entity", "route_entity", "context_cleaning_route_entity",
+                   "context_custom_mopping_route_entity", "context_mopping_type_entity")),
+    ("passes", ("passes_entity", "context_clean_passes_entity", "context_cleaning_cycles_entity")),
+    ("wash_frequency", ("wash_frequency_entity", "wash_area_threshold_entity", "wash_time_threshold_entity",
+                        "context_mop_wash_interval_entity")),
+    ("wash_mode", ("wash_mode_entity", "wash_temperature_entity", "context_hot_washing_entity")),
+    ("carpet", ("carpet_policy_entity", "context_carpet_avoidance_entity")),
+    ("mop_drying", ("mop_drying_sensor",)),
+    ("tank_empty_signal", ("dock_clean_water_sensor", "water_shortage_sensor", "tank_level_sensor",
+                           "dock_tank_level_sensor")),
+)
+
+
+def consumption_settings(effective: dict[str, Any]) -> dict[str, list[str]]:
+    """Which water-relevant settings this robot's integration reports."""
+    read = [name for name, roles in CONSUMPTION_SETTING_ROLES if any(effective.get(role) for role in roles)]
+    return {"read": read, "unavailable": [name for name, _ in CONSUMPTION_SETTING_ROLES if name not in read]}
+
+
 def robot_health(
     device: dict[str, Any],
     effective: dict[str, Any],
@@ -230,6 +256,7 @@ def robot_health(
         "uncertainty_refills": estimate.get("uncertainty_refills"),
         "uncertainty_last_ts": estimate.get("uncertainty_last_ts"),
         "uncertainty_mode": estimate.get("uncertainty_mode"),
+        "consumption_settings": consumption_settings(effective),
         "estimate_method": estimate.get("estimate_method"),
         "calibration_samples": samples,
         "calibration_factor": estimate.get("calibration_factor"),

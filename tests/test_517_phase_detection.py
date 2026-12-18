@@ -17,7 +17,7 @@ import re
 import unittest
 from pathlib import Path
 
-from test_5161_sequential_estimate import T90, _S, estimation, phase_detection, refill, tick
+from test_5161_sequential_estimate import T90, _S, estimation, health, phase_detection, refill, tick
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "custom_components/ha_vacuum_water_monitor"
@@ -286,6 +286,35 @@ class MigrationTests(unittest.TestCase):
         robot.step()
         self.assertEqual(robot.state["estimator_version"], estimation.ESTIMATOR_VERSION)
         self.assertEqual(robot.state["calibration_factor"], 1.15)
+
+
+class SettingsHierarchyTests(unittest.TestCase):
+    def test_pooled_scale_of_the_robot(self):
+        bank = [{"calibration_log_factors": [0.1, 0.2], "calibration_samples": 2},
+                {"calibration_factor": 1.5, "calibration_samples": 3},
+                {"calibration_factor": 1.0, "calibration_samples": 0}, "broken"]
+        self.assertAlmostEqual(estimation.pooled_log_factor(bank), 0.2)
+        self.assertIsNone(estimation.pooled_log_factor([]))
+
+    def test_pooled_combination_widens_the_band(self):
+        state = {"used_ml": 500, "calibration_basis": "robot_pooled", "calibration_samples": 0,
+                 "estimator_version": estimation.ESTIMATOR_VERSION,
+                 "estimator_residuals": {"simultaneous": [2.0, -3.0, 2.5, 1.0]},
+                 "cycle_mode_ml": {"reset_ts": 0, "simultaneous": 500}, "last_reset_ts": 0}
+        band = estimation.estimate_band(state, "class_prior")
+        self.assertEqual(band["percent"], estimation.POOLED_COMBINATION_BAND_PERCENT)
+        self.assertEqual(band["calibration"], "robot_pooled")
+        state["calibration_samples"] = 1
+        self.assertLess(estimation.estimate_band(state, "class_prior")["percent"], 25)
+
+    def test_settings_inventory_names_what_the_integration_reports(self):
+        robot = T90()
+        settings = health.consumption_settings(robot.device)
+        self.assertEqual(settings["read"][:2], ["water_level", "cleaning_mode"])
+        for name in ("mop_route", "carpet", "wash_mode"):
+            self.assertIn(name, settings["unavailable"])
+        self.assertEqual(set(settings["read"]) | set(settings["unavailable"]),
+                         {name for name, _ in health.CONSUMPTION_SETTING_ROLES})
 
 
 class EventLoopTests(unittest.TestCase):

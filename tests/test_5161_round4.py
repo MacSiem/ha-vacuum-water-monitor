@@ -30,7 +30,7 @@ const opt=JSON.parse(process.env.OPT);
  const tank={initialized:true,used_ml:280,last_reset_ts:now-86400000,cycle_full_confirmed:true,automatic_sessions:sessions,
   calibration_factor:1.364,calibration_samples:5,calibration_history:[{ts:now-86400000,error_percent:-11.8,accepted:true}],refill_history:[{ts:now-86400000,source:'card'}]};
  const report={vacuum_entity:id,initialized:true,tracks_water:true,tank_empty:false,manual_empty_button:true,checks:[],
-  estimate_basis:'class_prior',estimate_method:opt.method,uncertainty_percent:opt.uncertainty,uncertainty_source:opt.source,uncertainty_refills:opt.refills,uncertainty_last_ts:opt.refills?now-86400000:null,uncertainty_mode:opt.mode,remaining_percent:93,remaining_ml:3720,capacity_ml:4000,
+  estimate_basis:'class_prior',estimate_method:opt.method,uncertainty_percent:opt.uncertainty,uncertainty_source:opt.source,uncertainty_refills:opt.refills,uncertainty_last_ts:opt.refills?now-86400000:null,uncertainty_mode:opt.mode,consumption_settings:opt.cs,remaining_percent:93,remaining_ml:3720,capacity_ml:4000,
   supply:{cleanings_left:12.5,days_left:6.5,basis_runs:5}};
  const hass={language:opt.lang,locale:{language:opt.lang,time_format:opt.clock,time_zone:'server',number_format:'language'},config:{time_zone:'Europe/Rome'},
   user:{id:'u',is_admin:true,is_active:true},states:{[id]:{entity_id:id,state:'docked',attributes:{friendly_name:'T90'}}},
@@ -70,9 +70,9 @@ const opt=JSON.parse(process.env.OPT);
 
 
 def render(lang="en", clock="language", uncertainty=50, method="area", sessions=6,
-           source="prior", refills=0, mode="simultaneous"):
+           source="prior", refills=0, mode="simultaneous", cs=None):
     opt = {"lang": lang, "clock": clock, "uncertainty": uncertainty, "method": method,
-           "sessions": sessions, "morning": MORNING, "source": source, "refills": refills, "mode": mode}
+           "sessions": sessions, "morning": MORNING, "source": source, "refills": refills, "mode": mode, "cs": cs}
     env = {**os.environ, "CARD_JS": str(CARD), "OPT": json.dumps(opt), "TZ": "America/Los_Angeles"}
     result = subprocess.run(["node", "-e", HARNESS], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     if result.returncode:
@@ -205,6 +205,15 @@ class UncertaintySourceTests(unittest.TestCase):
                 self.assertEqual(rows["Niepewność szacunku" if lang == "pl" else "Estimate uncertainty"], "±12%")
                 self.assertTrue(rows["Źródło niepewności" if lang == "pl" else "Uncertainty from"].startswith(row))
         self.assertIn("z 1 dolania", render("pl", uncertainty=30, source="refills", refills=1)["compact"])
+
+    def test_diagnostics_name_the_settings_read_and_not_reported(self):
+        cs = {"read": ["water_level", "cleaning_mode"], "unavailable": ["passes", "carpet"]}
+        rows = dict(render("en", cs=cs)["rows"])
+        self.assertEqual(rows["Settings in the estimate"], "water level, cleaning mode")
+        self.assertEqual(rows["Not reported by the integration"], "passes, carpets")
+        rows = dict(render("pl", cs=cs)["rows"])
+        self.assertEqual(rows["Ustawienia w szacunku"], "poziom wody, tryb sprzątania")
+        self.assertEqual(rows["Integracja nie podaje"], "liczba przejazdów, dywany")
 
     def test_no_fixed_band_for_the_sequential_estimate_in_the_card(self):
         source = CARD.read_text(encoding="utf-8")

@@ -1763,6 +1763,12 @@ def _tick_device_pass(
             calibration_values["observed_settings"] = observed_settings
             calibration_values["signal_contract_version"] = device.get("signal_contract_version")
     calibration_context = _digest(calibration_values)
+    # The robot and its rates without the settings: combinations of one
+    # identity may share what the robot learned (5.17.0), others never do.
+    calibration_identity = _digest({key: calibration_values.get(key) for key in
+                                    (*_CALIBRATION_IDENTITY_KEYS, "intensity_factor", "identity")})
+    old_calibration_identity = state.get("accounting_calibration_identity")
+    state["accounting_calibration_identity"] = calibration_identity
     old_interval_context = state.get("accounting_interval_context")
     old_calibration_context = state.get("accounting_calibration_context")
     # The rates of this context, kept so that a later setting change can bound
@@ -1851,7 +1857,8 @@ def _tick_device_pass(
             bank = deepcopy(bank) if isinstance(bank, dict) else {}
             fields = ("calibration_factor", "calibration_samples", "calibration_log_factors",
                       "calibration_basis", "calibration_pending_log_factor", "calibration_pending_context")
-            bank[old_calibration_context] = {key: deepcopy(state.get(key)) for key in fields}
+            bank[old_calibration_context] = {**{key: deepcopy(state.get(key)) for key in fields},
+                                             "identity": old_calibration_identity}
             state["nominal_calibration_contexts"] = bank
             restored = bank.get(calibration_context)
             defaults = dict(calibration_factor=1, calibration_samples=0, calibration_log_factors=[],
@@ -1861,6 +1868,16 @@ def _tick_device_pass(
                 factor = _positive_number(restored.get("calibration_factor"))
                 if factor is not None and MIN_CALIBRATION_FACTOR <= factor <= MAX_CALIBRATION_FACTOR:
                     defaults.update({key: deepcopy(restored[key]) for key in fields if key in restored})
+            if not defaults.get("calibration_samples"):
+                # 5.17.0: a setting combination without its own tanks falls back
+                # to what this robot learned under its other combinations (the
+                # median of their tanks), not to the uncalibrated prior. Its own
+                # tanks replace that as soon as one is accepted.
+                pooled = estimation.pooled_log_factor(
+                    entry for entry in bank.values()
+                    if isinstance(entry, dict) and entry.get("identity") == calibration_identity)
+                if pooled is not None and MIN_CALIBRATION_FACTOR <= math.exp(pooled) <= MAX_CALIBRATION_FACTOR:
+                    defaults.update(calibration_factor=round(math.exp(pooled), 4), calibration_basis="robot_pooled")
             updates.update(defaults, session_accounting_valid=False, session_exposure_complete=False)
             restored_factor = _clamp(_positive_number(defaults.get("calibration_factor")) or 1,
                                      MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
@@ -2773,7 +2790,10 @@ def _tick_device_pass(
                     window, learned, accepted, reason, pending = estimation.update_calibration(
                         window, observed_factor,
                         band_fraction=estimation.band_fraction(device.get("estimate_basis"), device.get("uncertainty_percent")),
-                        pending=pending)
+                        pending=pending,
+                        # A combination without its own tanks is gated around the
+                        # robot's pooled scale it was charged with (5.17.0).
+                        prior_log=math.log(calibration_factor) if calibration_factor and calibration_factor > 0 else None)
                 watched_refills = bool(device.get("reset_door_sensor") or str(
                     device.get("dock_clean_water_sensor") or "").startswith("binary_sensor.")) and not state.get(
                     "cycle_unobserved_refill_possible")
