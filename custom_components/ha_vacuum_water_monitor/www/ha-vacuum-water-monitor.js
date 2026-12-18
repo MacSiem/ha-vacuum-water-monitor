@@ -103,8 +103,10 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
     for (const tick of ticks) counts.set(tick.label, (counts.get(tick.label) || 0) + 1);
     return ticks.map(tick => counts.get(tick.label) === 1 ? tick : {...tick, label:clock(values[tick.index], true)});
   };
-  const key = JSON.stringify([language, timeZone, hourCycle, dateLanguage]);
-  const numbers = new Intl.NumberFormat(language);
+  // Numbers follow the profile's number format (5.17.0), words the language.
+  const numberLocale = preferences.numberLocale || language;
+  const key = JSON.stringify([language, timeZone, hourCycle, dateLanguage, numberLocale]);
+  const numbers = new Intl.NumberFormat(numberLocale);
   const plurals = new Intl.PluralRules(language);
   const count = (value, forms) => `${numbers.format(value)} ${forms[plurals.select(value)] || forms.other}`;
   // The one date-and-time format of the card: HA profile language, time zone
@@ -158,7 +160,7 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
       if (record.focused) element.querySelector('summary')?.focus({preventScroll:true});
     }
   };
-  return {timeZone, key, clock, date, pointLabel, chartLabels, chartTicks, number:(value, options)=>options ? new Intl.NumberFormat(language, options).format(value) : numbers.format(value), count, dateTime, range, periodMarkup, capturePeriods, restorePeriods};
+  return {timeZone, key, clock, date, pointLabel, chartLabels, chartTicks, number:(value, options)=>options ? new Intl.NumberFormat(numberLocale, options).format(value) : numbers.format(value), count, dateTime, range, periodMarkup, capturePeriods, restorePeriods};
 }
 // Presentation follows the HA profile; measurement and tariff calendars remain separate.
 createFormatUi.forHass = hass => {
@@ -176,7 +178,9 @@ createFormatUi.forHass = hass => {
   const clockLanguage = locale.time_format === 'system' ? systemLanguage || language : language;
   const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23'
     : new Intl.DateTimeFormat(clockLanguage, {hour:'numeric'}).resolvedOptions().hourCycle;
-  return createFormatUi(language, timeZone, {hourCycle, dateLanguage:locale.date_format === 'system' ? systemLanguage || language : language});
+  const numberFormat = locale.number_format;
+  const numberLocale = numberFormat && numberFormat !== 'language' && numberFormat !== 'none' ? _vwmNumberLocale(hass, language) : language;
+  return createFormatUi(language, timeZone, {hourCycle, numberLocale, dateLanguage:locale.date_format === 'system' ? systemLanguage || language : language});
 };
 // Node tests use the canonical factory; vendored cards keep it local.
 if (typeof module !== 'undefined') module.exports = {createFormatUi};
@@ -4519,7 +4523,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   _formatUi() { return createFormatUi.forHass(this._hass); }
 
   // Litres follow Home Assistant's number format; without one, the card language (5.17.0).
-  _litreLocale() { return _vwmNumberLocale(this._hass, this._lang); }
+  _litreLocale() { return this._hass?.locale?.number_format && !['language', 'none'].includes(this._hass.locale.number_format) ? _vwmNumberLocale(this._hass, this._lang) : _vwmNumberLocale(null, this._hass ? (this._hass.locale?.language || this._hass.language || this._lang) : this._lang); }
 
   // A moment as Home Assistant's profile shows it (language, time zone,
   // 12/24-hour clock), without seconds; the one formatter of the card (5.16.1).
