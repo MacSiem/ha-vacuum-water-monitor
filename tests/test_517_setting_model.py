@@ -289,6 +289,62 @@ class TickSettingModelTests(unittest.TestCase):
         self.assertIsNone(estimation.setting_sample(3000, state["cycle_setting_ml"]))
 
 
+
+class UpgradeFromLearnedScaleTests(unittest.TestCase):
+    """A robot that learned its scale on 5.16.x keeps it until the model has tanks of its own."""
+
+    def _upgraded(self, windows=5, factor=1.2):
+        logs = [round(math.log(factor), 6)] * windows
+        return {"used_ml": 0, "initialized": True, "last_reset_ts": 1, "cycle_full_confirmed": True,
+                "calibration_factor": factor, "calibration_samples": windows, "calibration_log_factors": logs}
+
+    def test_migration_counts_the_learned_tanks_once(self):
+        state = self._upgraded(windows=5)
+        self.assertTrue(estimation.migrate_estimator_state(state))
+        self.assertEqual(state["setting_legacy_tanks"], estimation.SETTING_UPGRADE_TANKS)
+        self.assertFalse(estimation.migrate_estimator_state(state))
+        # Later tanks never change it, and a robot that starts on 5.17 has none.
+        state["calibration_log_factors"] = []
+        state["calibration_samples"] = 0
+        self.assertFalse(estimation.migrate_estimator_state(state))
+        self.assertEqual(state["setting_legacy_tanks"], estimation.SETTING_UPGRADE_TANKS)
+        fresh = {"used_ml": 0}
+        estimation.migrate_estimator_state(fresh)
+        self.assertEqual(fresh["setting_legacy_tanks"], 0)
+        one = self._upgraded(windows=1)
+        estimation.migrate_estimator_state(one)
+        self.assertEqual(one["setting_legacy_tanks"], 1)
+        modelled = {**self._upgraded(), "setting_samples": [tank(3000, (["a=b"], 2000))]}
+        estimation.migrate_estimator_state(modelled)
+        self.assertEqual(modelled["setting_legacy_tanks"], 0)
+
+    def test_model_waits_for_its_own_tanks(self):
+        model = {"base": round(math.log(2.0), 6), "effects": {}, "samples": 1}
+        state = {"setting_model": model, "setting_legacy_tanks": 3}
+        self.assertIsNone(estimation.active_setting_model(state))
+        state["setting_model"] = {**model, "samples": 3}
+        self.assertIs(estimation.active_setting_model(state), state["setting_model"])
+        self.assertIs(estimation.active_setting_model({"setting_model": model}), model)
+        self.assertIsNone(estimation.active_setting_model({"setting_legacy_tanks": 3}))
+
+    def test_charges_at_the_learned_scale_until_the_model_is_ready(self):
+        robot = T90(mode="vacuum_and_mop", state=self._upgraded(factor=1.2))
+        robot.step()
+        self.assertEqual(robot.state["setting_legacy_tanks"], estimation.SETTING_UPGRADE_TANKS)
+        robot.state["setting_model"] = {"base": round(math.log(2.0), 6), "effects": {}, "samples": 1}
+        before = robot.state["used_ml"]
+        vacuum_and_mop_tank(robot, areas=(10,))
+        learned = robot.state["used_ml"] - before
+        self.assertFalse(robot.state["setting_model_unseen"])  # no model in use, no pooled band
+        # The groups are still recorded, uncalibrated, for the model's own tanks.
+        self.assertAlmostEqual(sum(robot.state["cycle_setting_ml"]["groups"].values()), robot.state["used_ml"] / 1.2,
+                               delta=1)
+        robot.state["setting_model"] = {"base": round(math.log(2.0), 6), "effects": {}, "samples": 3}
+        before = robot.state["used_ml"]
+        vacuum_and_mop_tank(robot, areas=(10,))
+        modelled = robot.state["used_ml"] - before
+        self.assertAlmostEqual(modelled / learned, 2.0 / 1.2, delta=0.02)
+
 class ColdStartFamilyTests(unittest.TestCase):
     """An unknown model starts from its series' mop system, not the flat generic prior."""
 

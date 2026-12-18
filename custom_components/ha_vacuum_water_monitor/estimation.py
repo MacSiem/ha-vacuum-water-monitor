@@ -481,6 +481,13 @@ def migrate_estimator_state(state: dict[str, Any]) -> bool:
         updates["cycle_phase_undetected_ml"] = round(used, 2) if sequential else 0
     if not isinstance(state.get("sequential_wet_share"), list):
         updates["sequential_wet_share"] = []
+    if "setting_legacy_tanks" not in state:
+        # Set once, when a tank state first meets 5.17: how many tanks the
+        # robot's scale was already learned from. The setting model replaces
+        # that scale only once it has as many tanks of its own (at most
+        # SETTING_UPGRADE_TANKS); 0 for a robot that starts on 5.17.
+        updates["setting_legacy_tanks"] = (0 if state.get("setting_samples")
+                                           else min(SETTING_UPGRADE_TANKS, len(seed_log_factors(state))))
     changed = any(state.get(key) != value for key, value in updates.items())
     if changed:
         state.update(updates)
@@ -538,7 +545,7 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
         # Charged by active time at a typical pace: wider until a tank is measured.
         percent = max(percent, TIME_PRIOR_UNCERTAINTY_PERCENT)
     pooled = mode == "simultaneous" and (
-        bool(state.get("setting_model_unseen")) if isinstance(state.get("setting_model"), dict)
+        bool(state.get("setting_model_unseen")) if active_setting_model(state) is not None
         else state.get("calibration_basis") == "robot_pooled" and not state.get("calibration_samples"))
     if pooled:
         # A setting combination without tanks of its own, charged at the
@@ -605,6 +612,13 @@ SETTING_BASE_RIDGE = 0.05
 SETTING_FIT_ITERATIONS = 6
 MAX_SETTING_FEATURES = 24
 MAX_SETTING_GROUPS = 12
+# A robot upgraded from 5.16.x keeps the scale it learned from its earlier
+# tanks until the model has this many tanks of its own: a model of one new tank
+# would otherwise replace the median of up to eight. On the owner's Roborock
+# S8 MaxV Ultra (five real tanks, upgrade replayed before each of them) the
+# first tank after the upgrade missed by 12.8 % on average with the model of
+# one tank and 9.4 % with the learned scale.
+SETTING_UPGRADE_TANKS = 3
 _LOG_MIN_FACTOR = math.log(MIN_FACTOR)
 _LOG_MAX_FACTOR = math.log(MAX_FACTOR)
 _IGNORED_VALUES = frozenset({"unknown", "unavailable", "none", "null", ""})
@@ -761,6 +775,18 @@ def fit_setting_model(samples: Any) -> dict[str, Any] | None:
             break
     return {"base": round(theta[0], 6), "effects": {key: round(theta[index[key]], 6) for key in keys},
             "samples": len(usable)}
+
+
+def active_setting_model(state: dict[str, Any]) -> dict[str, Any] | None:
+    """The setting model once it may replace the scale learned before 5.17."""
+    model = state.get("setting_model") if isinstance(state, dict) else None
+    if not isinstance(model, dict):
+        return None
+    legacy = state.get("setting_legacy_tanks")
+    legacy = int(legacy) if isinstance(legacy, int) and not isinstance(legacy, bool) and legacy > 0 else 0
+    samples = model.get("samples")
+    samples = int(samples) if isinstance(samples, int) and not isinstance(samples, bool) else 0
+    return model if samples >= legacy else None
 
 
 def setting_log_factor(model: dict[str, Any] | None, features: list[str]) -> tuple[float | None, bool]:

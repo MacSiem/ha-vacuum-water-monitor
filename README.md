@@ -146,7 +146,9 @@ Every run is charged as it happens, at the rate of the settings active at that m
   "water level high", "deep route"), together, over the last 16 such tanks. Water the scale does
   not touch (a measured volume, a profile dose, the other cleaning mode) is kept apart. Before
   the first tank, two passes count about +30 % and a deep route about +20 % (a quick route
-  about −10 %), and only for a labelled estimate, never on top of a rate of your own.
+  about −10 %), and only for a labelled estimate, never on top of a rate of your own. A robot
+  that learned its scale before 5.17 keeps it until three tanks after the update have taught
+  the model.
 - **The range** comes from what the estimate really missed at the last tanks (n = 0: ±40 % at
   most; n = 1: at least ±15 %; from n = 2 the 90th percentile of the errors with a small-sample
   margin), plus a share for vacuum-then-mop water whose phase was not seen, and at least ±25 %

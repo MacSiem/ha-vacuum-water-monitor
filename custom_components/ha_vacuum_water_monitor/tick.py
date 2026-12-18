@@ -1329,7 +1329,7 @@ def _tick_device_pass(
     state[_PASS_FEATURES_KEY] = run_features
     state["setting_model_unseen"] = False
     if run_mode != "sequential" and not plumbed_supply:
-        model_log, all_seen = estimation.setting_log_factor(state.get("setting_model"), run_features)
+        model_log, all_seen = estimation.setting_log_factor(estimation.active_setting_model(state), run_features)
         if model_log is not None:
             calibration_factor = _clamp(math.exp(model_log), MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
             state["setting_model_unseen"] = not all_seen
