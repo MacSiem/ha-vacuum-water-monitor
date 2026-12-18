@@ -372,6 +372,63 @@ def _signal(device: dict[str, Any], role: str) -> Any:
     return device.get(role) or signals.get(role)
 
 
+# Words that name the product type, not a series (5.17.0 family prior).
+_GENERIC_MODEL_TOKENS = frozenset({"deebot", "robot", "robotic", "vacuum", "cleaner", "mop", "and", "the"})
+# Roller-mop variants are named apart within a series (Roborock "Flow").
+_ROLLER_MARKERS = frozenset({"flow", "roller"})
+
+
+def _model_tokens(value: Any) -> list[str]:
+    return [token for token in normalize_identifier(value).split("_") if token and token not in _GENERIC_MODEL_TOKENS]
+
+
+def family_mop_system(device: dict[str, Any], catalog: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """The mop system of an unknown model's series, from the catalogue (5.17.0).
+
+    A model the catalogue does not know (a new Qrevo, a new Saros) usually
+    shares its mop system with the catalogue records of the same maker whose
+    names start with the same series words ("qrevo edge", "saros"), with the
+    roller-mop variants ("Flow") as their own series. Only a unanimous series of
+    at least two records (one for a named roller variant) is used; the rates stay the labelled class prior of
+    that mop system (estimation.CLASS_PRIORS) and the band stays the cold one.
+    Sources: the catalogue records' own provenance (model_profiles.json).
+    """
+    catalog = CATALOG if catalog is None else catalog
+    known = {normalize_identifier(record.get("manufacturer")) for record in catalog.values()}
+    known.discard("")
+    maker = _canonical_manufacturer(normalize_identifier(device.get("manufacturer")), known)
+    tokens = _model_tokens(device.get("model"))
+    if not maker or not tokens:
+        return None
+    roller = bool(_ROLLER_MARKERS & set(tokens))
+    best: list[tuple[str, str]] = []
+    best_len = 0
+    for key, record in catalog.items():
+        system = record.get("mop_system")
+        if normalize_identifier(record.get("manufacturer")) != maker or system not in estimation.CLASS_PRIORS:
+            continue
+        other = _model_tokens(record.get("model"))
+        if bool(_ROLLER_MARKERS & set(other)) != roller:
+            continue
+        shared = 0
+        for mine, theirs in zip(tokens, other):
+            if mine != theirs:
+                break
+            shared += 1
+        if shared == 0:
+            continue
+        if shared > best_len:
+            best, best_len = [(key, system)], shared
+        elif shared == best_len:
+            best.append((key, system))
+    systems = {system for _, system in best}
+    # One record is enough only for a named roller variant ("... Flow").
+    if len(systems) != 1 or len(best) < (1 if roller else 2):
+        return None
+    return {"mop_system": systems.pop(), "series": "_".join(tokens[:best_len]),
+            "profiles": sorted(key for key, _ in best)[:6]}
+
+
 def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
     """An unknown model in a known integration that mops: the labelled generic prior.
 
@@ -388,7 +445,8 @@ def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
     if not any(_signal(device, role) for role in _EXPOSURE_ROLES) and not _signal(device, "status_sensor") \
             and not device.get("integration_adapter"):
         return None
-    estimate = estimation.estimate_for_record({"mop_system": "unknown"})
+    family = family_mop_system(device)
+    estimate = estimation.estimate_for_record({"mop_system": family["mop_system"] if family else "unknown"})
     resolved = {
         "profile_key": None,
         "profile_source": "unknown",
@@ -410,10 +468,15 @@ def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
         "calibration_scope": "floor_only",
         "time_accounting_evidence": "not_published",
         "estimated_m2_per_active_minute": None,
-        "mop_system": "unknown",
+        "mop_system": family["mop_system"] if family else "unknown",
         "estimate_basis": "generic_prior",
-        "estimate_sources": estimate["estimate_sources"],
+        "estimate_sources": estimate["estimate_sources"] + ([
+            f"Mop system {family['mop_system']} inferred from the catalogue records of the same series "
+            f"({', '.join(family['profiles'])}); rates are the labelled class prior of that system."]
+            if family else []),
     }
+    if family:
+        resolved["estimate_family"] = family
     if _signal(device, "dock_error_sensor") or _signal(device, "dock_clean_water_sensor"):
         # A dock that reports its clean-water state: the dock clean tank is tracked,
         # its empty alarm calibrates and its clearing is a (to-be-confirmed) refill.

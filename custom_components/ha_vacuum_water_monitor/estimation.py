@@ -15,6 +15,7 @@ single abnormal tank from dominating.
 from __future__ import annotations
 
 import math
+import re
 from statistics import median
 from typing import Any
 
@@ -535,8 +536,9 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
     if n == 0 and time_prior:
         # Charged by active time at a typical pace: wider until a tank is measured.
         percent = max(percent, TIME_PRIOR_UNCERTAINTY_PERCENT)
-    pooled = (mode == "simultaneous" and state.get("calibration_basis") == "robot_pooled"
-              and not state.get("calibration_samples"))
+    pooled = mode == "simultaneous" and (
+        bool(state.get("setting_model_unseen")) if isinstance(state.get("setting_model"), dict)
+        else state.get("calibration_basis") == "robot_pooled" and not state.get("calibration_samples"))
     if pooled:
         # A setting combination without tanks of its own, charged at the
         # robot's scale from its other combinations (benchmark: 25 % keeps the
@@ -576,3 +578,204 @@ def pooled_log_factor(entries: Any) -> float | None:
         elif _positive(entry.get("calibration_factor")) and (entry.get("calibration_samples") or 0) > 0:
             values.append(math.log(float(entry["calibration_factor"])))
     return median(values) if values else None
+
+
+# --- 5.17.0: one effect per setting value, shared by all combinations ---
+#
+# The scale of a run is exp(base + sum of the effects of the setting values it
+# used). Each tank emptied after a full refill is one equation:
+#
+#   target ml = fixed ml + sum over groups g of raw_g x exp(base + sum effects of g)
+#
+# where a group is the uncalibrated water charged under one set of setting
+# values (a change in the middle of a tank makes a second group) and fixed is
+# water the scale never touches (a measured volume, a profile dose, the other
+# mode's water). The model is fitted by Gauss-Newton with a ridge penalty: the
+# base almost free, each effect pulled towards its structural prior (0 for most
+# settings, see effect_prior). A new combination of known values is therefore
+# predicted from the robot's own tanks, and an unseen value starts at the
+# robot's scale times its structural prior instead of the uncalibrated prior.
+# Selected on tests/test_estimation_benchmark.py (factor variant, seeds 7, 11
+# and 23): ridge 0.5 / 0.05, six iterations, sixteen tanks.
+
+SETTING_SAMPLE_WINDOW = 16
+SETTING_EFFECT_RIDGE = 0.5
+SETTING_BASE_RIDGE = 0.05
+SETTING_FIT_ITERATIONS = 6
+MAX_SETTING_FEATURES = 24
+MAX_SETTING_GROUPS = 12
+_LOG_MIN_FACTOR = math.log(MIN_FACTOR)
+_LOG_MAX_FACTOR = math.log(MAX_FACTOR)
+_IGNORED_VALUES = frozenset({"unknown", "unavailable", "none", "null", ""})
+
+# Structural priors for settings that are not already part of the rate. The
+# scale multiplies the whole run (floor and dock washes), so a prior is the
+# floor effect diluted by the washes' share: each extra mopping pass about
+# +30 % (a second pass over the same floor; the dock washes do not double), a
+# deep/intensive route about 1.2x and a quick route about 0.9x (half, in log
+# terms, of the catalogue's per-route rate ratios 9/6 and 4/6 ml/m2 measured on
+# the owner's Roborock S8 MaxV Ultra). The mop route as the rate signal
+# (mop_mode) is already in the rate and has no prior here. Tanks with that value
+# replace the prior as soon as they are measured; larger priors made the
+# benchmark worse because the floor share differs between robots.
+_PASSES_SETTINGS = frozenset({"passes", "clean_passes", "cleaning_cycles", "clean_count"})
+_ROUTE_SETTINGS = frozenset({"route", "cleaning_route", "custom_mopping_route"})
+PASSES_EXTRA_PER_PASS = 0.3
+ROUTE_PRIORS = (("deep_plus", 1.3), ("deep+", 1.3), ("intensive", 1.2), ("deep", 1.2),
+                ("quick", 0.9), ("fast", 0.9))
+
+
+def setting_features(settings: dict[str, Any] | None) -> list[str]:
+    """Stable "name=value" features of the water-relevant settings of a run.
+
+    A setting the integration does not report (None, unknown, unavailable) is
+    left out, never guessed.
+    """
+    out = []
+    for name, value in sorted((settings or {}).items()):
+        if value is None or isinstance(value, (dict, list)):
+            continue
+        text = (str(value).strip().lower() if not isinstance(value, bool) else ("on" if value else "off"))
+        if text not in _IGNORED_VALUES:
+            out.append(f"{name}={text}"[:80])
+    return out[:MAX_SETTING_FEATURES]
+
+
+def effect_prior(feature: str) -> float:
+    """The structural prior of one setting value's effect, as a log scale."""
+    name, _, value = str(feature).partition("=")
+    if name in _PASSES_SETTINGS:
+        match = re.search(r"\d+(?:\.\d+)?", value)
+        passes = float(match.group()) if match else None
+        if passes is not None and passes.is_integer() and 1 <= passes <= 9:
+            return round(math.log(1 + PASSES_EXTRA_PER_PASS * (min(int(passes), 3) - 1)), 6)
+        return 0.0
+    if name in _ROUTE_SETTINGS:
+        for word, factor in ROUTE_PRIORS:
+            if word in value:
+                return round(math.log(factor), 6)
+    return 0.0
+
+
+def prior_log_factor(features: list[str]) -> float:
+    """The structural prior of a run's settings together (log scale)."""
+    return sum(effect_prior(feature) for feature in features or [])
+
+
+def _solve(matrix: list[list[float]], vector: list[float]) -> list[float]:
+    n = len(vector)
+    rows = [row[:] + [vector[i]] for i, row in enumerate(matrix)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(rows[r][col]))
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        if abs(rows[col][col]) < 1e-12:
+            continue
+        for r in range(n):
+            if r != col:
+                f = rows[r][col] / rows[col][col]
+                for k in range(col, n + 1):
+                    rows[r][k] -= f * rows[col][k]
+    return [rows[i][n] / rows[i][i] if abs(rows[i][i]) > 1e-12 else 0.0 for i in range(n)]
+
+
+def _usable_sample(sample: Any) -> dict[str, Any] | None:
+    """A stored tank in the model's form, or None when it is malformed."""
+    if not isinstance(sample, dict) or not _finite(sample.get("target")) or sample["target"] <= 0:
+        return None
+    groups = []
+    for group in sample.get("groups") or []:
+        if (isinstance(group, (list, tuple)) and len(group) == 2 and isinstance(group[0], (list, tuple))
+                and _finite(group[1]) and group[1] > 0):
+            groups.append(([str(f) for f in group[0]][:MAX_SETTING_FEATURES], float(group[1])))
+    fixed = float(sample["fixed"]) if _finite(sample.get("fixed")) and sample["fixed"] > 0 else 0.0
+    if not groups or fixed >= float(sample["target"]):
+        return None
+    return {"target": float(sample["target"]), "fixed": fixed, "groups": groups[:MAX_SETTING_GROUPS]}
+
+
+def setting_sample(target_ml: Any, cycle: Any, ts: Any = None) -> dict[str, Any] | None:
+    """One tank's equation from its water by setting group (cycle_setting_ml)."""
+    if not isinstance(cycle, dict) or cycle.get("void") or not _finite(target_ml) or target_ml <= 0:
+        return None
+    groups = []
+    for key, raw in sorted((cycle.get("groups") or {}).items(), key=lambda item: -float(item[1] or 0)):
+        if _finite(raw) and raw > 0:
+            groups.append([[f for f in str(key).split("|") if f], round(float(raw), 3)])
+    fixed = float(cycle["fixed"]) if _finite(cycle.get("fixed")) and cycle["fixed"] > 0 else 0.0
+    # More combinations than the model keeps per tank: the smallest ones count
+    # at the uncalibrated scale.
+    fixed += sum(raw for _, raw in groups[MAX_SETTING_GROUPS:])
+    sample = {"ts": ts, "target": round(float(target_ml), 2), "fixed": round(fixed, 2),
+              "groups": groups[:MAX_SETTING_GROUPS]}
+    usable = _usable_sample(sample)
+    if usable is None:
+        return None
+    raw_total = sum(raw for _, raw in usable["groups"])
+    scale = (usable["target"] - usable["fixed"]) / raw_total
+    # A tank that needs a scale outside the calibration's limits is not this
+    # robot's water use (a refill nobody reported, a tank lifted mid-run).
+    if not MIN_FACTOR <= scale <= MAX_FACTOR:
+        return None
+    return sample
+
+
+def fit_setting_model(samples: Any) -> dict[str, Any] | None:
+    """Fit the base and per-setting-value effects; None without a usable tank."""
+    usable = [s for s in (_usable_sample(item) for item in (samples or [])[-SETTING_SAMPLE_WINDOW:]) if s]
+    if not usable:
+        return None
+    keys = sorted({f for s in usable for group, _ in s["groups"] for f in group})[:MAX_SETTING_FEATURES]
+    index = {key: i + 1 for i, key in enumerate(keys)}
+    size = len(keys) + 1
+    prior = [0.0] + [effect_prior(key) for key in keys]
+    theta = list(prior)
+    for _ in range(SETTING_FIT_ITERATIONS):
+        matrix = [[0.0] * size for _ in range(size)]
+        vector = [0.0] * size
+        for sample in usable:
+            parts = []
+            for group, raw in sample["groups"]:
+                log_scale = theta[0] + sum(theta[index[f]] for f in group if f in index)
+                parts.append((group, raw * math.exp(min(_LOG_MAX_FACTOR, max(_LOG_MIN_FACTOR, log_scale)))))
+            predicted = sample["fixed"] + sum(value for _, value in parts)
+            x = [0.0] * size
+            for group, value in parts:
+                x[0] += value / predicted
+                for f in group:
+                    if f in index:
+                        x[index[f]] += value / predicted
+            residual = math.log(sample["target"]) - math.log(predicted)
+            for i in range(size):
+                if x[i]:
+                    vector[i] += x[i] * residual
+                    for j in range(size):
+                        matrix[i][j] += x[i] * x[j]
+        for i in range(size):
+            ridge = SETTING_BASE_RIDGE if i == 0 else SETTING_EFFECT_RIDGE
+            matrix[i][i] += ridge
+            vector[i] -= ridge * (theta[i] - prior[i])
+        step = _solve(matrix, vector)
+        theta = [min(_LOG_MAX_FACTOR, max(_LOG_MIN_FACTOR, t + d)) for t, d in zip(theta, step)]
+        if max(abs(d) for d in step) < 1e-6:
+            break
+    return {"base": round(theta[0], 6), "effects": {key: round(theta[index[key]], 6) for key in keys},
+            "samples": len(usable)}
+
+
+def setting_log_factor(model: dict[str, Any] | None, features: list[str]) -> tuple[float | None, bool]:
+    """The log scale for a run with these settings, and whether all were seen.
+
+    A setting value no tank has measured yet counts with its structural prior.
+    """
+    if not isinstance(model, dict) or not _finite(model.get("base")):
+        return None, False
+    effects = model.get("effects") if isinstance(model.get("effects"), dict) else {}
+    value = float(model["base"])
+    seen = True
+    for feature in features or []:
+        if _finite(effects.get(feature)):
+            value += float(effects[feature])
+        else:
+            value += effect_prior(feature)
+            seen = False
+    return min(_LOG_MAX_FACTOR, max(_LOG_MIN_FACTOR, value)), seen

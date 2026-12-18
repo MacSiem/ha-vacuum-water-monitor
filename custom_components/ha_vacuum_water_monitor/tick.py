@@ -80,6 +80,10 @@ _PASS_AREA_OBSERVATION_KEY = "_pass_area_observation"
 # water goes while the vacuum/mop phase is undetermined (see phase_detection).
 _PASS_RUN_MODE_KEY = "_pass_run_mode"
 _PASS_SEQ_BUCKET_KEY = "_pass_sequential_bucket"
+# 5.17.0: the setting features of this pass's charges and the scale applied to
+# them, so each tank knows its uncalibrated water per setting value.
+_PASS_FEATURES_KEY = "_pass_setting_features"
+_PASS_FACTOR_KEY = "_pass_applied_factor"
 _FLOOR_ACTIONS = frozenset({"floor_mopping", "whole_cycle"})
 # A vacuum-then-mop run is settled this long after the robot stopped cleaning
 # and washing: a dock visit for the mop wash between the phases is shorter.
@@ -312,8 +316,32 @@ def _set_used_at_anchor(state: dict[str, Any], target: float) -> None:
             _number(state.get("session_start_used_ml"), 0) + (state["used_ml"] - before), 2)
 
 
-def _charge_consumption(state, amount, action, source, evidence, now_ts, exposure=None):
-    """Keep doses apart from nominal anchors and preserve their actual context."""
+def _record_setting_water(state, amount, scaled):
+    """The tank's water by setting group for the 5.17.0 setting model.
+
+    Water charged at the model's scale is kept uncalibrated per set of setting
+    values (a change mid-tank opens a second group); everything else (a measured
+    volume, a profile dose, a forced rate, the vacuum-then-mop mode) is fixed.
+    """
+    reset_ts = state.get("last_reset_ts") or 0
+    cycle = state.get("cycle_setting_ml")
+    cycle = (deepcopy(cycle) if isinstance(cycle, dict) and cycle.get("reset_ts") == reset_ts
+             and isinstance(cycle.get("groups"), dict) else {"reset_ts": reset_ts, "groups": {}, "fixed": 0.0})
+    features = state.get(_PASS_FEATURES_KEY)
+    applied = _positive_number(state.get(_PASS_FACTOR_KEY))
+    if scaled is not False and applied and isinstance(features, list) and state.get(_PASS_RUN_MODE_KEY) != "sequential":
+        key = "|".join(features)
+        cycle["groups"][key] = round(_number(cycle["groups"].get(key), 0) + amount / applied, 3)
+    else:
+        cycle["fixed"] = round(_number(cycle.get("fixed"), 0) + amount, 2)
+    state["cycle_setting_ml"] = cycle
+
+
+def _charge_consumption(state, amount, action, source, evidence, now_ts, exposure=None, *, scaled=None):
+    """Keep doses apart from nominal anchors and preserve their actual context.
+
+    ``scaled=False`` marks a dose the calibration scale does not multiply.
+    """
     if amount <= 0:
         return
     if (state.get("water_empty_active") and state.get("water_anchor_kind") == "empty"
@@ -328,6 +356,8 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
         return
     amount = round(amount, 2)
     state["used_ml"] = round(_number(state.get("used_ml"), 0) + amount, 2)
+    _record_setting_water(state, amount, False if source == "real_sensor" or evidence == "measured_volume"
+                          else scaled)
     mode = state.get(_PASS_RUN_MODE_KEY)
     if mode in estimation.MODES:
         modes = dict(state.get("cycle_mode_ml") or {"reset_ts": state.get("last_reset_ts") or 0})
@@ -537,7 +567,15 @@ def _replace_session_consumption(state, amount, now_ts, area):
     state["consumption_events"] = events
     state["session_action_totals"] = {}
     exposures = deepcopy(state.get("session_exposures") or {})
-    _charge_consumption(state, amount, "whole_cycle", "whole_cycle", "device_calibration", now_ts, {"area_m2":area})
+    # The replaced doses stay in the setting groups: this tank cannot teach the setting model.
+    cycle = state.get("cycle_setting_ml")
+    if isinstance(cycle, dict) and cycle.get("reset_ts") == (state.get("last_reset_ts") or 0):
+        state["cycle_setting_ml"] = {**cycle, "void": True}
+    else:
+        state["cycle_setting_ml"] = {"reset_ts": state.get("last_reset_ts") or 0, "groups": {}, "fixed": 0.0,
+                                     "void": True}
+    _charge_consumption(state, amount, "whole_cycle", "whole_cycle", "device_calibration", now_ts, {"area_m2":area},
+                        scaled=False)
     state["session_exposures"] = {**exposures, "area_m2":area}
     state["whole_cycle_fallback_reason"] = None
 
@@ -588,6 +626,8 @@ def tick_device(
     new_state.pop(_PASS_AREA_OBSERVATION_KEY, None)
     new_state.pop(_PASS_RUN_MODE_KEY, None)
     new_state.pop(_PASS_SEQ_BUCKET_KEY, None)
+    new_state.pop(_PASS_FEATURES_KEY, None)
+    new_state.pop(_PASS_FACTOR_KEY, None)
     return new_state, dirty or migrated
 
 
@@ -632,6 +672,8 @@ def _tick_device_pass(
     state.pop(_PASS_AREA_OBSERVATION_KEY, None)
     state.pop(_PASS_RUN_MODE_KEY, None)
     state.pop(_PASS_SEQ_BUCKET_KEY, None)
+    state.pop(_PASS_FEATURES_KEY, None)
+    state.pop(_PASS_FACTOR_KEY, None)
     if "cycle_full_confirmed" not in state:
         # Migration accepts the saved explicit full gesture, not initialization
         # or a lid/alarm transition. Existing quality vetoes still apply.
@@ -1257,6 +1299,40 @@ def _tick_device_pass(
         calibration_factor = _clamp(learned_sequential, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
     if plumbed_supply:
         calibration_factor = 1
+    # 5.17.0: the water-relevant settings of this run as features, and the
+    # scale the setting model predicts for them (one effect per setting value,
+    # learned together across combinations; see estimation.fit_setting_model).
+    # A control bound twice (a legacy role and an observed setting) counts once.
+    setting_values = {}
+    setting_entities = {device.get(role) for role in ("mop_mode_entity", "mop_intensity_entity",
+                                                      "cleaning_mode_entity")} - {None}
+    for key, value in live_settings.items():
+        if isinstance(value, (dict, list)):
+            continue
+        if key.endswith("_entity"):
+            setting_entities.add(device.get(key))
+        setting_values[key.removesuffix("_entity")] = value
+    for key, item in observed_settings.items():
+        if isinstance(item, dict) and item.get("source_entity") not in setting_entities:
+            setting_values.setdefault(key, item.get("value"))
+    run_features = estimation.setting_features(setting_values)
+    state[_PASS_FEATURES_KEY] = run_features
+    state["setting_model_unseen"] = False
+    if run_mode != "sequential" and not plumbed_supply:
+        model_log, all_seen = estimation.setting_log_factor(state.get("setting_model"), run_features)
+        if model_log is not None:
+            calibration_factor = _clamp(math.exp(model_log), MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            state["setting_model_unseen"] = not all_seen
+        elif (not int(state.get("calibration_samples") or 0)
+              and device.get("accounting_evidence") == estimation.LABELED_ESTIMATE):
+            # Before the first tank of a labelled estimate: the structural prior
+            # of the settings (two passes, a deep route) on top of the robot's
+            # scale. A rate of your own, or a combination with tanks of its own,
+            # already includes it.
+            calibration_factor = _clamp(calibration_factor * math.exp(estimation.prior_log_factor(run_features)),
+                                        MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+    # The scale charges are multiplied by, unless a later rule forces a rate.
+    model_scale = None if plumbed_supply or run_mode == "sequential" else calibration_factor
     usage_per_minute = _mapping_number(
         device.get("usage_ml_per_active_minute"), rate_key
     )
@@ -1523,6 +1599,7 @@ def _tick_device_pass(
                 evidence = resolution["source"]
                 time_evidence = evidence
                 calibration_factor = 1
+                model_scale = None
             elif resolution.get("source") not in {"unknown", "manufacturer_data"} and whole_cycle_calibration is None:
                 state["consumption_resolution"] = {**resolution, "source": "unknown", "reason": "action_accounting_required"}
         # Resolve against this tick's observed controls, never the previous
@@ -1559,6 +1636,7 @@ def _tick_device_pass(
                     and device.get("wash_volume_ml") is None) or generic)):
                 usage_per_m2 = floor_rate
                 calibration_factor = intensity_factor = 1
+                model_scale = None
                 evidence = "split_learning"
                 if generic:
                     usage_per_minute = None
@@ -1653,6 +1731,7 @@ def _tick_device_pass(
             usage_per_minute = learned_rate
             time_evidence = "nominal_full_to_empty_time"
             calibration_factor = 1
+            model_scale = None
             # This rate was learned for this exact observed water setting;
             # applying a prior's level multiplier would scale the tank twice.
             intensity_factor = 1
@@ -1774,6 +1853,7 @@ def _tick_device_pass(
     # The rates of this context, kept so that a later setting change can bound
     # the interval it splits (see the context change below).
     previous_crossing_rates = state.get("last_floor_crossing_rates")
+    state[_PASS_FACTOR_KEY] = calibration_factor if model_scale is not None and calibration_factor == model_scale else None
     crossing_binding = _digest({key: device.get(key) for key in _CROSSING_BINDING_KEYS})
     crossing_area_rate, crossing_time_rate = _crossing_rates(
         device, mop_active=mop_active, usage_per_m2=usage_per_m2, usage_per_minute=usage_per_minute,
@@ -2001,7 +2081,7 @@ def _tick_device_pass(
                     and completed - before_completed == 1 and state.get("verified_wash_active")):
                 amount = wash_resolution["coefficient"]
                 _charge_consumption(state, amount, "mop_wash", "wash", wash_resolution["source"],
-                                    now_ts, {"completed_wash_count": 1})
+                                    now_ts, {"completed_wash_count": 1}, scaled=False)
                 state["last_wash_charged_ts"] = now_ts
                 state["last_wash_charged_ml"] = round(amount, 2)
                 state["wash_resolution"] = wash_resolution
@@ -2365,7 +2445,8 @@ def _tick_device_pass(
         delta_m = curr_distance_m - previous_distance
         if distance_interval is not None and 0 < distance_interval <= MAX_ACTIVE_INTERVAL_SECONDS and 0 <= delta_m <= 3 * distance_interval:
             amount = delta_m * distance_rate
-            _charge_consumption(state, amount, "floor_mopping", "mopped_distance", "explicit_user_configuration", now_ts, {"mopped_distance_m": delta_m})
+            _charge_consumption(state, amount, "floor_mopping", "mopped_distance", "explicit_user_configuration", now_ts, {"mopped_distance_m": delta_m},
+                                scaled=False)
             _record_accounting(state, "mopped_distance", distance_rate, "explicit_user_configuration", None)
             state["consumption_resolution"] = {"source": "explicit_user_configuration", "method": "distance",
                                                "coefficient": distance_rate, "unit": "ml/m",
@@ -2710,7 +2791,8 @@ def _tick_device_pass(
             # Whether this tank's prediction already used a scale learned from
             # an earlier tank of its mode (else it was the prior alone).
             calibrated_prediction = bool(estimation.sequential_window(state)["log_factors"]
-                                         if learn_mode == "sequential" else estimation.seed_log_factors(state))
+                                         if learn_mode == "sequential" else
+                                         estimation.seed_log_factors(state) or state.get("setting_model"))
             if not refilled_since_last_anchor:
                 reason = "calibration_sample_no_refill_since_empty"
             elif (state.get("accounting_incomplete") or
@@ -2818,6 +2900,16 @@ def _tick_device_pass(
                     # sizes the band of the next ones (same mode).
                     estimation.record_residual(state, learn_mode or "simultaneous",
                                                state["calibration_history"][0]["error_percent"], now_ts)
+                cycle_settings = state.get("cycle_setting_ml")
+                sample = (estimation.setting_sample(calibration_target, cycle_settings, now_ts)
+                          if accepted and learn_mode == "simultaneous" and isinstance(cycle_settings, dict)
+                          and cycle_settings.get("reset_ts") == (state.get("last_reset_ts") or 0) else None)
+                if sample is not None:
+                    # One equation per tank for the setting model.
+                    samples = [s for s in (state.get("setting_samples") or []) if isinstance(s, dict)]
+                    samples = [*samples, sample][-estimation.SETTING_SAMPLE_WINDOW:]
+                    state["setting_samples"] = samples
+                    state["setting_model"] = estimation.fit_setting_model(samples)
                 state["last_calibration_predicted_ml"] = round(predicted_used, 2)
                 state["last_calibration_target_ml"] = round(calibration_target, 2)
             # Preserve legacy factor/windows/history for upgrade and rollback.

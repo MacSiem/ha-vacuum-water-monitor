@@ -463,5 +463,131 @@ class SettingsBenchmark517Tests(unittest.TestCase):
         print("\n" + "\n".join(lines))
 
 
+# --- 5.17.0: the setting model (one effect per setting value) ---
+#
+# Same robots, truth and setting changes as above. The estimator charges each
+# run at exp(base + effects of its setting values) (estimation.setting_log_factor;
+# before the first tank the structural prior of the settings), keeps the tank's
+# uncalibrated water per setting group and fits the model on every tank emptied
+# after a full refill (estimation.setting_sample / fit_setting_model), exactly
+# as tick.py does. Two catalogue situations: the mop route is the rate signal
+# (the catalogue rate per route, Roborock mop_mode) or a separate route setting
+# (Dreame cleaning_route), which only the structural prior and the data know.
+
+SET_ROUTE_RATE = {"fast": 4 / 6, "standard": 1.0, "deep": 9 / 6}
+
+
+def _factor_run(rng, robot, settings, cls, route_in_rate):
+    area = rng.uniform(15, 60)
+    level = SET_LEVELS[settings["level"]]
+    floor = (robot["rate"] * level ** robot["curve"] * robot["route"][settings["route"]]
+             * robot["passes"][settings["passes"]] * (1 - robot["carpet"]) * area * math.exp(rng.gauss(0, .12)))
+    washes = 1 + math.ceil(area / settings["wash_area"])
+    truth = floor + sum(robot["wash"] * math.exp(rng.gauss(0, .15)) for _ in range(washes))
+    seen = sum(1 for _ in range(washes) if rng.random() < .97)
+    rate = SET_CLASSES[cls][0] * (SET_ROUTE_RATE[settings["route"]] if route_in_rate else 1.0)
+    return truth, rate * level * area + SET_CLASSES[cls][1] * seen
+
+
+def _simulate_setting_model(cls, route_in_rate=True, robots=300, tanks=10, seed=7, p_tank=.35, p_run=.15):
+    rng = random.Random(seed)
+    errors = [[] for _ in range(tanks)]
+    covered = [[] for _ in range(tanks)]
+    bands = [[] for _ in range(tanks)]
+    route_name = "mop_mode" if route_in_rate else "route"
+    for _ in range(robots):
+        robot = _settings_robot(rng, cls)
+        samples: list = []
+        model = None
+        residuals: list[float] = []
+        settings = robot["settings"]
+        for tank in range(tanks):
+            settings = _settings_change(rng, settings, p_tank) if tank else settings
+            target_true = CAP_517 * (1 - robot["residual"])
+            used = predicted = 0.0
+            groups: dict = {}
+            unseen = False
+            current = settings
+            while used < target_true:
+                current = _settings_change(rng, current, p_run)
+                truth, prior = _factor_run(rng, robot, current, cls, route_in_rate)
+                features = estimation.setting_features({
+                    "water_level": current["level"], route_name: current["route"], "passes": current["passes"],
+                    "wash_area_threshold": current["wash_area"]})
+                log_scale, seen = estimation.setting_log_factor(model, features)
+                if log_scale is None:
+                    log_scale = estimation.prior_log_factor(features)
+                unseen |= model is not None and not seen
+                part = min(1.0, (target_true - used) / truth)
+                used += truth * part
+                predicted += part * prior * math.exp(log_scale)
+                key = "|".join(features)
+                groups[key] = groups.get(key, 0.0) + part * prior
+            band = estimation.residual_band_percent(residuals, estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
+            if unseen:
+                band = max(band, estimation.POOLED_COMBINATION_BAND_PERCENT)
+            error = abs(predicted - used) / used * 100
+            errors[tank].append(error)
+            covered[tank].append(error <= band)
+            bands[tank].append(band)
+            target = CAP_517 * (1 - RES_517)
+            if model is not None:
+                residuals = (residuals + [(predicted - target) / target * 100])[-estimation.RESIDUAL_WINDOW:]
+            sample = estimation.setting_sample(target, {"groups": groups, "fixed": 0})
+            if sample is not None:
+                samples = (samples + [sample])[-estimation.SETTING_SAMPLE_WINDOW:]
+            model = estimation.fit_setting_model(samples)
+    return {tank + 1: {"median": round(estimation.percentile(errors[tank], 0.5), 1),
+                       "p90": round(estimation.percentile(errors[tank], 0.9), 1),
+                       "coverage": round(100 * sum(covered[tank]) / len(covered[tank])),
+                       "band_median": round(estimation.percentile(bands[tank], 0.5))} for tank in range(tanks)}
+
+
+class SettingModelBenchmark517Tests(unittest.TestCase):
+    """The setting model against the 5.17 pooled combinations and 5.16.1."""
+
+    SEEDS = (7, 11, 23)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = {}
+        for seed in cls.SEEDS:
+            robots = 300 if seed == 7 else 200
+            for kind in SET_CLASSES:
+                for route_in_rate in (True, False):
+                    cls.results[(kind, route_in_rate, seed)] = _simulate_setting_model(
+                        kind, route_in_rate, robots=robots, seed=seed)
+
+    def test_p90_from_the_third_tank(self):
+        for key, table in self.results.items():
+            for tank in range(3, 11):
+                self.assertLessEqual(table[tank]["p90"], 17, (key, tank, table[tank]))
+                self.assertLessEqual(table[tank]["median"], 7, (key, tank, table[tank]))
+
+    def test_band_covers_at_least_85_percent_at_every_tank_number(self):
+        for key, table in self.results.items():
+            for tank, row in table.items():
+                self.assertGreaterEqual(row["coverage"], 85, (key, tank, row))
+
+    def test_beats_the_pooled_combinations_and_the_reset(self):
+        for kind in SET_CLASSES:
+            pooled = _simulate_settings(kind, "pooled")
+            reset = _simulate_settings(kind, "reset")
+            model = self.results[(kind, False, 7)]  # same truth: the route is not in the rate
+            for tank in range(3, 11):
+                self.assertLess(model[tank]["p90"], pooled[tank]["p90"], (kind, tank))
+                self.assertLess(model[tank]["p90"], reset[tank]["p90"], (kind, tank))
+
+    def test_print_table(self):
+        lines = []
+        for (kind, route_in_rate, seed), table in self.results.items():
+            for tank in (1, 3, 5, 10):
+                row = table[tank]
+                lines.append(f"setting model {kind} route {'in rate' if route_in_rate else 'setting'} seed {seed} "
+                             f"tank {tank}: median {row['median']}% p90 {row['p90']}% band {row['band_median']}% "
+                             f"coverage {row['coverage']}%")
+        print("\n" + "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()

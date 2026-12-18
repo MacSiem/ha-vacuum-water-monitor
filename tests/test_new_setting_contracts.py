@@ -19,9 +19,11 @@ class NewSettingContracts(unittest.TestCase):
   for i,(area,repeat) in enumerate(((0,'1'),(0,'2'),(10,'2')),1):
    s,_=tick.tick_device(hass(status='cleaning',vac='cleaning',area=area,extra={'select.repeat':_S(repeat)}),d,s,now_ts=10_000_000+i*60000)
   # An unknown model that mops uses the labelled generic prior (7 ml/m2,
-  # audit J2 R3) once per area, not per pass; then a declared rate.
-  self.assertEqual(s['used_ml'],70)
-  d.update(usage_ml_per_m2={'default':6},calibration_scope='floor_only')
+  # audit J2 R3) once per area, not per pass: the second pass is the 5.17.0
+  # structural prior (+30 % of the run until tanks measure it), not 2x; then a
+  # declared rate, which is never multiplied by a prior.
+  self.assertEqual(s['used_ml'],91)
+  d.update(usage_ml_per_m2={'default':6},calibration_scope='floor_only',accounting_evidence='explicit_user_configuration')
   s={**BASE,'last_area':0}
   for i,(area,repeat) in enumerate(((0,'1'),(0,'2'),(10,'2')),1):
    s,_=tick.tick_device(hass(status='cleaning',vac='cleaning',area=area,extra={'select.repeat':_S(repeat)}),d,s,now_ts=20_000_000+i*60000)
