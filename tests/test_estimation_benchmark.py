@@ -264,7 +264,7 @@ def _simulate_517(kind, counter="continue", robots=300, tanks=10, seed=7):
 
 
 class ModeBenchmark517Tests(unittest.TestCase):
-    """Band coverage >= 80 % and error per tank number, both modes (5.17.0)."""
+    """Band coverage >= 85 % and error per tank number, both modes (5.17.0)."""
 
     SCENARIOS = (("seq", "continue"), ("sim", "-"))
 
@@ -272,17 +272,17 @@ class ModeBenchmark517Tests(unittest.TestCase):
     def setUpClass(cls):
         cls.results = {f"{kind}/{counter}": _simulate_517(kind, counter) for kind, counter in cls.SCENARIOS}
 
-    def test_band_covers_at_least_80_percent_of_tanks_at_every_tank_number(self):
+    def test_band_covers_at_least_85_percent_of_tanks_at_every_tank_number(self):
         for name, table in self.results.items():
             for tank, row in table.items():
-                self.assertGreaterEqual(row["coverage"], 80, (name, tank, row))
+                self.assertGreaterEqual(row["coverage"], 85, (name, tank, row))
 
     def test_coverage_holds_for_other_seeds(self):
         for seed in (11, 23):
             for kind in ("seq", "sim"):
                 table = _simulate_517(kind, seed=seed, robots=200)
                 for tank, row in table.items():
-                    self.assertGreaterEqual(row["coverage"], 80, (kind, seed, tank, row))
+                    self.assertGreaterEqual(row["coverage"], 85, (kind, seed, tank, row))
 
     def test_median_and_p90_per_tank_number(self):
         for name, table in self.results.items():

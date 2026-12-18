@@ -282,9 +282,9 @@ def _positive(value: Any) -> bool:
 # that mode (the prequential error recorded before the tank was learned):
 #   n = 0  the cold-start band (at most 40 %, narrower for a measured basis)
 #   n = 1  max(15 %, 2 x |error|)
-#   n >= 2 p90 of |errors| over the last 8 tanks x an inflation (1.8 .. 1.25)
+#   n >= 2 p90 of |errors| over the last 8 tanks x an inflation (1.9 .. 1.45)
 # plus a share for water charged while the vacuum/mop phase was not detected.
-# tests/test_estimation_benchmark.py checks that the band covers at least 80 %
+# tests/test_estimation_benchmark.py checks that the band covers at least 85 %
 # of tanks at every tank number, in both modes.
 
 ESTIMATOR_VERSION = 2
@@ -295,10 +295,11 @@ MIN_BAND_PERCENT = 5
 MAX_BAND_PERCENT = 40
 ONE_TANK_MIN_BAND_PERCENT = 15
 MAX_TOTAL_BAND_PERCENT = 75
-# Selected on the benchmark so that the band covers >= 80 % of tanks at every
-# tank number in both modes over several seeds (minimum seen: 83 %).
-_SMALL_SAMPLE_INFLATION = {2: 1.8, 3: 1.6, 4: 1.45}
-_LARGE_SAMPLE_INFLATION = 1.25
+# Selected on the benchmark so that the band covers >= 85 % of tanks at every
+# tank number in both modes and with setting changes, seeds 7, 11 and 23
+# (minimum seen: 85 %; 1.8/1.6/1.45/1.25 left 81 %).
+_SMALL_SAMPLE_INFLATION = {2: 1.9, 3: 1.75, 4: 1.6}
+_LARGE_SAMPLE_INFLATION = 1.45
 # Share of a tank's water charged while the phase was not detected: without a
 # learned wet share it is charged as if all of it was mopped (up to twice the
 # real amount); with a learned share the remaining error is the share's spread.

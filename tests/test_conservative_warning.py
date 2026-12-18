@@ -40,10 +40,10 @@ class ConservativeWarningTests(unittest.TestCase):
     def test_prod_05_12_warns_critical_before_the_empty_alarm(self):
         estimate, alert = at(3351.97, WINDOW_05_12)
         self.assertEqual(estimate["remaining_percent"], 16.2)
-        # 5.17.0: p90 of the two calibrated refill errors (10.2 %, 8.2 %) x 1.8.
+        # 5.17.0: p90 of the two calibrated refill errors (10.2 %, 8.2 %) x 1.9.
         self.assertEqual(estimate["uncertainty_refills"], 2)
-        self.assertEqual(estimate["uncertainty_percent"], 18)
-        self.assertEqual(estimate["remaining_percent_low"], 1.1)
+        self.assertEqual(estimate["uncertainty_percent"], 19)
+        self.assertEqual(estimate["remaining_percent_low"], 0.3)
         self.assertEqual(alert, "critical")
 
     def test_prod_11_12_warns_critical_before_the_empty_alarm(self):
