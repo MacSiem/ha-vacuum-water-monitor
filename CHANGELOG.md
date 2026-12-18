@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.17.0 (Unreleased)
+## 5.17.0 (2026-12-18)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept. Downgrading to 5.16.1 keeps working: the new data is stored next to the old keys, which are not rewritten.
 
