@@ -411,11 +411,12 @@ show_support: false
 
 ## Screenshots
 
-Version **5.13.1** (screens captured on 5.13.0-beta.3) with synthetic device data in Home Assistant. Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
+Version **5.17.0** with synthetic device data in Home Assistant (a simulated robot; no real home data). The remaining water is a range in litres computed from your own refills, with what it rests on ("Range from 3 refills to full"). Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
 
-![Water panel — English](docs/screenshots/5.13/water-en.png)
-
-![Water panel — Polish, 320 px](docs/screenshots/5.13/water-pl-mobile.png)
+| Light | Dark |
+|---|---|
+| ![Water panel, light](docs/screenshots/5.17/water-en-light.png) | ![Water panel, dark](docs/screenshots/5.17/water-en-dark.png) |
+| ![Water panel, light, 390 px](docs/screenshots/5.17/water-en-mobile-light.png) | ![Water panel, dark, 390 px](docs/screenshots/5.17/water-en-mobile-dark.png) |
 
 The previous [5.12.0 QA gallery](docs/screenshots/5.12/README.md) remains available for historical reference.
 
