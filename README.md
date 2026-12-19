@@ -477,6 +477,15 @@ Each tracked robot has these sensors:
 
 Use them like any other sensor — dashboards, template sensors, and automations.
 
+**New in 5.17.0: where the range comes from.** The *Water remaining* sensor has two more attributes next to `uncertainty_percent`:
+
+| Attribute | Values | Meaning |
+|---|---|---|
+| `uncertainty_source` | `refills`, `prior` | `refills`: the range is computed from the real errors of your last tanks emptied after a full refill. `prior`: no such tank yet, the range is the starting band of the estimate's basis. `null` when no band applies (for example a measured volume or your own rate). |
+| `uncertainty_refills` | number (0–8) | How many of those refills the range rests on (up to 8 per mode); `0` with `prior`. |
+
+The card's "from 3 refills" text is built from these two values.
+
 | Service/action | Target | Effect and permission |
 |---|---|---|
 | `ha_vacuum_water_monitor.mark_refilled` | One or more `vacuum.*` entities | Confirms a full tracked reservoir; resolves a linked copy to its balance owner. Requires VWM water execute access and native HA control permission for both references. Calls without a user context work only while no explicit VWM access rules exist. |
