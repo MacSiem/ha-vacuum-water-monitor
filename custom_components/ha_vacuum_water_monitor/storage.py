@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import re
 import secrets
 import time
@@ -384,6 +385,83 @@ def _default_state() -> dict[str, Any]:
     }
 
 
+# Stored tank fields whose shape the tick and the card rely on. A hand-edited
+# or damaged Store file must not stop the tick or the whole card, so the shape
+# is checked once, here, when the file is read (5.17.0).
+_RECORD_LIST_KEYS = ("calibration_history", "automatic_sessions", "refill_history", "consumption_events")
+_CALIBRATION_NUMBER_KEYS = ("predicted_ml", "target_ml", "error_percent", "factor_before")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _sanitize_tank_state(state: dict[str, Any]) -> int:
+    """Repair wrong types in one stored tank state in place; return the repair count."""
+    repaired = 0
+    defaults = VacuumWaterStorage.default_tank_state()
+    for key, value in list(state.items()):
+        default = defaults.get(key)
+        numeric_default = isinstance(default, (int, float)) and not isinstance(default, bool)
+        if numeric_default or key.endswith("_ts") or key == "used_ml":
+            # None means "not set"; a number is kept as it is.
+            if value is not None and not _is_number(value):
+                state[key] = default if key in defaults else None
+                repaired += 1
+        elif key in _RECORD_LIST_KEYS:
+            if not isinstance(value, list):
+                state[key] = []
+                repaired += 1
+                continue
+            kept = [item for item in value if isinstance(item, dict) and _is_number(item.get("ts"))]
+            if len(kept) != len(value):
+                repaired += len(value) - len(kept)
+                state[key] = kept
+            if key == "calibration_history":
+                for record in kept:
+                    for field in _CALIBRATION_NUMBER_KEYS:
+                        if record.get(field) is not None and not _is_number(record[field]):
+                            record[field] = None
+                            repaired += 1
+        elif key == "calibration_log_factors":
+            if not isinstance(value, list):
+                state[key] = []
+                repaired += 1
+            elif not all(_is_number(item) for item in value):
+                state[key] = [item for item in value if _is_number(item)]
+                repaired += 1
+    return repaired
+
+
+def _sanitize_loaded(loaded: Any) -> dict[str, Any]:
+    """Return the stored data with the wrong shapes dropped or repaired.
+
+    One layer for every reader. Valid data is returned unchanged; one WARNING
+    says how many values were repaired.
+    """
+    if not isinstance(loaded, dict):
+        return {}
+    repaired = 0
+    if "settings" in loaded and not isinstance(loaded["settings"], dict):
+        del loaded["settings"]
+        repaired += 1
+    tanks = loaded.get("tank_states")
+    if "tank_states" in loaded and not isinstance(tanks, dict):
+        del loaded["tank_states"]
+        repaired += 1
+    elif isinstance(tanks, dict):
+        for entity in list(tanks):
+            if not isinstance(tanks[entity], dict):
+                del tanks[entity]
+                repaired += 1
+            else:
+                repaired += _sanitize_tank_state(tanks[entity])
+    if repaired:
+        _LOGGER.warning("Repaired %d invalid value(s) in the stored Vacuum Water Monitor data; "
+                        "the rest was kept", repaired)
+    return loaded
+
+
 class VacuumWaterStorage:
     """Thin async wrapper around Home Assistant storage."""
 
@@ -552,9 +630,7 @@ class VacuumWaterStorage:
         """Load storage, creating the default shape when absent."""
         async with self._lock:
             if self._data is None:
-                loaded = await self._store.async_load()
-                if not isinstance(loaded, dict):
-                    loaded = {}
+                loaded = _sanitize_loaded(await self._store.async_load())
                 self._data = _default_state()
                 self._deep_merge(self._data, loaded)
             return deepcopy(self._data)
@@ -1269,9 +1345,7 @@ class VacuumWaterStorage:
     async def _ensure_loaded_locked(self) -> dict[str, Any]:
         """Load data while caller holds the lock."""
         if self._data is None:
-            loaded = await self._store.async_load()
-            if not isinstance(loaded, dict):
-                loaded = {}
+            loaded = _sanitize_loaded(await self._store.async_load())
             self._data = _default_state()
             self._deep_merge(self._data, loaded)
         return self._data
