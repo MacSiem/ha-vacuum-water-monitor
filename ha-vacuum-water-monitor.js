@@ -5876,30 +5876,52 @@ class HAVacuumWaterMonitor extends HTMLElement {
       <fieldset><legend>${pl ? 'Gdzie' : 'Where'}</legend>${box('data-notify-persistent', config.persistent, pl ? 'Powiadomienie w Home Assistant' : 'Notification in Home Assistant')}${phones}</fieldset>
       ${allowed ? `<div class="vwm-action-buttons"><button type="button" class="vwm-act" data-notify-save>${pl ? 'Zapisz powiadomienia' : 'Save notifications'}</button><button type="button" class="vwm-act" data-notify-test>${pl ? 'Wyślij test' : 'Send a test'}</button></div>`
         : `<p>${pl ? 'Tylko osoba z uprawnieniem do ustawień może zmienić powiadomienia.' : 'Only someone allowed to change settings can change notifications.'}</p>`}
-      <p data-notify-status role="status" aria-live="polite"></p></div>`;
+      <p data-notify-status role="status" aria-live="polite">${_esc(this._notifyMessage?.text || '')}</p></div>`;
+  }
+
+  // 5.17.0: the status under the buttons lives on the instance, not in the DOM. The server
+  // update that follows a save re-renders the tab and would otherwise wipe it.
+  _setNotifyMessage(text) {
+    clearTimeout(this._notifyMessageTimer);
+    this._notifyMessage = text ? { text } : null;
+    const show = () => { const node = this.shadowRoot?.querySelector('[data-notify-status]'); if (node) node.textContent = this._notifyMessage?.text || ''; };
+    show();
+    if (text) this._notifyMessageTimer = setTimeout(() => { this._notifyMessage = null; show(); }, 8000);
+  }
+
+  _notifyTestMessage(delivered, selectedServices) {
+    const pl = this._lang === 'pl';
+    const label = key => key === 'persistent_notification' ? (pl ? 'powiadomienie w Home Assistant' : 'notification in Home Assistant')
+      : String(key).replace(/^notify\.(mobile_app_)?/, '');
+    const sent = (delivered || []).map(label);
+    const missed = selectedServices.filter(name => !(delivered || []).includes(`notify.${name}`)).map(name => name.replace(/^mobile_app_/, ''));
+    if (!sent.length && !missed.length) return pl ? 'Nie wybrano żadnego miejsca powiadomień.' : 'No notification channel is selected.';
+    let text = sent.length ? (pl ? `Wysłano test: ${sent.join(', ')}.` : `Test sent: ${sent.join(', ')}.`) : (pl ? 'Test nie został wysłany.' : 'The test was not sent.');
+    if (missed.length) text += pl ? ` Nie dotarł do: ${missed.join(', ')}.` : ` Not delivered to: ${missed.join(', ')}.`;
+    return text;
   }
 
   async _saveNotificationSettings(root, test = false) {
     const pl = this._lang === 'pl';
-    const status = root.querySelector('[data-notify-status]');
     const events = {};
     root.querySelectorAll('[data-notify-event]').forEach(input => { events[input.dataset.notifyEvent] = input.checked; });
     const notifications = { events, persistent: Boolean(root.querySelector('[data-notify-persistent]')?.checked),
       notify_services: [...root.querySelectorAll('[data-notify-service]')].filter(input => input.checked).map(input => input.dataset.notifyService) };
+    let saved = false;
     try {
-      const saved = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_notification_settings`, notifications });
-      if (this._serverState?.settings) this._serverState.settings.notifications = saved?.notifications || notifications;
+      const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_notification_settings`, notifications });
+      saved = true;
+      if (this._serverState?.settings) this._serverState.settings.notifications = result?.notifications || notifications;
       let message = pl ? 'Zapisano powiadomienia.' : 'Notifications saved.';
       if (test) {
-        const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/send_test_notification` });
-        message = (result?.delivered || []).length
-          ? (pl ? `Wysłano test: ${result.delivered.join(', ')}` : `Test sent: ${result.delivered.join(', ')}`)
-          : (pl ? 'Nie wybrano żadnego miejsca powiadomień.' : 'No notification channel is selected.');
+        const sent = await this._hass.callWS({ type: `${VWM_DOMAIN}/send_test_notification` });
+        message = (pl ? 'Zapisano powiadomienia. ' : 'Notifications saved. ') + this._notifyTestMessage(sent?.delivered, notifications.notify_services);
       }
-      if (status) status.textContent = message;
+      this._setNotifyMessage(message);
     } catch (err) {
       console.error('[ha-vacuum-water-monitor] notification settings failed:', err);
-      if (status) status.textContent = pl ? 'Nie udało się zapisać. Spróbuj ponownie.' : 'Could not save. Try again.';
+      this._setNotifyMessage(saved ? (pl ? 'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.' : 'Saved, but the test could not be sent. Try again.')
+        : (pl ? 'Nie udało się zapisać. Spróbuj ponownie.' : 'Could not save. Try again.'));
     }
   }
 
@@ -7161,6 +7183,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     // Tab navigation
     sr.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
+        this._setNotifyMessage('');
         this._activeTab = this._canonicalTab(btn.dataset.tab);
         history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
         try { localStorage.setItem('ha-tools-vacuum-water-monitor-settings', JSON.stringify({ _activeTab: this._activeTab, _activeDeviceIdx: this._activeDeviceIdx })); } catch(e) { console.debug('[ha-vacuum-water-monitor] caught:', e); }
@@ -7509,6 +7532,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
   setActiveTab(tabId) {
     this._pendingSettingsAnchor = tabId === 'database' ? 'model' : null;
     if (tabId === 'database') this._modelDbOpen = true;
+    if (this._canonicalTab(tabId) !== this._activeTab) this._setNotifyMessage('');
     this._activeTab = this._canonicalTab(tabId);
     try { localStorage.setItem('ha-tools-vacuum-water-monitor-settings', JSON.stringify({_activeTab:this._activeTab, _activeDeviceIdx:this._activeDeviceIdx})); } catch (_) {}
     this._render();
