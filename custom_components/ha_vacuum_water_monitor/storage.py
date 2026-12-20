@@ -413,13 +413,13 @@ def _sanitize_tank_state(state: dict[str, Any]) -> int:
                 state[key] = []
                 repaired += 1
                 continue
-            kept = [item for item in value if isinstance(item, dict) and _is_number(item.get("ts"))]
+            kept = [item for item in value if isinstance(item, dict)]
             if len(kept) != len(value):
                 repaired += len(value) - len(kept)
                 state[key] = kept
             if key == "calibration_history":
                 for record in kept:
-                    for field in _CALIBRATION_NUMBER_KEYS:
+                    for field in ("ts", *_CALIBRATION_NUMBER_KEYS):
                         if record.get(field) is not None and not _is_number(record[field]):
                             record[field] = None
                             repaired += 1

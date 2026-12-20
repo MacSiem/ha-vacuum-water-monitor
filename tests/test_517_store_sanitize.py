@@ -44,10 +44,11 @@ class StoreSanitizeTests(unittest.TestCase):
                                                                     "predicted_ml": float("nan"), "accepted": True}]
         _, state = load({"tank_states": {VAC: {"calibration_history": good_history() + junk}}})
         history = state["tank_states"][VAC]["calibration_history"]
-        self.assertEqual(len(history), 2)
+        self.assertEqual(len(history), 3)  # the dict with ts "bad" stays, repaired
         self.assertEqual(history[0], good_history()[0])
-        self.assertIsNone(history[1]["error_percent"])
-        self.assertIsNone(history[1]["predicted_ml"])
+        self.assertIsNone(history[1]["ts"])
+        self.assertIsNone(history[2]["error_percent"])
+        self.assertIsNone(history[2]["predicted_ml"])
 
     def test_string_reset_timestamp_does_not_stop_the_tick(self):
         st, state = load({"tank_states": {VAC: {**BASE, "last_reset_ts": "yesterday", "last_tick_ts": "x",
@@ -73,11 +74,11 @@ class StoreSanitizeTests(unittest.TestCase):
     def test_other_record_lists_drop_non_dicts_and_wrong_containers(self):
         _, state = load({"tank_states": {VAC: {"automatic_sessions": "x", "refill_history": {"a": 1},
                                                "calibration_log_factors": [0.2, "x", None],
-                                               "consumption_events": [1, {"ts": 5}]}}})
+                                               "consumption_events": [1, {"ts": 5}, {"used_before_ml": 876}]}}})
         tank = state["tank_states"][VAC]
         self.assertEqual((tank["automatic_sessions"], tank["refill_history"]), ([], []))
         self.assertEqual(tank["calibration_log_factors"], [0.2])
-        self.assertEqual(tank["consumption_events"], [{"ts": 5}])
+        self.assertEqual(tank["consumption_events"], [{"ts": 5}, {"used_before_ml": 876}])
 
 
 if __name__ == "__main__":
