@@ -34,7 +34,9 @@ class StoreSanitizeTests(unittest.TestCase):
                                         "calibration_history": good_history(), "calibration_log_factors": [0.25, 0.3],
                                         "automatic_sessions": [{"ts": 1_700_000_100_000, "water": 500.0}],
                                         "refill_history": [{"ts": 1_700_000_000_000, "source": "lid"}],
-                                        "session_start_ts": None, "last_dock_status": None}}}
+                                        "session_start_ts": None, "last_dock_status": None,
+                                        "estimator_residual_ts": {"sequential": None, "simultaneous": None},
+                                        "estimator_residuals": {"sequential": [], "simultaneous": []}}}}
         expected = copy.deepcopy(stored)
         with self.assertNoLogs(storage._LOGGER, logging.WARNING):
             self.assertEqual(storage._sanitize_loaded(stored), expected)

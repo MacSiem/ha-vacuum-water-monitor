@@ -403,7 +403,10 @@ def _sanitize_tank_state(state: dict[str, Any]) -> int:
     for key, value in list(state.items()):
         default = defaults.get(key)
         numeric_default = isinstance(default, (int, float)) and not isinstance(default, bool)
-        if numeric_default or key.endswith("_ts") or key == "used_ml":
+        # A "<name>_ts" key outside the defaults may hold a record (estimator_residual_ts is a dict);
+        # only a text, a bool or a non-finite number is a wrong timestamp there.
+        wrong_ts = key.endswith("_ts") and (isinstance(value, (str, bool)) or (isinstance(value, float) and not math.isfinite(value)))
+        if numeric_default or key == "used_ml" or wrong_ts:
             # None means "not set"; a number is kept as it is.
             if value is not None and not _is_number(value):
                 state[key] = default if key in defaults else None
