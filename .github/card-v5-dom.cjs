@@ -342,7 +342,10 @@ test('Settings → Notifications: events, HA notification and phones; read-only 
     await card._saveNotificationSettings(form,true);
     assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),{type:'ha_vacuum_water_monitor/set_notification_settings',notifications:{events:{warning:true,critical:false,empty:true,unknown:false},persistent:true,notify_services:['mobile_app_pixel']}});
     assert.equal(calls[1].type,'ha_vacuum_water_monitor/send_test_notification');
-    assert.ok(form.querySelector('[data-notify-status]').textContent.includes('mobile_app_pixel'));
+    assert.equal(form.querySelector('[data-notify-status]').textContent,lang==='pl'?'Zapisano powiadomienia. Wysłano test: pixel.':'Notifications saved. Test sent: pixel.');
+    // the message lives on the card, so the re-render after the save keeps it (VWM-PROD-1)
+    card.shadowRoot.innerHTML=`<div>${card._buildNotificationSettings(device)}</div>`;
+    assert.ok(card.shadowRoot.querySelector('[data-notify-status]').textContent.includes('pixel'));
    } else {
     assert.equal(form.querySelector('[data-notify-save]'),null);
     assert.ok([...form.querySelectorAll('input')].every(i=>i.disabled),'read-only for a household member');
