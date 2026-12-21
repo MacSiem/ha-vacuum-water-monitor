@@ -1,0 +1,48 @@
+{
+  "root": "/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-vacuum-water-monitor-v5.17.0",
+  "out": "/Volumes/Samsung_SSD/dev/repos/ha-vacuum-water-monitor-shots-20261221/docs/screenshots/marketing",
+  "dpr": 2,
+  "forbid": [
+    "Synthetic",
+    "synthetic",
+    "Demo",
+    "demo_",
+    "Test ",
+    "test_",
+    "Lorem",
+    "Could not",
+    "Unknown model"
+  ],
+  "shots": [
+    {
+      "file": "01-water-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=water&robot=0",
+      "width": 480,
+      "selector": "ha-vacuum-water-monitor",
+      "wait": 2500
+    },
+    {
+      "file": "02-history-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=history&robot=0",
+      "width": 480,
+      "selector": "ha-vacuum-water-monitor",
+      "wait": 3000,
+      "maxHeight": 1340
+    },
+    {
+      "file": "03-low-water-dark.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=dark&tab=water&robot=1",
+      "width": 480,
+      "selector": "ha-vacuum-water-monitor",
+      "wait": 2500
+    },
+    {
+      "file": "04-maintenance-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=maintenance&robot=0",
+      "width": 480,
+      "selector": "ha-vacuum-water-monitor",
+      "wait": 2500,
+      "maxHeight": 830
+    }
+  ]
+}

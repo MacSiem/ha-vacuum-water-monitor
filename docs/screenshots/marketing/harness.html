@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vacuum Water Monitor - marketing harness</title>
+<style>
+  html, body { margin: 0; padding: 24px; font-family: Roboto, "Helvetica Neue", Arial, sans-serif; }
+  body.light { background: #f4f5f7; color: #1f2328; }
+  body.light ha-vacuum-water-monitor { --card-background-color: #ffffff; --primary-background-color: #f4f5f7; --primary-text-color: #1f2328; --secondary-text-color: #5f6670; --divider-color: #e3e5e8; --secondary-background-color: #eef0f4; --ha-card-background: #ffffff; --primary-color: #03a9f4; }
+  body.dark { background: #111318; color: #e6e8ee; }
+  body.dark ha-vacuum-water-monitor { --card-background-color: #1c1e26; --primary-background-color: #111318; --primary-text-color: #e6e8ee; --secondary-text-color: #9aa1ad; --divider-color: #2c2f3a; --secondary-background-color: #262a34; --ha-card-background: #1c1e26; --primary-color: #03a9f4; }
+  ha-vacuum-water-monitor { display: block; }
+</style>
+</head>
+<body>
+<script>
+  // Marketing harness: an invented two-robot home, mocked Home Assistant API.
+  (function () {
+    const p = new URLSearchParams(location.search);
+    document.body.className = p.get('theme') === 'dark' ? 'dark' : 'light';
+    const robot = Number(p.get('robot') || 0);
+    try {
+      localStorage.setItem('ha-tools-vacuum-water-monitor-settings', JSON.stringify({ _activeTab: p.get('tab') || 'water', _activeDeviceIdx: robot }));
+      localStorage.setItem('ha-vacuum-water-monitor-support-dismissed', '1');
+      localStorage.setItem('ha-intro-dismissed-ha-vacuum-water-monitor', '1');
+    } catch (e) {}
+  })();
+</script>
+<ha-vacuum-water-monitor id="card"></ha-vacuum-water-monitor>
+<script>
+  // MDI icon paths copied from the Home Assistant frontend (Pictogrammers, Apache-2.0) and a minimal
+  // ha-card, so the card renders offline as it does in Home Assistant.
+  window.__vwmIcons = {};
+  customElements.define('ha-icon', class extends HTMLElement {
+    static get observedAttributes() { return ['icon']; }
+    connectedCallback() { this.draw(); }
+    attributeChangedCallback() { this.draw(); }
+    draw() {
+      const path = window.__vwmIcons[(this.getAttribute('icon') || '').replace('mdi:', '')];
+      this.style.cssText = 'display:inline-flex;vertical-align:middle;width:var(--mdc-icon-size,18px);height:var(--mdc-icon-size,18px);flex-shrink:0';
+      this.innerHTML = path ? '<svg viewBox="0 0 24 24" aria-hidden="true" style="width:100%;height:100%;fill:currentColor"><path d="' + path + '"></path></svg>' : '';
+    }
+  });
+  customElements.define('ha-card', class extends HTMLElement {
+    connectedCallback() {
+      this.style.background = 'var(--ha-card-background, var(--card-background-color))';
+      this.style.borderRadius = 'var(--ha-card-border-radius, 12px)';
+      this.style.border = '1px solid var(--ha-card-border-color, var(--divider-color))';
+      this.style.color = 'var(--primary-text-color)';
+    }
+  });
+</script>
+<script src="../../../ha-vacuum-water-monitor.js"></script>
+<script>
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const tab = params.get('tab') || 'water';
+  const width = Number(params.get('width') || 480);
+  const card = document.getElementById('card');
+  card.style.width = width + 'px';
+
+  const catalog = await (await fetch('catalog.json')).json();
+  window.__vwmIcons = await (await fetch('icons.json')).json();
+  const DOMAIN = 'ha_vacuum_water_monitor';
+  const H = 3600000, D = 86400000;
+  const now = Date.now();
+  const iso = (ts) => new Date(ts).toISOString();
+  // Local time of day for "days ago" (cleanings run around 10:15 and 14:40).
+  const at = (daysAgo, hour, minute) => {
+    const d = new Date(now - daysAgo * D);
+    d.setHours(hour, minute, 0, 0);
+    return d.getTime();
+  };
+
+  // ---- Robot 1: Dreame L20 Ultra (ground floor), 4.5 L clean-water tank -----
+  const R1 = 'vacuum.dreame_l20_ultra';
+  const R2 = 'vacuum.roborock_s8_maxv_ultra';
+  const CAP1 = 4500, CAP2 = 4000;
+  const context = { mop_mode: 'standard', route: 'standard', suction: 'standard' };
+  // Daily mopping of the ground floor; a few days skipped. Refills 26, 19, 12 and 5 days ago.
+  const waterSeq = [548, 512, 571, 536, 559, 523, 544, 566, 518, 552, 537, 561, 529, 547, 558, 531, 540, 563, 526, 549, 534, 557, 520, 545];
+  const areaSeq = [54.2, 52.8, 55.6, 53.9, 56.1, 52.5, 54.7, 55.9, 53.1, 54.4, 53.6, 56.3, 52.9, 54.8, 55.4, 53.3, 54.0, 56.0, 52.7, 54.6, 53.8, 55.7, 52.6, 54.3];
+  const skipped = new Set([23, 16, 9, 3]);
+  const refillDays = [26, 19, 12, 5];
+  const points = [], sessions = [], refills = [];
+  let level = 3000; // ml before the window starts
+  let k = 0;
+  points.push({ ts: now - 30 * D + 60000, ml: level });
+  for (let day = 29; day >= 0; day--) {
+    if (refillDays.includes(day)) {
+      const ts = at(day, 9, 5);
+      level = CAP1;
+      refills.push({ ts, source: 'card', full_confirmed: true });
+      points.push({ ts, ml: level });
+    }
+    if (skipped.has(day) || day === 0 && new Date().getHours() < 11) continue;
+    const start = at(day, 10, 15 + (k % 4) * 5);
+    const water = waterSeq[k % waterSeq.length];
+    const area = areaSeq[k % areaSeq.length];
+    const duration = Math.round(area * 0.92);
+    level = Math.max(0, level - water);
+    const end = start + duration * 60000;
+    points.push({ ts: end, ml: level });
+    sessions.push({ ts: end, area, water, duration, type: 'automatic', accounting_valid: true, exposure_complete: true, context, segments: 1, method: 'area' });
+    k++;
+  }
+  const used1 = CAP1 - level;
+  const lastRefill1 = refills[refills.length - 1];
+
+  // ---- Robot 2: Roborock S8 MaxV Ultra (upstairs), 4.0 L tank, nearly empty ----
+  const sessions2 = [];
+  const water2 = [300, 286, 322, 293, 309, 277, 304, 315, 289, 306, 299];
+  for (let i = 0; i < 11; i++) {
+    const end = at(11 - i, 14, 40 + (i % 3) * 6) + 31 * 60000;
+    sessions2.push({ ts: end, area: 31 + (i % 4) * 0.7, water: water2[i], duration: 31 + (i % 3), type: 'automatic', accounting_valid: true, exposure_complete: true, context, segments: 1, method: 'area' });
+  }
+  const used2 = water2.reduce((a, b) => a + b, 0); // 3300 ml of 4000 since the refill 12 days ago
+
+  const calibration1 = [
+    { ts: at(5, 9, 0), error_percent: -3.8, accepted: true },
+    { ts: at(12, 9, 0), error_percent: 5.1, accepted: true },
+    { ts: at(19, 9, 0), error_percent: -2.4, accepted: true },
+    { ts: at(26, 9, 0), error_percent: 14.6, accepted: false, reason: 'calibration_sample_partial_refill_possible' },
+    { ts: at(33, 9, 0), error_percent: 6.9, accepted: true },
+  ];
+
+  const tankStates = {
+    [R1]: {
+      initialized: true, used_ml: used1, last_reset_ts: lastRefill1.ts, last_reset_iso: iso(lastRefill1.ts),
+      last_reset_source: 'card', cycle_full_confirmed: true,
+      last_status: 'docked', last_area: sessions[sessions.length - 1].area, last_tick_ts: now - 5 * 60000,
+      last_accounting_source: 'area', last_accounting_rate_ml: 10, last_accounting_evidence: 'labeled_estimate',
+      calibration_factor: 1.04, calibration_samples: 4, calibration_history: calibration1,
+      refill_history: [...refills].reverse(), automatic_sessions: sessions.slice(-8),
+      water_empty_active: false,
+    },
+    [R2]: {
+      initialized: true, used_ml: used2, last_reset_ts: at(12, 8, 30), last_reset_iso: iso(at(12, 8, 30)),
+      last_reset_source: 'card', cycle_full_confirmed: true,
+      last_status: 'docked', last_area: 32.4, last_tick_ts: now - 5 * 60000,
+      last_accounting_source: 'area', last_accounting_rate_ml: 9, last_accounting_evidence: 'labeled_estimate',
+      calibration_factor: 0.97, calibration_samples: 3,
+      calibration_history: [
+        { ts: at(12, 8, 30), error_percent: -4.2, accepted: true },
+        { ts: at(25, 8, 30), error_percent: 3.7, accepted: true },
+        { ts: at(39, 8, 30), error_percent: -6.1, accepted: true },
+      ],
+      refill_history: [{ ts: at(12, 8, 30), source: 'card', full_confirmed: true }],
+      automatic_sessions: sessions2, water_empty_active: false,
+    },
+  };
+
+  const descriptor = (entity, name, key, extra) => {
+    const prof = catalog.profiles[key] || {};
+    return { entity_id: entity, name, state: 'docked', battery: 100, ...(prof.profile_descriptor || {}), profile_key: key, ...extra };
+  };
+  const vacuums = [
+    descriptor(R1, 'Downstairs', 'dreame_l20_ultra', {
+      battery: 96,
+      main_brush_sensor: 'sensor.downstairs_main_brush_left', side_brush_sensor: 'sensor.downstairs_side_brush_left',
+      filter_time_sensor: 'sensor.downstairs_filter_left', sensor_dirty_sensor: 'sensor.downstairs_sensor_dirty_left',
+      dock_strainer_sensor: 'sensor.downstairs_dock_strainer_left',
+      signals: { dock_clean_water_sensor: 'binary_sensor.downstairs_clean_water_tank', dock_dirty_water_sensor: 'binary_sensor.downstairs_dirty_water_tank', mop_attached_sensor: 'binary_sensor.downstairs_mop_pad' },
+    }),
+    descriptor(R2, 'Upstairs', 'roborock_s8_maxv_ultra', {
+      battery: 94,
+      main_brush_sensor: 'sensor.upstairs_main_brush_left', side_brush_sensor: 'sensor.upstairs_side_brush_left',
+      filter_time_sensor: 'sensor.upstairs_filter_left', sensor_dirty_sensor: 'sensor.upstairs_sensor_dirty_left',
+      signals: { dock_clean_water_sensor: 'binary_sensor.upstairs_clean_water_tank', dock_dirty_water_sensor: 'binary_sensor.upstairs_dirty_water_tank', mop_attached_sensor: 'binary_sensor.upstairs_mop_pad' },
+    }),
+  ];
+
+  const health = {
+    robots: [
+      { vacuum_entity: R1, name: 'Downstairs', model: 'Dreame L20 Ultra', manufacturer: 'Dreame', status: 'ok', checks: [],
+        capacity_ml: CAP1, capacity_source: 'model', model_capacity_ml: CAP1, uncertainty_percent: 12,
+        calibration_samples: 4, can_calibrate: true, typical_error_percent: 4.3, refill_method: 'manual',
+        supply: { basis_runs: 9, cleanings_left: 3, days_left: 4, water_per_cleaning_ml: 543, reason: 'ok', context_changed: false },
+        last_tank: { ts: calibration1[0].ts, error_percent: -3.8, accepted: true },
+        initialized: true, tracks_water: true, manual_empty_button: true, tank_empty: false,
+        uncertainty_source: 'refills', uncertainty_refills: 4, uncertainty_last_ts: lastRefill1.ts, uncertainty_mode: 'simultaneous' },
+      { vacuum_entity: R2, name: 'Upstairs', model: 'Roborock S8 MaxV Ultra', manufacturer: 'Roborock', status: 'ok', checks: [],
+        capacity_ml: CAP2, capacity_source: 'model', model_capacity_ml: CAP2, uncertainty_percent: 10,
+        calibration_samples: 3, can_calibrate: true, typical_error_percent: 4.7, refill_method: 'manual',
+        supply: { basis_runs: 11, cleanings_left: 2, days_left: 2.2, water_per_cleaning_ml: 300, reason: 'ok', context_changed: false },
+        last_tank: { ts: at(12, 8, 30), error_percent: -4.2, accepted: true },
+        initialized: true, tracks_water: true, manual_empty_button: true, tank_empty: false,
+        uncertainty_source: 'refills', uncertainty_refills: 3, uncertainty_last_ts: at(12, 8, 30), uncertainty_mode: 'simultaneous' },
+    ],
+  };
+
+  const settings = {
+    warning_threshold: 20, critical_threshold: 10,
+    configured_devices: [], user_devices: [], refill_config: {}, custom_calibration: {}, sessions: {},
+    sharing_intro_choice: 'not_now',
+    intro_dismissed: { 'ha-vacuum-water-monitor': true },
+    maintenance_items: [
+      { name: 'Wash mop pads', icon: 'mdi:shower-head', intervalDays: 7, lastDone: now - 5 * D },
+      { name: 'Descale clean-water tank', icon: 'mdi:water-check', intervalDays: 30, lastDone: now - 33 * D },
+      { name: 'Rinse dirty-water tank', icon: 'mdi:pail-outline', intervalDays: 14, lastDone: now - 4 * D },
+      { name: 'Clean wheels and cliff sensors', icon: 'mdi:brush', intervalDays: 21, lastDone: now - 9 * D },
+    ],
+  };
+
+  const states = {};
+  const put = (entity_id, state, attributes = {}, changedAgo = 2 * H) => {
+    states[entity_id] = { entity_id, state: String(state), attributes, last_changed: iso(now - changedAgo), last_updated: iso(now - changedAgo) };
+  };
+  put(R1, 'docked', { friendly_name: 'Downstairs', battery_level: 96, status: 'Charging' }, 3 * H);
+  put(R2, 'docked', { friendly_name: 'Upstairs', battery_level: 94, status: 'Charging' }, 1.5 * H);
+  put('sensor.downstairs_main_brush_left', 212, { friendly_name: 'Downstairs Main brush left', unit_of_measurement: 'h' });
+  put('sensor.downstairs_side_brush_left', 74, { friendly_name: 'Downstairs Side brush left', unit_of_measurement: 'h' });
+  put('sensor.downstairs_filter_left', 96, { friendly_name: 'Downstairs Filter left', unit_of_measurement: 'h' });
+  put('sensor.downstairs_sensor_dirty_left', 5, { friendly_name: 'Downstairs Sensors dirty', unit_of_measurement: 'h' });
+  put('sensor.downstairs_dock_strainer_left', 41, { friendly_name: 'Downstairs Dock strainer left', unit_of_measurement: 'h' });
+  put('sensor.upstairs_main_brush_left', 188, { friendly_name: 'Upstairs Main brush left', unit_of_measurement: 'h' });
+  put('sensor.upstairs_side_brush_left', 131, { friendly_name: 'Upstairs Side brush left', unit_of_measurement: 'h' });
+  put('sensor.upstairs_filter_left', 22, { friendly_name: 'Upstairs Filter left', unit_of_measurement: 'h' });
+  put('sensor.upstairs_sensor_dirty_left', 17, { friendly_name: 'Upstairs Sensors dirty', unit_of_measurement: 'h' });
+  for (const [prefix] of [['downstairs'], ['upstairs']]) {
+    put(`binary_sensor.${prefix}_clean_water_tank`, 'off', { friendly_name: `${prefix === 'downstairs' ? 'Downstairs' : 'Upstairs'} Clean water tank`, device_class: 'problem' });
+    put(`binary_sensor.${prefix}_dirty_water_tank`, 'off', { friendly_name: `${prefix === 'downstairs' ? 'Downstairs' : 'Upstairs'} Dirty water tank`, device_class: 'problem' });
+    put(`binary_sensor.${prefix}_mop_pad`, 'on', { friendly_name: `${prefix === 'downstairs' ? 'Downstairs' : 'Upstairs'} Mop pad` });
+  }
+  const pct = (ml, cap) => Math.round((cap - ml) / cap * 1000) / 10;
+  put('sensor.downstairs_water_remaining', pct(used1, CAP1), { friendly_name: 'Downstairs Water remaining', unit_of_measurement: '%', vacuum_entity: R1, remaining_ml: CAP1 - used1 });
+  put('sensor.upstairs_water_remaining', pct(used2, CAP2), { friendly_name: 'Upstairs Water remaining', unit_of_measurement: '%', vacuum_entity: R2, remaining_ml: CAP2 - used2 });
+
+  const history = {
+    'sensor.downstairs_water_remaining': points.map((pt) => ({ s: String(Math.round(pt.ml / CAP1 * 1000) / 10), lc: pt.ts / 1000 })),
+    'sensor.upstairs_water_remaining': [{ s: '100', lc: at(12, 8, 30) / 1000 }, ...sessions2.map((s, i) => ({ s: String(pct(water2.slice(0, i + 1).reduce((a, b) => a + b, 0), CAP2)), lc: s.ts / 1000 }))],
+  };
+
+  const unknown = () => Promise.reject(Object.assign(new Error('Unknown command.'), { code: 'unknown_command' }));
+  const hass = {
+    language: 'en',
+    locale: { language: 'en', number_format: 'language', time_format: 'language', date_format: 'language' },
+    config: { components: [DOMAIN, 'vacuum', 'history', 'recorder'], time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, unit_system: { length: 'm' } },
+    themes: { darkMode: theme === 'dark', theme: 'default' },
+    selectedTheme: null,
+    user: { id: 'owner', name: 'Alex', is_admin: true, is_owner: true },
+    states,
+    entities: {}, devices: {}, areas: {},
+    services: { vacuum: {}, ha_vacuum_water_monitor: { mark_refilled: {} } },
+    formatEntityState: (st) => st.state === 'docked' ? 'Docked' : st.state,
+    connection: {
+      subscribeMessage: () => Promise.resolve(() => {}),
+      subscribeEvents: () => Promise.resolve(() => {}),
+    },
+    callWS: async (msg) => {
+      const type = String((msg && msg.type) || '');
+      switch (type) {
+        case `${DOMAIN}/get_state`: return { settings, tank_states: tankStates, vacuum_aliases: {}, registry_identity_conflicts: [], ambiguous_vacuum_ids: [] };
+        case `${DOMAIN}/list_vacuums`: return { vacuums, balance_links: {} };
+        case `${DOMAIN}/get_feature_access`: return unknown();
+        case `${DOMAIN}/profile_catalog`: return catalog;
+        case `${DOMAIN}/health`: return health;
+        case 'history/history_during_period': {
+          const out = {};
+          for (const id of msg.entity_ids || []) out[id] = history[id] || [];
+          return out;
+        }
+        case 'persistent_notification/get': return [];
+        case `${DOMAIN}/set_settings`: Object.assign(settings, msg.patch || {}); return { settings };
+        default: return {};
+      }
+    },
+    callService: async () => ({}),
+    callApi: async () => ({}),
+  };
+
+  card.setConfig({ type: 'custom:ha-vacuum-water-monitor', default_tab: tab, show_help: false, show_support: false });
+  card.hass = hass;
+  setTimeout(() => { card.hass = { ...hass }; }, 500);
+  setTimeout(() => { document.title = 'VWM-READY'; }, 1500);
+})();
+</script>
+</body>
+</html>
