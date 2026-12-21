@@ -2,6 +2,16 @@
 
 ![Vacuum Water Monitor — water tank level card](banner.png)
 
+
+<!-- marketing-gallery -->
+<p align="center">
+  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Water left, at a glance" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-02.jpg"><img src="docs/screenshots/marketing/showcase-02-800.jpg" alt="Water use over time" width="400"></a><br>
+  <a href="docs/screenshots/marketing/showcase-03.jpg"><img src="docs/screenshots/marketing/showcase-03-800.jpg" alt="Refill before it runs dry" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-04.jpg"><img src="docs/screenshots/marketing/showcase-04-800.jpg" alt="Maintenance on schedule" width="400"></a>
+</p>
+<!-- /marketing-gallery -->
+
 Track how much water is left in your robot vacuum's mop water tank — and get refill
 reminders — without any extra hardware. The integration estimates water usage from what
 your vacuum already reports to Home Assistant (machine states, cleaned area, duration,
