@@ -12,7 +12,8 @@ from homeassistant.core import HomeAssistant
 from .const import DATA_STORAGE, DOMAIN, EVENT_HEAVY_TANK_FIELDS, VERSION
 
 # Names people gave their robots, rooms and helpers are not needed to debug accounting.
-TO_REDACT = {"name", "device_name", "label", "friendly_name", "name_by_user", "target_name", "title"}
+TO_REDACT = {"name", "device_name", "label", "friendly_name", "name_by_user", "target_name", "title",
+             "notify_services"}  # phone names
 _HISTORY_KEEP = {"automatic_sessions": 10, "refill_history": 10, "calibration_history": 12}
 
 

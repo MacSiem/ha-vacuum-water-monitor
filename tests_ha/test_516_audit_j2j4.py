@@ -262,9 +262,8 @@ async def test_j4_reinstalling_the_robot_integration_keeps_history_and_calibrati
     for e in list(reg.entities.values()):
         if e.config_entry_id == upstream.entry_id:
             reg.async_remove(e.entity_id)
-    for d in list(dr.async_get(hass).devices.values()):
-        if upstream.entry_id in d.config_entries:
-            dr.async_get(hass).async_remove_device(d.id)
+    for d in dr.async_entries_for_config_entry(dr.async_get(hass), upstream.entry_id):
+        dr.async_get(hass).async_remove_device(d.id)
     await hass.config_entries.async_remove(upstream.entry_id)
     hass.states.async_remove(VAC)
     await _step(hass, freezer, 61)
