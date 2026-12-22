@@ -106,7 +106,7 @@ class DirtyTankCardTests(unittest.TestCase):
         for tab in (None, "settings"):
             out = show(tab=tab)
             self.assertIsNone(out["block"])
-            self.assertNotRegex(out["html"], r"(?i)data-dirty|dirty-water|dirty_")
+            self.assertNotRegex(out["html"], r'data-dirty|vwm-dirty|dirty-emptied|dirty_tank|Dirty-water tank(?: \(optional\)|<)|Dirty water:')
 
     def test_a_dirty_sensor_already_in_dock_status_is_not_repeated(self):
         robot = tank(source="robot", status="ok", percent=None, used_ml=None, can_mark_emptied=False)
@@ -151,8 +151,8 @@ class DirtyTankCardTests(unittest.TestCase):
         self.assertEqual(json.dumps(out["calls"]).count('"dirty_capacity_ml": 2500'), 1)
 
     def test_small_views_name_a_full_dirty_tank_only(self):
-        self.assertIn("Dirty water · full", show(variant="tile", tank=tank(status="full", percent=100))["html"])
-        self.assertNotIn("Dirty water ·", show(variant="tile", tank=tank())["html"])
+        self.assertIn("Dirty water: full", show(variant="tile", tank=tank(status="full", percent=100))["html"])
+        self.assertNotIn("Dirty water:", show(variant="tile", tank=tank())["html"])
 
 
 class PhoneNameTests(unittest.TestCase):

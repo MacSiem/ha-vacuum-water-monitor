@@ -2389,7 +2389,7 @@ const VWM_SETUP_TEXT = {
       awaiting: 'Empty the tank and press Emptied. The estimate starts from that moment.',
       usageUnknown: 'The water used since the last emptying could not be counted. Look into the tank.',
       emptied: 'Emptied', marked: 'Saved; counting starts from an empty dirty-water tank.',
-      shortFull: 'Dirty water · full', shortNear: 'Dirty water · almost full', shortCheck: 'Dirty water · check',
+      shortFull: 'Dirty water: full', shortNear: 'Dirty water: almost full', shortCheck: 'Dirty water: check',
       needSize: 'The size of the dirty-water tank is missing. Enter it in Settings → Model and capacity.',
       robotReports: 'This robot reports its dirty-water tank itself; there is nothing to confirm.',
       sizeTitle: 'Dirty-water tank (optional)', sizeField: 'Dirty-water tank size',
@@ -2469,7 +2469,7 @@ const VWM_SETUP_TEXT = {
       awaiting: 'Opróżnij zbiornik i naciśnij Opróżniony. Szacunek zaczyna się od tej chwili.',
       usageUnknown: 'Nie dało się policzyć wody zużytej od ostatniego opróżnienia. Zajrzyj do zbiornika.',
       emptied: 'Opróżniony', marked: 'Zapisano; liczenie zaczyna się od pustego zbiornika brudnej wody.',
-      shortFull: 'Brudna woda · pełny', shortNear: 'Brudna woda · prawie pełny', shortCheck: 'Brudna woda · sprawdź',
+      shortFull: 'Brudna woda: pełno', shortNear: 'Brudna woda: prawie pełno', shortCheck: 'Brudna woda: sprawdź',
       needSize: 'Brakuje pojemności zbiornika brudnej wody. Wpisz ją w Ustawienia → Model i pojemność.',
       robotReports: 'Ten robot sam zgłasza stan zbiornika brudnej wody; nie trzeba nic potwierdzać.',
       sizeTitle: 'Zbiornik brudnej wody (opcjonalnie)', sizeField: 'Pojemność zbiornika brudnej wody',
@@ -2549,7 +2549,7 @@ const VWM_SETUP_TEXT = {
       awaiting: 'Svuota il serbatoio e premi Svuotato. La stima parte da quel momento.',
       usageUnknown: "Non è stato possibile contare l'acqua usata dall'ultimo svuotamento. Controlla il serbatoio.",
       emptied: 'Svuotato', marked: "Salvato; il conteggio riparte dal serbatoio dell'acqua sporca vuoto.",
-      shortFull: 'Acqua sporca · pieno', shortNear: 'Acqua sporca · quasi pieno', shortCheck: 'Acqua sporca · controlla',
+      shortFull: 'Acqua sporca: pieno', shortNear: 'Acqua sporca: quasi pieno', shortCheck: 'Acqua sporca: controlla',
       needSize: "Manca la capacità del serbatoio dell'acqua sporca. Inseriscila in Impostazioni → Modello e capacità.",
       robotReports: "Questo robot segnala da solo lo stato del serbatoio dell'acqua sporca; non c'è nulla da confermare.",
       sizeTitle: "Serbatoio dell'acqua sporca (facoltativo)", sizeField: "Capacità del serbatoio dell'acqua sporca",
@@ -5784,7 +5784,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ? (this._lang === 'pl' ? 'Mało wody · stacja' : this._lang === 'it' ? 'Poca acqua · base' : 'Low water · station')
       : data.cleanTankAdvisory === 'missing'
         ? (this._lang === 'pl' ? 'Brak zbiornika · stacja' : this._lang === 'it' ? 'Serbatoio assente · base' : 'Tank missing · station') : '')
-      || (data.vacUnavailable && !data.waterEmpty ? robotUnavailableText : '') || this._dirtyTankShort(device);
+      || (data.vacUnavailable && !data.waterEmpty ? robotUnavailableText : '');
+    // The dirty-water tank never hides a clean-water warning in the small views.
+    const dirtyShort = shortTankAdvisory || data.waterEmpty || data.waterLow || data.waterShortage ? '' : this._dirtyTankShort(device);
 
     const configMissingBanner = data.configMissing
       ? `<div style="padding:12px 16px;background:rgba(245,158,11,0.08);border:1.5px solid #f59e0b;border-radius:8px;margin-bottom:12px;">
@@ -5839,7 +5841,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const settings=this._serverState?.settings||{};
       const authoredPercent=this._authoredConfigKeys?.has('warning_threshold')||this._authoredConfigKeys?.has('critical_threshold') ||
         (settings.warning_threshold != null && Number(settings.warning_threshold)!==20) || (settings.critical_threshold != null && Number(settings.critical_threshold)!==10);
-      const warning = data.waterEmpty ? status.label : shortTankAdvisory || (data.waterLow || data.waterShortage ? status.label
+      const warning = data.waterEmpty ? status.label : shortTankAdvisory || dirtyShort || (data.waterLow || data.waterShortage ? status.label
         : authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10) ? this._waterText('Critical')
         : authoredPercent && percent!==null && warnPercent<=Number(cfg.warning_threshold||20) ? this._waterText('Low')
         : !authoredPercent && forecast && Number.isFinite(runs) && runs < 1 ? (this._lang==='pl'?'Krytycznie mało wody':this._lang==='it' ? 'Acqua quasi finita' : 'Water critically low')
@@ -5850,8 +5852,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):this._lang==='it' ? 'Acqua del robot' : 'Robot water');
       const shortValue = data.remainingL == null ? unknown : `${_vwmLitres(data.remainingL, this._litreLocale())} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
       if (tile) return `<div class="tab-content vwm-compact vwm-tile"><button type="button" class="vwm-tile-surface" id="vwm-expand" data-r6-open>
-        <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null ? shortTankAdvisory || unknown : shortValue))}"><strong>${_esc(displayTitle)}</strong>
-        <span class="vwm-tile-long">${_esc(data.remainingL == null ? shortTankAdvisory || unknown : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
+        <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null ? shortTankAdvisory || unknown : shortValue) + (dirtyShort ? ' · ' + dirtyShort : ''))}"><strong>${_esc(displayTitle)}</strong>
+        <span class="vwm-tile-long">${_esc(data.remainingL == null ? shortTankAdvisory || unknown : dirtyShort ? shortValue.split(' · ')[0] + ' · ' + dirtyShort : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
         <span class="vwm-tile-short">${_esc(shortTankAdvisory || (data.remainingL == null && !data.waterEmpty ? (this._lang === 'pl' ? 'Nieznany' : this._lang === 'it' ? 'Sconosciuto' : 'Unknown') : shortValue))}</span></span></button>
         <div class="vwm-tile-action">${compactRefill}</div></div>`;
       const name=device.name || device.device_name || device.vacuum_entity || '';
@@ -8565,6 +8567,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
 .card .refill-confirm p { margin:6px 0 10px; }
 .card .vwm-dirty { overflow-wrap:break-word; }
+.card .vwm-dirty:is(.alert,.warn) { padding:12px; border-radius:12px; }
 .card .vwm-dirty.alert { border:1px solid var(--error-color,#b91c1c); }
 .card .vwm-dirty.warn { border:1px solid var(--warning-color,#b45309); }
 .card .vwm-dirty-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; }
