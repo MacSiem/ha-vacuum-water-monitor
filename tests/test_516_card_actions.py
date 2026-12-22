@@ -275,5 +275,6 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
         self.assertNotIn("vacuum_entity", resolver)
         # The catalog stays out of the card (5.16.0: 954 KB -> 518 KB); 5.17.0 adds
         # the band-source line and its Diagnostics row, and the scenario-matrix fixes
-        # (robust card, offline robot) another 2 KB.
-        self.assertLess(CARD.stat().st_size, 570_000)
+        # (robust card, offline robot) another 2 KB. 5.18.0 adds the shared card layout
+        # module (58 KB), the Italian texts (about 100 KB) and the dirty-water tank.
+        self.assertLess(CARD.stat().st_size, 750_000)

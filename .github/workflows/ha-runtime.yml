@@ -35,7 +35,7 @@ jobs:
           python-version: '3.13'
       - name: Install Home Assistant test harness
         run: |
-          pip install "${{ matrix.harness }}" ${{ matrix.extra && format('"{0}"', matrix.extra) || '' }}
+          pip install "${{ matrix.harness }}" "habluetooth<10" ${{ matrix.extra && format('"{0}"', matrix.extra) || '' }}
           pip install "$(python -c 'import json, os, homeassistant; m = json.load(open(os.path.join(os.path.dirname(homeassistant.__file__), "components/frontend/manifest.json"))); print(next(r for r in m["requirements"] if r.startswith("home-assistant-frontend")))')"
       - name: Integration inside a real Home Assistant core
         run: python -m pytest tests_ha -o asyncio_mode=auto -p no:cacheprovider

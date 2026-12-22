@@ -26,7 +26,8 @@ def px(rule, prop):
 
 class NarrowTileTests(unittest.TestCase):
     def setUp(self):
-        self.css = CARD.read_text(encoding="utf-8")
+        # The bundled shared layout module has container rules of its own (5.18.0).
+        self.css = CARD.read_text(encoding="utf-8").split("// HA_CARD_LAYOUT_END", 1)[1]
         start = self.css.index(NARROW)
         self.narrow = self.css[start:self.css.index("}}", start) + 2]
 
@@ -106,7 +107,7 @@ class TileUndoTests(unittest.TestCase):
     def test_only_undo_is_shown_during_the_countdown(self):
         css = CARD.read_text(encoding="utf-8")
         self.assertIn(".card .vwm-tile-action .vwm-actions.has-undo .vwm-act:not(.vwm-undo){display:none}", css)
-        for lang, word in (("pl", "Cofnij"), ("en", "Undo"), ("it", "Undo")):
+        for lang, word in (("pl", "Cofnij"), ("en", "Undo"), ("it", "Annulla")):
             with self.subTest(lang=lang):
                 out = undo_state(lang)
                 self.assertNotIn("has-undo", out["before"]["cls"])

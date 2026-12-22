@@ -322,6 +322,7 @@ test('Settings → Notifications: events, HA notification and phones; read-only 
    const {dom,card,device}=fixture(lang);
    const calls=[];
    card._hass.services={notify:{mobile_app_pixel:{},mobile_app_ipad:{},persistent_notification:{}}};
+   card._hass.user={...card._hass.user,is_admin:true}; // 5.18.0: phone names are for administrators
    card._hass.callWS=async msg=>{calls.push(msg);return msg.type.endsWith('/send_test_notification')?{delivered:['notify.mobile_app_pixel']}:{notifications:msg.notifications};};
    card._serverState={settings:{notifications:{events:{warning:true,critical:true,empty:true,unknown:false},persistent:true,notify_services:[]}},tank_states:{}};
    card._featureAccess={resources:{'vacuum.demo':{settings:{visible:true,read:true,execute:settings}}}};

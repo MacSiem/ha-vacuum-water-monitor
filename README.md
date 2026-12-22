@@ -29,7 +29,7 @@ the water runs low (warning threshold, on the cautious level), again when it is 
 (critical threshold) and when the tank is empty. Each comes once per tank and is removed after
 a refill; a restart or a briefly unavailable robot never repeats it. Notifications, Repairs,
 setup and entity names follow Home Assistant's language in English, Polish and Italian (other
-languages read English); the card is in English and Polish.
+languages read English); so does the card.
 
 To get it on your phone: card → **Settings → Notifications** → tick your phone (any phone with
 the Home Assistant app, `notify.mobile_app_…`) → **Save notifications**. **Send a test** checks it.
@@ -40,6 +40,31 @@ remains for your own actions.
 **PL:** Powiadomienia działają od razu po instalacji (powiadomienie w Home Assistant: niski
 poziom, bardzo niski, pusty zbiornik — raz na zbiornik). Telefon: karta → **Ustawienia →
 Powiadomienia** → zaznacz telefon → **Zapisz powiadomienia**; **Wyślij test** sprawdza.
+
+## Dirty-water tank
+
+Some docks have a second tank that collects the dirty water after mopping. Nothing changes for
+robots without one.
+
+- **The robot reports it** (Roborock, and Dreame, Xiaomi or Valetudo when their integration has
+  such a sensor): the card shows what the robot says, for example "Full: empty it". Nothing is
+  estimated.
+- **The robot does not report it** (for example Ecovacs, which only sends an error once the tank is
+  already full): the card shows an **estimate**, always marked as one. It adds up the clean water
+  used since you last pressed **Emptied**. Some water dries on the floor, so there is usually
+  less in the tank than shown.
+
+How to use the estimate: empty the tank, press **Emptied** on the card (you can undo it for
+30 seconds), on the robot's device page, or with the
+`ha_vacuum_water_monitor.mark_dirty_tank_emptied` action. If the model database does not know the
+tank's size, enter it in **Settings → Model and capacity → Dirty-water tank**; until then nothing is
+estimated. You get one notification when the tank is almost full and one when it is full; both can
+be switched off in **Settings → Notifications**. For your own automations use the *Dirty-water tank*
+sensor (`ok`, `nearly_full`, `full`, `full_or_missing`, `missing`).
+
+**PL:** Jeśli robot sam zgłasza pełny zbiornik brudnej wody, karta pokazuje to wprost. Jeśli nie,
+pokazuje szacunek z wody zużytej od ostatniego naciśnięcia **Opróżniony** (karta, strona urządzenia
+albo akcja). Pojemność z bazy modeli lub wpisana w **Ustawienia → Model i pojemność**.
 
 ## Installation
 
@@ -421,7 +446,7 @@ show_support: false
 
 ## Screenshots
 
-Version **5.17.0** with synthetic device data in Home Assistant (a simulated robot; no real home data). The remaining water is a range in litres computed from your own refills, with what it rests on ("Range from 3 refills to full"). Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
+Version **5.18.0**; the pictures were taken in 5.17 with synthetic device data in Home Assistant (a simulated robot; no real home data). The remaining water is a range in litres computed from your own refills, with what it rests on ("Range from 3 refills to full"). Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
 
 | Light | Dark |
 |---|---|
@@ -485,6 +510,7 @@ Each tracked robot has these sensors:
 | Last refill | timestamp | diagnostic | When the tank was last refilled |
 | Next maintenance due | `d` | diagnostic | Days until the next custom maintenance item |
 | Cleanings left | count | normal | Estimated cleanings from the remaining water; `days_left` is an attribute |
+| Dirty-water tank | state | normal | Only for robots with such a tank: `ok`, `nearly_full`, `full`, `full_or_missing` or `missing`. The `source` attribute says `robot` (reported) or `estimate` |
 
 Use them like any other sensor — dashboards, template sensors, and automations.
 
@@ -500,6 +526,7 @@ The card's "from 3 refills" text is built from these two values.
 | Service/action | Target | Effect and permission |
 |---|---|---|
 | `ha_vacuum_water_monitor.mark_refilled` | One or more `vacuum.*` entities | Confirms a full tracked reservoir; resolves a linked copy to its balance owner. Requires VWM water execute access and native HA control permission for both references. Calls without a user context work only while no explicit VWM access rules exist. |
+| `ha_vacuum_water_monitor.mark_dirty_tank_emptied` | One or more `vacuum.*` entities | Confirms that the dock's dirty-water tank was emptied; its estimate starts again from zero. Same permissions as `mark_refilled`. Nothing is sent to the robot. |
 
 Other configuration, history, measurements and dashboard-backup operations are exposed
 through the card and its authenticated WebSocket API, not extra HA services.
@@ -516,6 +543,7 @@ Settings entities on each robot's device:
 | Refill from dock automatically | switch (config) | Only for docks that report their clean tank empty and refilled |
 | Refilled | button | Confirms a full tracked tank; duplicate healthy refills within 10 minutes are suppressed. An incomplete balance can be rebaselined after a real full refill. |
 | The tank is empty now | button | Only for robots without their own empty-tank signal. Confirms the tracked reservoir is empty; the card shows the same button at the top of its water view, with Undo for 30 seconds. Learning still requires a qualified complete cycle. |
+| Dirty-water tank emptied | button | Only for robots whose dirty-water tank is estimated. Starts its estimate again from zero. |
 
 **Diagnostics:** Settings → Devices & services → Vacuum Water Monitor → ⋮ → *Download
 diagnostics* gives a local file with health, detected signals and recent history. User-assigned
@@ -877,8 +905,10 @@ On a new install (5.16 or later) with no explicit VWM rules, household members (
   configurations, the creating HA user ID, dashboard path and timestamp. The sidebar's
   **Dashboard backups** shows only the active administrator's records. They can contain
   household entity IDs and card configuration: do not share them as sanitized measurements.
-  These records persist across restarts; this version has no automatic retention limit
-  or backup-delete control.
+  These records persist across restarts. The newest backup of every dashboard is always
+  kept, plus the ten newest others; older ones are removed when a new one is saved.
+- Names of phones (`notify.mobile_app_…`) are shown to administrators only. Other people in the
+  household see how many phones are chosen, not which ones.
 - Tank state is stored locally by Home Assistant in its normal storage area and is included
   in Home Assistant backups.
 

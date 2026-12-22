@@ -80,7 +80,7 @@ class CardRobustTests(unittest.TestCase):
 
     def test_tile_has_a_short_unknown_text_and_a_title(self):
         js = (ROOT / "ha-vacuum-water-monitor.js").read_text()
-        self.assertIn("'Nieznany' : 'Unknown'", js)
+        self.assertIn("'Nieznany' : this._lang === 'it' ? 'Sconosciuto' : 'Unknown'", js)
         self.assertIn('class="vwm-tile-copy" title=', js)
         self.assertIn('data-didx="${i}" title=', js)
 

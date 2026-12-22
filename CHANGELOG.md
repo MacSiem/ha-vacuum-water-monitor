@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.18.0 (2026-12-22)
+
+Update through HACS and restart Home Assistant. Settings, calibration, entities and history are kept.
+
+### New
+- **Dirty-water tank (#26).** If your robot reports that the dock's dirty-water tank is full or missing, the card now says so directly. If it does not (for example Ecovacs), the card shows an estimate, clearly marked as one: the clean water used since you last emptied the tank. Press **Emptied** on the card, on the robot's device page or with the new `mark_dirty_tank_emptied` action; on the card you can undo it for 30 seconds. There is a sensor for automations and a notification when the tank is almost full and when it is full. The size comes from the model database when it is known there with a source; otherwise you enter it in Settings → Model and capacity, and until then nothing is estimated. Robots without such a tank look exactly as before, and the clean-water count and its calibration are not touched.
+- **The card and the sidebar panel are now fully in Italian.** Missing Polish texts were added too, for example the messages after saving.
+
+### Changed
+- **Phone names stay with administrators.** Other people in the household no longer see names such as `mobile_app_anna` in the card; they see how many phones are chosen.
+- Dashboard backups no longer pile up. The newest backup of every dashboard is always kept, plus the ten newest others.
+- An action or card used while the integration is not loaded gets a clear message in your language instead of "unknown action".
+
+### Fixed
+- If the integration could not start, it now cleans up after itself, so the next attempt starts fresh.
+- Downloaded diagnostics no longer contain phone names.
+
 ## 5.17.0 (2026-12-18)
 
 Update through HACS and restart Home Assistant; settings, calibration, entities and history are kept. Downgrading to 5.16.1 keeps working: the new data is stored next to the old keys, which are not rewritten.

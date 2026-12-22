@@ -2,6 +2,58 @@
 // The integration passes the URL the dashboards load (its own copy or a newer
 // Dashboard download), so the panel and the cards share one module.
 'use strict';
+const VWM_PANEL_TEXT_IT = {
+  "Add to dashboard": "Aggiungi alla plancia",
+  "Dashboard": "Plancia",
+  "Width in Sections": "Larghezza nelle sezioni",
+  "Card configuration for a YAML dashboard (copy only)": "Configurazione della scheda per una plancia YAML (solo copia)",
+  "Copy card configuration": "Copia la configurazione della scheda",
+  "View": "Vista",
+  "Section": "Sezione",
+  "Card preview (destination layout may resize it)": "Anteprima della scheda (il layout di destinazione può cambiarne le dimensioni)",
+  "A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ": "Un salvataggio precedente è stato annullato mentre era in corso e potrebbe essere stato completato. Controlla la plancia in HA prima di premere di nuovo Aggiungi. ",
+  "Undo is available here and later from Dashboard backups while the dashboard remains unchanged.": "Puoi annullare qui, o più tardi dalle Copie delle plance, finché la plancia non cambia.",
+  "Choose…": "Scegli…",
+  "Add": "Aggiungi",
+  "Undo": "Annulla",
+  "Check result (read only)": "Controlla il risultato (sola lettura)",
+  "Cancel": "Chiudi",
+  "Open dashboard in Home Assistant": "Apri la plancia in Home Assistant",
+  "Default dashboard": "Plancia predefinita",
+  "Loading backups…": "Caricamento delle copie…",
+  "Dashboard backups": "Copie delle plance",
+  "No backups yet.": "Ancora nessuna copia.",
+  "Backup": "Copia",
+  "Review backup": "Controlla la copia",
+  "Loading…": "Caricamento…",
+  "The dashboard still matches the saved result. Review the backup before restoring.": "La plancia corrisponde ancora al risultato salvato. Controlla la copia prima di ripristinarla.",
+  "Dashboard changed since this backup. Restore is blocked.": "La plancia è cambiata dopo questa copia. Il ripristino è bloccato.",
+  "Backup content": "Contenuto della copia",
+  "Restore this backup": "Ripristina questa copia",
+  "Dashboard changed. Nothing was restored.": "La plancia è cambiata. Non è stato ripristinato nulla.",
+  "Restore confirmed.": "Ripristino confermato.",
+  "Restore unconfirmed. Check the dashboard before retrying.": "Ripristino non confermato. Controlla la plancia prima di riprovare.",
+  "Could not load the backup.": "Impossibile caricare la copia.",
+  "Could not load backups.": "Impossibile caricare le copie.",
+  "Choose an existing dashboard.": "Scegli una plancia esistente.",
+  "Preview only. Add saves this card to the selected place.": "È solo un'anteprima. Aggiungi salva la scheda nel punto scelto.",
+  "Saving once and checking the result…": "Salvataggio unico e controllo del risultato…",
+  "Save confirmed. Undo is available while nobody changes this dashboard.": "Salvataggio confermato. Puoi annullare finché nessuno modifica questa plancia.",
+  "Original configuration restored and confirmed.": "Configurazione originale ripristinata e confermata.",
+  "Dashboard changed. Nothing was overwritten. Reopen to review the current version.": "La plancia è cambiata. Non è stato sovrascritto nulla. Riapri per vedere la versione attuale.",
+  "Save unconfirmed. Do not repeat Add. Check the result using read only.": "Salvataggio non confermato. Non premere di nuovo Aggiungi. Controlla il risultato in sola lettura.",
+  "Cannot load or compare the dashboard. Reopen to review it.": "Impossibile caricare o confrontare la plancia. Riapri per controllarla.",
+  "Read-only here: YAML, strategy, occupied Panel or unsupported layout. Use the native HA editor.": "Qui è in sola lettura: YAML, strategia, pannello occupato o layout non supportato. Usa l'editor di HA.",
+  "Card preview unavailable. Add is disabled.": "Anteprima della scheda non disponibile. Aggiungi è disattivato.",
+  "Could not load the card. Reload the page.": "Impossibile caricare la scheda. Ricarica la pagina.",
+};
+// English and Polish texts are written where they are used; Italian ones are looked up by the English text.
+const vwmPanelText = (hass, en, pl) => {
+  const language = String(hass?.locale?.language || hass?.language || 'en');
+  if (language.startsWith('pl')) return pl;
+  if (!language.startsWith('it')) return en;
+  return VWM_PANEL_TEXT_IT[en] ?? en.replace(/^View (?=\d)/, 'Vista ').replace(/^Section (?=\d)/, 'Sezione ');
+};
 const VWM_CARD_TAG = 'ha-vacuum-water-monitor';
 const VWM_OWN_CARD = '/ha_vacuum_water_monitor/ha-vacuum-water-monitor.js';
 const VWM_CARD_PATHS = [VWM_OWN_CARD,
@@ -260,7 +312,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
   const titleId = 'ha-tools-placement-' + Math.random().toString(36).slice(2);
   let session = null, dialog = null, destroyed = false, running = false, queued = null, returnFocus = null;
   let cancelledWrite = false;
-  const text = (en, pl) => String(getHass()?.locale?.language || getHass()?.language || 'en').startsWith('pl') ? pl : en;
+  const text = (en, pl) => vwmPanelText(getHass(), en, pl);
   function identity() {
     const hass = getHass();
     if (!host.isConnected || hass?.connected === false || !hass?.connection || hass.connection.connected === false ||
@@ -603,8 +655,7 @@ class VwmStandalonePanel extends HTMLElement {
         this._cardWait=null;
         if(customElements.get(VWM_CARD_TAG)){if(this._hass)this.hass=this._hass;return;}
         this._cardFailed=true;
-        const pl=String(this._hass?.locale?.language||this._hass?.language||'en').startsWith('pl');
-        this.shadowRoot.textContent=pl?'Nie udało się wczytać karty. Odśwież stronę.':'Could not load the card. Reload the page.';
+        this.shadowRoot.textContent=vwmPanelText(this._hass,'Could not load the card. Reload the page.','Nie udało się wczytać karty. Odśwież stronę.');
       });
       return;
     }
@@ -617,8 +668,8 @@ class VwmStandalonePanel extends HTMLElement {
     this._placement?.update();
   }
   _render(){
-    const pl=String(this._hass?.locale?.language||this._hass?.language||'en').startsWith('pl');
-    this.shadowRoot.innerHTML=`<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;font-size:14px}main{box-sizing:border-box;max-width:900px;margin:auto;padding:16px}button{min-height:44px;padding:8px 16px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;font-size:14px}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}h1{font-size:20px;line-height:1.3;margin:0 0 12px}.vwm-panel-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}@media (max-width:600px){main{padding:8px}}</style><main><h1>Vacuum Water Monitor</h1><ha-vacuum-water-monitor></ha-vacuum-water-monitor>${this._hass?.user?.is_admin?`<div class="vwm-panel-tools"><button type="button" data-place>${pl?'Dodaj do dashboardu':'Add to dashboard'}</button><button type="button" data-backups>${pl?'Kopie dashboardów':'Dashboard backups'}</button></div><section data-backup-ui></section>`:''}</main>`;
+    const text=(en,pl)=>vwmPanelText(this._hass,en,pl);
+    this.shadowRoot.innerHTML=`<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;font-size:14px}main{box-sizing:border-box;max-width:900px;margin:auto;padding:16px}button{min-height:44px;padding:8px 16px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;font-size:14px}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}h1{font-size:20px;line-height:1.3;margin:0 0 12px}.vwm-panel-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}@media (max-width:600px){main{padding:8px}}</style><main><h1>Vacuum Water Monitor</h1><ha-vacuum-water-monitor></ha-vacuum-water-monitor>${this._hass?.user?.is_admin?`<div class="vwm-panel-tools"><button type="button" data-place>${text('Add to dashboard','Dodaj do dashboardu')}</button><button type="button" data-backups>${text('Dashboard backups','Kopie dashboardów')}</button></div><section data-backup-ui></section>`:''}</main>`;
     const card=this.shadowRoot.querySelector('ha-vacuum-water-monitor');const vacuum=new URLSearchParams(window.location.search).get('vacuum');card.setConfig({variant:'full'});if(vacuum?.startsWith('vacuum.'))card.selectVacuumForView(vacuum);card.hass=this._hass;
     this.shadowRoot.querySelector('[data-backups]')?.addEventListener('click',()=>this._showBackups());
     this.shadowRoot.querySelector('[data-place]')?.addEventListener('click',()=>{
@@ -630,7 +681,7 @@ class VwmStandalonePanel extends HTMLElement {
   }
   async _showBackups(){
     const host=this.shadowRoot.querySelector('[data-backup-ui]'),hass=this._hass;
-    const pl=String(hass?.locale?.language||hass?.language||'en').startsWith('pl'),t=(en,pol)=>pl?pol:en;
+    const t=(en,pol)=>vwmPanelText(hass,en,pol);
     const identity={user:hass?.user?.id,connection:hass?.connection};
     const current=()=>this.isConnected&&this._hass?.user?.id===identity.user&&this._hass?.user?.is_admin===true&&this._hass?.user?.is_active!==false&&this._hass?.connection===identity.connection;
     if(!host||!current())return;

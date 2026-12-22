@@ -1,4 +1,4 @@
-/* HA Vacuum Water Monitor v5.17.0 (2026-12-18) — HACS integration bundled card */
+/* HA Vacuum Water Monitor v5.18.0 (2026-12-22) — HACS integration bundled card */
 (function() {
 'use strict';
 
@@ -187,6 +187,809 @@ if (typeof module !== 'undefined') module.exports = {createFormatUi};
 
 
 
+// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.4 SHA256 d20f816edec8c73720bcc5c4726f1997be417d1387d1d00f165248f4156010bd
+// HA_CARD_LAYOUT_START
+// HA Tools card layout DB1 1.0.4 (ha-tools-shared shared/ha-tools-card-layout.js):
+// variants, sections grid, appearance, tap/hold/double actions, small-card
+// summary rendering, full-card dialog, ha-form editor schema and guarded
+// registration. Vendored inside each consumer's closure, never a window API.
+//
+// Contract for consumers (one card):
+//   const L = createCardLayoutV1();
+//   setConfig(raw)      { this._raw = raw; this._layout = L.normalizeCardLayoutConfig(raw, SPEC); }
+//   getGridOptions()    { return L.cardGridOptions(this._layout, SPEC); }
+//   getCardSize()       { return L.cardSize(this._layout, SPEC); }
+//   render small        root.innerHTML = `<style>${L.layoutCss}</style>` +
+//                         L.renderSummary(this._layout, SPEC.summary(hass, this._layout), esc);
+//                       L.bindCardActions(root.querySelector('[data-hat-open]'), {
+//                         tap: () => L.fireTapAction(this, L.tapAction(this._layout), {tagName, config: L.fullConfigFor(this._raw), hass}),
+//                         hold: ..., doubleTap: ... });
+//   full card         reads showTitle(config): false inside the full-card dialog, where
+//                       only the card's own title text is hidden (actions, status stay).
+//   `variant` absent (normalized.variant === null) means the tool's own legacy
+//   rendering and SPEC.fullGrid: existing YAML must render exactly as before.
+//   Persist the raw config; the normalized object is runtime-only.
+//
+// State colours (1.0.4, one rule for the portfolio): ok and idle colour only
+// the icon. warn and error also tint the card background with the theme's
+// --warning-color / --error-color at STATE_TINT % over the card background
+// (a translucent layer, so `flat` tints whatever is behind it the same way);
+// text on a tinted card keeps >= 4.5:1 in HA's light and dark themes.
+// accent: theme opts out (theme colour instead of state colour). Themes and
+// card-mod override the layer with --ha-tools-warn-tint / --ha-tools-error-tint.
+// Tools must not add their own state background on top of it.
+// Compact (1.0.4): its height does not depend on width or the user's role.
+// Every line is one line with an ellipsis and its full text in `title`;
+// action buttons never wrap; when quick actions are configured but none is
+// offered to this user (e.g. administrator-only actions for a household
+// member) the empty action row keeps its height. The one exception is a
+// notice (summary.notice, e.g. a missing entity): it wraps below the lines,
+// because a warning cut by an ellipsis hides what to do.
+// Missing entities (1.0.4): entityRefs / missingEntities / missingEntityNotice
+// name an entity of the card's own YAML that no longer exists, with the
+// editor's label of its field (never the raw key such as `tap_entity`).
+function createCardLayoutV1() {
+  // Not named VERSION: frontend publish checks take a plugin's own version from
+  // a version constant of that name in the asset, and this module is vendored into plugins.
+  const LAYOUT_VERSION = '1.0.4';
+  const VARIANTS = ['button', 'tile', 'compact', 'full'];
+  const TAP_KINDS = ['full', 'more-info', 'navigate'];
+  const GESTURE_KINDS = ['none', 'full', 'more-info', 'navigate'];
+  const APPEARANCES = ['card', 'flat', 'pill'];
+  const ACCENTS = ['state', 'theme'];
+  const STATES = ['ok', 'warn', 'error', 'idle'];
+  const BOOLEANS = ['show_header', 'show_help', 'show_support', 'show_icon', 'show_name', 'show_state'];
+  const MAX_QUICK_ACTIONS = 3;
+  const BASE_DEFAULTS = {show_header:true, show_help:true, show_support:true, show_icon:true, show_name:true,
+    show_state:true, appearance:'card', accent:'state', tap_target:'full', hold_action:'none', double_tap_action:'none'};
+  const GRID = {
+    button: {columns:6, rows:1, min_columns:3, min_rows:1, max_rows:1},
+    tile: {columns:6, rows:1, min_columns:3, min_rows:1, max_rows:2},
+    compact: {columns:12, rows:'auto', min_rows:2, min_columns:6},
+  };
+  const DEFAULT_FULL_GRID = {columns:12, min_rows:3, min_columns:6};
+  // Shared by layoutCss and estimateRows: every text line is nowrap+ellipsis
+  // and actions never wrap, so heights do not depend on the card width.
+  const METRICS = {row:56, gap:8, pad:8, icon:36, line:20, small:16, action:36, lineGap:4};
+  // Button and tile wider than 140 px follow Bubble Card's button (measured on
+  // a live dashboard): 42 px icon circle, 24 px glyph, 10 px to the text, 13/18
+  // name, 12/18 state at 70 % opacity, 16 px after the text.
+  const BUTTON = {icon:42, glyph:24, textGap:10, name:13, state:12, line:18, end:16, stateOpacity:0.7};
+  // Background tint of warn and error cards, in % of the state colour.
+  const STATE_TINT = 16;
+  const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+  const ICON = /^[a-z0-9-]+:[a-z0-9-]+$/;
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const copy = value => Array.isArray(value) ? value.map(copy) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, copy(v)])) : value;
+  const label = (value, language) => {
+    if (value && typeof value === 'object') return String(String(language).startsWith('pl') ? value.pl ?? value.en ?? '' : value.en ?? value.pl ?? '');
+    return value == null ? '' : String(value);
+  };
+  const validPath = value => typeof value === 'string' && value.length <= 512 && /^\/(?!\/)[^\s\\\u0000-\u001f\u007f]*$/.test(value);
+
+  // ---- spec ---------------------------------------------------------------
+  function checkSpec(spec = {}) {
+    if (!spec || typeof spec !== 'object') throw new TypeError('card layout spec must be an object');
+    const tabs = spec.tabs || [];
+    if (!Array.isArray(tabs) || new Set(tabs).size !== tabs.length || tabs.some(id => typeof id !== 'string' || !id)) throw new TypeError('spec.tabs must be unique tab ids');
+    if (spec.defaultTab !== undefined && !tabs.includes(spec.defaultTab)) throw new TypeError('spec.defaultTab must be one of spec.tabs');
+    const variants = spec.variants || VARIANTS;
+    if (!Array.isArray(variants) || !variants.length || variants.some(v => !VARIANTS.includes(v))) throw new TypeError('spec.variants must be a subset of ' + VARIANTS.join(', '));
+    const quick = spec.quickActions || [];
+    if (!Array.isArray(quick) || new Set(quick.map(a => a?.id)).size !== quick.length || quick.some(a => typeof a?.id !== 'string' || !a.id)) throw new TypeError('spec.quickActions must have unique ids');
+    for (const [key, scope] of Object.entries(spec.scope || {})) {
+      if (!['entity', 'area', 'select', 'text'].includes(scope?.selector)) throw new TypeError(`spec.scope.${key}.selector must be entity / area / select / text`);
+      if (scope.selector === 'select' && !Array.isArray(scope.options)) throw new TypeError(`spec.scope.${key}.options must be a list`);
+    }
+    return {tabs, variants, quick, defaults:{...BASE_DEFAULTS, ...(spec.defaults || {})}, lenient:new Set(spec.lenientKeys || [])};
+  }
+  const defaultQuickActions = s => s.quick.filter(a => a.default === true).map(a => a.id).slice(0, MAX_QUICK_ACTIONS);
+  const defaultTabFor = (spec, visible) => spec.defaultTab !== undefined && visible.includes(spec.defaultTab) ? spec.defaultTab : visible[0];
+
+  // ---- normalization ------------------------------------------------------
+  // Throws only for keys this module introduces. Keys listed in
+  // spec.lenientKeys existed in the tool before DB1: an invalid value falls
+  // back to the default exactly as the tool tolerated it. `title` never throws.
+  function normalizeCardLayoutConfig(config, spec = {}) {
+    if (config === undefined) config = {};
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid configuration: expected an object');
+    const s = checkSpec(spec);
+    const out = {...config};
+    const fail = (key, message) => { if (!s.lenient.has(key)) throw new Error(`${key}: ${message}`); return undefined; };
+    const given = key => own(config, key) && config[key] !== undefined;
+
+    // Variant. compact:true is the legacy flag; spec.legacyCompact keeps the
+    // tool's old compact rendering (variant stays null, config.compact passes through).
+    let variant = null;
+    if (given('variant')) {
+      variant = s.variants.includes(config.variant) ? config.variant : fail('variant', `expected one of ${s.variants.join(' / ')}`) ?? null;
+    } else if (config.compact === true && !spec.legacyCompact && s.variants.includes('compact')) variant = 'compact';
+    out.variant = variant;
+
+    for (const key of BOOLEANS) out[key] = given(key) ? (typeof config[key] === 'boolean' ? config[key] : fail(key, 'expected true or false') ?? s.defaults[key]) : s.defaults[key];
+    out.appearance = given('appearance') ? (APPEARANCES.includes(config.appearance) ? config.appearance : fail('appearance', 'expected card / flat / pill') ?? s.defaults.appearance) : s.defaults.appearance;
+    out.accent = given('accent') ? (ACCENTS.includes(config.accent) ? config.accent : fail('accent', 'expected state / theme') ?? s.defaults.accent) : s.defaults.accent;
+    if (given('icon') && !(typeof config.icon === 'string' && ICON.test(config.icon))) { fail('icon', 'expected an icon such as mdi:shield'); delete out.icon; }
+    if (given('name') && typeof config.name !== 'string') { fail('name', 'expected text'); delete out.name; }
+    if (given('title') && typeof config.title !== 'string' && typeof config.title !== 'number') delete out.title;
+
+    // Entity and path used by tap/hold/double. spec.entityKey names a legacy
+    // key (EO: `entity`) read when tap_entity is absent.
+    const entity = given('tap_entity') ? config.tap_entity : spec.entityKey && given(spec.entityKey) ? config[spec.entityKey] : undefined;
+    out.tap_entity = null;
+    if (entity !== undefined) {
+      if (typeof entity === 'string' && ENTITY_ID.test(entity)) out.tap_entity = entity;
+      else if (given('tap_entity')) fail('tap_entity', 'expected an entity id such as sensor.example');
+    }
+    out.navigation_path = null;
+    if (given('navigation_path')) {
+      if (validPath(config.navigation_path)) out.navigation_path = config.navigation_path;
+      else fail('navigation_path', 'expected a Home Assistant path starting with a single /');
+    }
+    const gesture = (key, kinds) => {
+      if (!given(key)) return s.defaults[key];
+      let value = config[key];
+      if (typeof value === 'string' && value.startsWith('/') && kinds === TAP_KINDS) {
+        // DH/Baby shipped `tap_target: /panel` before DB1.
+        return validPath(value) ? {action:'navigate', navigation_path:value} : fail(key, 'path must start with a single /') ?? s.defaults[key];
+      }
+      if (typeof value === 'string' && spec.tapAliases && own(spec.tapAliases, value)) value = spec.tapAliases[value];
+      if (typeof value === 'string') return kinds.includes(value) ? value : fail(key, `expected one of ${kinds.join(' / ')}`) ?? s.defaults[key];
+      if (value && typeof value === 'object' && !Array.isArray(value) && kinds.includes(value.action)) {
+        if (value.entity !== undefined && !(typeof value.entity === 'string' && ENTITY_ID.test(value.entity))) return fail(key, 'entity must be an entity id') ?? s.defaults[key];
+        if (value.navigation_path !== undefined && !validPath(value.navigation_path)) return fail(key, 'navigation_path must start with a single /') ?? s.defaults[key];
+        return {...value};
+      }
+      return fail(key, `expected one of ${kinds.join(' / ')}`) ?? s.defaults[key];
+    };
+    out.tap_target = gesture('tap_target', TAP_KINDS);
+    out.hold_action = gesture('hold_action', GESTURE_KINDS);
+    out.double_tap_action = gesture('double_tap_action', GESTURE_KINDS);
+    for (const key of ['tap_target', 'hold_action', 'double_tap_action']) {
+      const kind = typeof out[key] === 'string' ? out[key] : out[key].action;
+      if (kind === 'more-info' && !(out[key].entity || out.tap_entity)) fail(key, 'more-info needs tap_entity');
+      if (kind === 'navigate' && !(out[key].navigation_path || out.navigation_path)) fail(key, 'navigate needs navigation_path');
+    }
+
+    // Tabs exist only for tools that declare them; otherwise the keys pass through.
+    if (s.tabs.length) {
+      let visible = s.tabs;
+      if (given('tabs')) {
+        const tabs = config.tabs;
+        if (Array.isArray(tabs) && tabs.length && new Set(tabs).size === tabs.length && tabs.every(id => s.tabs.includes(id))) visible = [...tabs];
+        else fail('tabs', `expected a non-empty list of unique tabs from ${s.tabs.join(', ')}`);
+      }
+      out.tabs = visible;
+      out.default_tab = defaultTabFor(spec, visible);
+      if (given('default_tab')) {
+        if (visible.includes(config.default_tab)) out.default_tab = config.default_tab;
+        else fail('default_tab', `must be one of the visible tabs (${visible.join(', ')})`);
+      }
+    }
+
+    if (s.quick.length) {
+      out.quick_actions = defaultQuickActions(s);
+      if (given('quick_actions')) {
+        const ids = config.quick_actions, known = s.quick.map(a => a.id);
+        if (Array.isArray(ids) && ids.length <= MAX_QUICK_ACTIONS && new Set(ids).size === ids.length && ids.every(id => known.includes(id))) out.quick_actions = [...ids];
+        else fail('quick_actions', `expected up to ${MAX_QUICK_ACTIONS} unique actions from ${known.join(', ')}`);
+      }
+    }
+
+    for (const [key, scope] of Object.entries(spec.scope || {})) {
+      if (!given(key)) continue;
+      const value = config[key], list = Array.isArray(value) ? value : [value];
+      const ok = (scope.multiple ? Array.isArray(value) : !Array.isArray(value)) && list.every(item =>
+        scope.selector === 'entity' ? typeof item === 'string' && ENTITY_ID.test(item) && (!scope.domain || item.startsWith(scope.domain + '.'))
+          : scope.selector === 'select' ? scope.options.some(option => (option?.value ?? option) === item)
+            : typeof item === 'string' && item.length > 0);
+      // A lenient (pre-DB1) scope key keeps the tool's own handling of its value.
+      if (!ok) fail(key, `invalid ${scope.selector}${scope.multiple ? ' list' : ''}`);
+    }
+    return out;
+  }
+
+  // ---- grid ---------------------------------------------------------------
+  function cardGridOptions(normalized, spec = {}, state = {}) {
+    const variant = normalized?.variant ?? null;
+    if (state.expanded !== true && GRID[variant]) return {...GRID[variant]};
+    if (variant === null && normalized?.compact === true && spec.legacyCompact?.grid) return {...spec.legacyCompact.grid};
+    return {...(spec.fullGrid || DEFAULT_FULL_GRID)};
+  }
+  function cardSize(normalized, spec = {}, state = {}) {
+    const variant = normalized?.variant ?? null;
+    if (state.expanded !== true && (variant === 'button' || variant === 'tile')) return 1;
+    if (state.expanded !== true && variant === 'compact') return spec.compactCardSize ?? 3;
+    if (variant === null && normalized?.compact === true && spec.legacyCompact?.cardSize) return spec.legacyCompact.cardSize;
+    return spec.fullCardSize ?? 6;
+  }
+  // Rows the small variant needs in a sections grid (56 px rows, 8 px gaps).
+  function estimateRows(variant, shape = {}) {
+    const m = METRICS;
+    let height;
+    if (variant === 'button' || variant === 'tile') height = m.row;
+    else if (variant === 'compact') {
+      height = m.pad * 2 + m.icon;
+      if (shape.secondary) height += m.lineGap + m.line;
+      if (Math.min(shape.actions || 0, MAX_QUICK_ACTIONS) > 0) height += m.lineGap + m.action;
+    } else return null;
+    return Math.max(1, Math.ceil((height + m.gap) / (m.row + m.gap)));
+  }
+
+  // ---- actions ------------------------------------------------------------
+  // Descriptor: {kind:'open-full'|'more-info'|'navigate'|'none', entityId?, path?}
+  function tapAction(normalized, which = 'tap') {
+    const key = which === 'hold' ? 'hold_action' : which === 'double_tap' ? 'double_tap_action' : 'tap_target';
+    const value = normalized?.[key] ?? (key === 'tap_target' ? 'full' : 'none');
+    const kind = typeof value === 'string' ? value : value?.action;
+    if (kind === 'more-info') {
+      const entityId = value?.entity || normalized.tap_entity;
+      return entityId ? {kind:'more-info', entityId} : {kind:'none'};
+    }
+    if (kind === 'navigate') {
+      const path = value?.navigation_path || normalized.navigation_path;
+      return validPath(path) ? {kind:'navigate', path} : {kind:'none'};
+    }
+    if (kind === 'full') return {kind:'open-full'};
+    return {kind:'none'};
+  }
+  // Dispatches HA's own frontend events; never calls services. Returns true
+  // when handled. 'open-full' needs fullCard = {tagName, config, hass?, title?, language?};
+  // the dialog title is the small card's name, title or tool name (displayNameFor).
+  function fireTapAction(host, descriptor, fullCard) {
+    const win = host?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+    if (!win || !descriptor) return false;
+    const Custom = win.CustomEvent || (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
+    if (descriptor.kind === 'more-info' && typeof descriptor.entityId === 'string' && ENTITY_ID.test(descriptor.entityId)) {
+      host.dispatchEvent(new Custom('hass-more-info', {detail:{entityId:descriptor.entityId}, bubbles:true, composed:true}));
+      return true;
+    }
+    if (descriptor.kind === 'navigate' && validPath(descriptor.path)) {
+      win.history.pushState(null, '', descriptor.path);
+      win.dispatchEvent(new Custom('location-changed', {detail:{replace:false}}));
+      return true;
+    }
+    if (descriptor.kind === 'open-full' && fullCard?.tagName) return !!openFullCardDialog(host, fullCard.tagName, fullCard.config, fullCard);
+    return false;
+  }
+  // Pointer, click and keyboard (Enter/Space) on the [data-hat-open] element.
+  // Without a doubleTap handler a tap fires immediately.
+  function bindCardActions(element, handlers = {}, options = {}) {
+    const holdMs = options.holdMs ?? 500, doubleMs = options.doubleMs ?? 250;
+    let holdTimer = null, tapTimer = null, held = false;
+    const clearHold = () => { if (holdTimer !== null) clearTimeout(holdTimer); holdTimer = null; };
+    const tap = () => {
+      if (!handlers.doubleTap) { handlers.tap?.(); return; }
+      if (tapTimer !== null) { clearTimeout(tapTimer); tapTimer = null; handlers.doubleTap(); return; }
+      tapTimer = setTimeout(() => { tapTimer = null; handlers.tap?.(); }, doubleMs);
+    };
+    const down = event => {
+      if (!handlers.hold || (event.button !== undefined && event.button !== 0)) return;
+      held = false; clearHold();
+      holdTimer = setTimeout(() => { holdTimer = null; held = true; handlers.hold(); }, holdMs);
+    };
+    const click = event => { clearHold(); if (held) { held = false; event.preventDefault?.(); return; } tap(); };
+    const key = event => {
+      if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault?.(); handlers.tap?.();
+    };
+    const menu = event => { if (handlers.hold) event.preventDefault?.(); };
+    const listeners = [['pointerdown', down], ['pointerup', clearHold], ['pointercancel', clearHold], ['pointerleave', clearHold], ['click', click], ['keydown', key], ['contextmenu', menu]];
+    for (const [type, fn] of listeners) element.addEventListener(type, fn);
+    return () => { clearHold(); if (tapTimer !== null) clearTimeout(tapTimer); tapTimer = null; for (const [type, fn] of listeners) element.removeEventListener(type, fn); };
+  }
+  // The config given to the full card inside the dialog: same tool settings,
+  // full layout, no small-card keys (prevents a dialog opening a dialog).
+  // The dialog header already shows the title, so show_title: false asks the
+  // card to hide only its own title text; its header actions and status stay.
+  // show_header is never set here: an explicit value in the YAML passes through.
+  // A card that ignores show_title shows the title twice, which is harmless.
+  function fullConfigFor(config = {}) {
+    const out = copy(config);
+    for (const key of ['compact', 'tap_target', 'tap_entity', 'navigation_path', 'hold_action', 'double_tap_action', 'appearance', 'accent', 'show_icon', 'show_name', 'show_state', 'icon', 'name', 'quick_actions']) delete out[key];
+    out.variant = 'full';
+    out.show_title = config?.show_title === true;
+    return out;
+  }
+  // Whether a card shows its own title text (false only for show_title: false).
+  const showTitle = config => config?.show_title !== false;
+  // The full-card dialog title of a small card: its `name`, then its `title`,
+  // then the tool's name, as renderSummary writes it on the [data-hat-open]
+  // element; '' when absent.
+  function displayNameFor(host) {
+    const el = host?.shadowRoot?.querySelector?.('[data-hat-open][data-hat-name]');
+    return el ? el.getAttribute('data-hat-name') || '' : '';
+  }
+
+  // ---- full card dialog ---------------------------------------------------
+  const DIALOG_TAG = 'ha-tools-full-card-dialog-v1';
+  // Behaviour revision of the dialog element. A window defines the element
+  // once; when an older bundle defined it first, this copy uses its own tag
+  // (DIALOG_TAG-r<revision>) instead of the older behaviour.
+  const DIALOG_REVISION = 2;
+  const DIALOG_CSS = `:host{position:fixed;inset:0;z-index:8;pointer-events:none}
+dialog{pointer-events:auto;box-sizing:border-box;inline-size:min(calc(100vw - 32px),960px);max-inline-size:none;max-block-size:calc(100dvh - 32px);padding:0;border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#e0e0e0));border-radius:var(--ha-dialog-border-radius,var(--ha-card-border-radius,12px));background:var(--ha-dialog-surface-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);overflow:hidden;display:flex;flex-direction:column}
+dialog:not([open]){display:none}
+dialog::backdrop{background:var(--ha-dialog-scrim-color,var(--dialog-backdrop-color,rgba(0,0,0,.32)))}
+header{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 16px;border-block-end:1px solid var(--divider-color,#e0e0e0)}
+h2{flex:1;min-inline-size:0;margin:0;font-size:18px;line-height:24px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{display:grid;place-items:center;inline-size:44px;block-size:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px}
+.body{overflow:auto;overscroll-behavior:contain;padding:8px;min-block-size:0}
+[data-hat-guard]{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;opacity:0}
+@media (max-width:599px){dialog{inline-size:100vw;block-size:100dvh;max-block-size:100dvh;margin:0;border:0;border-radius:0}}`;
+  // Sequential focus order of a subtree, across open shadow roots and slots
+  // (flat tree order). Hidden, disabled and inert elements are skipped.
+  function tabbableElements(root) {
+    const out = [];
+    const visible = el => typeof el.checkVisibility === 'function' ? el.checkVisibility({visibilityProperty:true, checkVisibilityCSS:true}) : el.getClientRects?.().length > 0;
+    const tabbable = el => el.tabIndex >= 0 && el.disabled !== true && !el.matches?.(':disabled') && !el.inert && !el.hasAttribute?.('data-hat-guard') && visible(el);
+    const children = node => {
+      if (node.shadowRoot) return [...node.shadowRoot.children];
+      if (node.localName === 'slot' && typeof node.assignedElements === 'function') {
+        const assigned = node.assignedElements({flatten:true});
+        if (assigned.length) return assigned;
+      }
+      return [...(node.children || [])];
+    };
+    const visit = node => { for (const el of children(node)) { if (el.inert) continue; if (tabbable(el)) out.push(el); visit(el); } };
+    visit(root);
+    return out;
+  }
+  // Where Tab / Shift+Tab must move focus so it never leaves the modal dialog;
+  // null lets the browser move it. `inside` = focus is in the dialog,
+  // `active` = the deepest focused element, `list` = tabbableElements(dialog).
+  function tabTrapTarget({shift = false, inside = true, active = null, list = []} = {}) {
+    if (!list.length) return null;
+    const first = list[0], last = list[list.length - 1];
+    if (!inside) return shift ? last : first;
+    if (!shift && active === last) return first;
+    if (shift && active === first) return last;
+    return null;
+  }
+  // Where focus goes when the dialog closes: the opener while it is still in
+  // the page; after the small card re-rendered (opener replaced), the
+  // [data-hat-open] element of the same card, then the card itself.
+  function returnTarget(opener, host) {
+    if (opener?.isConnected) return opener;
+    if (!host?.isConnected) return null;
+    const open = host.shadowRoot?.querySelector?.('[data-hat-open]');
+    return open?.isConnected ? open : host;
+  }
+  // Focused elements from the document down through open shadow roots.
+  function activeChain(doc) {
+    const chain = [];
+    for (let a = doc.activeElement; a; a = a.shadowRoot?.activeElement) chain.push(a);
+    return chain;
+  }
+  // True when `el` sits inside an open modal <dialog> other than `own`.
+  function inOtherModal(el, own) {
+    for (let n = el; n; n = n.parentNode || n.host) if (n !== own && n.localName === 'dialog' && n.matches?.(':modal')) return true;
+    return false;
+  }
+  // Defined once per window, whichever bundle loads first.
+  function defineFullCardDialog(win) {
+    const existing = win.customElements.get(DIALOG_TAG);
+    if (existing && (existing.haToolsRevision || 0) >= DIALOG_REVISION) return DIALOG_TAG;
+    const tag = existing ? `${DIALOG_TAG}-r${DIALOG_REVISION}` : DIALOG_TAG;
+    if (win.customElements.get(tag)) return tag;
+    win.customElements.define(tag, class extends win.HTMLElement {
+      static get haToolsRevision() { return DIALOG_REVISION; }
+      open({tagName, config, hass, title, language, opener, host}) {
+        const doc = this.ownerDocument, view = doc.defaultView, pl = String(language || '').startsWith('pl');
+        const root = this.shadowRoot || this.attachShadow({mode:'open'});
+        root.innerHTML = `<style>${DIALOG_CSS}</style><dialog aria-labelledby="t" aria-modal="true"><header><h2 id="t"></h2><button type="button" data-close autofocus><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></header><div class="body"></div><span data-hat-guard tabindex="0" aria-hidden="true"></span></dialog>`;
+        root.querySelector('h2').textContent = title ? String(title) : '';
+        const close = root.querySelector('[data-close]');
+        close.setAttribute('aria-label', pl ? 'Zamknij' : 'Close');
+        const card = doc.createElement(tagName);
+        card.setConfig(copy(config || {}));
+        if (hass) card.hass = hass;
+        root.querySelector('.body').append(card);
+        this._card = card; this._opener = opener || null; this._host = host || null;
+        this._id = Math.random().toString(36).slice(2);
+        this._popstate = () => { if (view.history.state?.haToolsFullCard !== this._id) this.close(true); };
+        const dialog = root.querySelector('dialog');
+        dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
+        close.addEventListener('click', () => this.close());
+        // Focus trap: Tab after the last control and Shift+Tab before the close
+        // button wrap around, so focus never reaches the page or browser chrome.
+        // A dialog Home Assistant opens on top (more-info from a row in the
+        // full card) keeps its own focus; ours resumes when it closes.
+        this._keydown = event => {
+          if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+          const chain = activeChain(doc), active = chain[chain.length - 1] || null, inside = chain.includes(this);
+          if (!inside && inOtherModal(active, dialog)) return;
+          const target = tabTrapTarget({shift:event.shiftKey, inside, active, list:tabbableElements(dialog)});
+          if (target) { event.preventDefault(); target.focus(); }
+        };
+        this._lastFocus = null;
+        dialog.addEventListener('focusin', event => { this._lastFocus = event.composedPath()[0] || null; });
+        this._dialogClosed = () => setTimeout(() => {
+          if (!this._id) return;
+          const chain = activeChain(doc), active = chain[chain.length - 1] || null;
+          if (chain.includes(this) || inOtherModal(active, dialog)) return;
+          (this._lastFocus?.isConnected ? this._lastFocus : close).focus({preventScroll:true});
+        }, 0);
+        // Navigation from inside the full card leaves the dialog behind.
+        this._href = view.location.href;
+        this._location = () => { if (view.location.href !== this._href) this.close(true); };
+        root.querySelector('[data-hat-guard]').addEventListener('focus', () => close.focus());
+        doc.addEventListener('keydown', this._keydown, true);
+        view.history.pushState({...(view.history.state || {}), haToolsFullCard:this._id}, '', view.location.href);
+        view.addEventListener('popstate', this._popstate);
+        view.addEventListener('location-changed', this._location);
+        view.addEventListener('dialog-closed', this._dialogClosed);
+        dialog.showModal();
+        this._setBackground(true);
+        if (root.activeElement !== close) close.focus();
+        return this;
+      }
+      // The page behind the modal is inert and hidden from assistive technology
+      // while it is open; only what this dialog changed is restored. Mounted in
+      // Home Assistant's root, that is the branch holding the page and the
+      // opener plus the other body children; HA's own dialogs mounted beside
+      // it stay usable, so more-info opened from the full card works.
+      _backgroundTargets() {
+        const doc = this.ownerDocument, mount = this.parentNode;
+        const skip = el => el === this || el.inert || ['script', 'style', 'link', 'template', 'meta'].includes(el.localName);
+        if (!mount || mount === doc.body) return [...doc.body.children].filter(el => !skip(el));
+        let branch = null;
+        for (let n = this._opener; n; n = n.parentNode || n.host) if (n.parentNode === mount) { branch = n; break; }
+        return [...[...mount.children].filter(el => !skip(el) && (el === branch || el.localName === 'home-assistant-main')),
+          ...[...doc.body.children].filter(el => el !== mount.host && !skip(el))];
+      }
+      _setBackground(hidden) {
+        if (hidden) {
+          this._background = [];
+          for (const el of this._backgroundTargets()) {
+            this._background.push([el, el.getAttribute('aria-hidden')]);
+            el.inert = true; el.setAttribute('aria-hidden', 'true');
+          }
+          return;
+        }
+        for (const [el, aria] of this._background || []) {
+          el.inert = false;
+          if (aria === null) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', aria);
+        }
+        this._background = [];
+      }
+      set hass(value) { if (this._card) this._card.hass = value; }
+      get card() { return this._card || null; }
+      disconnectedCallback() { if (this._id) this.close(true); }
+      close(fromHistory = false) {
+        if (!this._id) return;
+        const doc = this.ownerDocument, view = doc.defaultView, id = this._id;
+        this._id = null;
+        view.removeEventListener('popstate', this._popstate);
+        view.removeEventListener('location-changed', this._location);
+        view.removeEventListener('dialog-closed', this._dialogClosed);
+        doc.removeEventListener('keydown', this._keydown, true);
+        this._setBackground(false);
+        this.shadowRoot?.querySelector('dialog')?.close();
+        if (!fromHistory && view.history.state?.haToolsFullCard === id) view.history.back();
+        this.remove();
+        returnTarget(this._opener, this._host)?.focus({preventScroll:true});
+        this.dispatchEvent(new view.CustomEvent('closed'));
+      }
+    });
+    return tag;
+  }
+  const openDialogs = new WeakMap();
+  // Native <dialog>.showModal() plus a focus trap and an inert page behind it:
+  // Tab wraps inside, Esc and browser back close it, focus returns to the
+  // opener, full-screen sheet below 600 px. Forward hass with handle.hass = hass.
+  // Mounted where Home Assistant mounts its own dialogs (the home-assistant
+  // shadow root; document.body elsewhere), so the frontend events of the full
+  // card (hass-more-info, hass-action, show-dialog, hass-notification,
+  // context-request ...) reach HA's root listeners on their normal path.
+  // The title is the small card's name, then its title, then the tool's name
+  // (displayNameFor), then options.title, then the config's title.
+  function openFullCardDialog(host, tagName, fullConfig, options = {}) {
+    const doc = host.ownerDocument, win = doc.defaultView;
+    const current = openDialogs.get(host);
+    if (current?.isConnected) return current;
+    const element = doc.createElement(defineFullCardDialog(win));
+    const ha = doc.querySelector('home-assistant');
+    (ha?.shadowRoot || doc.body).append(element);
+    const opener = options.opener || host.shadowRoot?.activeElement || host;
+    try {
+      element.open({tagName, config:fullConfig, hass:options.hass ?? host.hass ?? host._hass,
+        title:displayNameFor(host) || options.title || fullConfig?.title, language:options.language ?? (host.hass ?? host._hass)?.language, opener, host});
+    } catch (error) { element.remove(); throw error; }
+    openDialogs.set(host, element);
+    element.addEventListener('closed', () => { if (openDialogs.get(host) === element) openDialogs.delete(host); });
+    return element;
+  }
+
+  // ---- appearance and small-card rendering --------------------------------
+  // Inline custom properties for the .hat-l root. Theme and card-mod users
+  // override --ha-tools-* on the card host; defaults produce no overrides.
+  function appearanceVars(normalized = {}) {
+    const vars = {};
+    if (normalized.appearance === 'pill') vars['--hat-l-radius'] = 'var(--ha-tools-card-radius,999px)';
+    if (normalized.appearance === 'flat') {
+      vars['--hat-l-bg'] = 'var(--ha-tools-card-background,transparent)';
+      vars['--hat-l-border'] = 'var(--ha-tools-card-border,none)';
+      vars['--hat-l-shadow'] = 'var(--ha-tools-card-box-shadow,none)';
+    }
+    if (normalized.accent === 'theme') {
+      vars['--hat-l-accent'] = 'var(--ha-tools-accent,var(--primary-color,#03a9f4))';
+      vars['--hat-l-glyph'] = 'var(--hat-l-accent)';
+      vars['--hat-l-tint'] = 'transparent';
+    }
+    return vars;
+  }
+  const styleAttr = vars => Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';');
+  const m = METRICS, b = BUTTON;
+  const layoutCss = `.hat-l{container-type:inline-size;box-sizing:border-box;min-inline-size:0;block-size:100%;overflow:hidden;font:inherit;color:var(--primary-text-color,#212121);
+--hat-l-state:var(--secondary-text-color,#727272);
+--hat-l-bg:var(--ha-tools-card-background,var(--ha-card-background,var(--card-background-color,#fff)));
+--hat-l-border:var(--ha-tools-card-border,var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#e0e0e0)));
+--hat-l-radius:var(--ha-tools-card-radius,var(--ha-card-border-radius,12px));
+--hat-l-shadow:var(--ha-tools-card-box-shadow,var(--bubble-button-box-shadow,var(--bubble-box-shadow,var(--ha-card-box-shadow,none))));
+--hat-l-pill-h:var(--ha-tools-pill-height,${m.row}px);
+--hat-l-accent:var(--ha-tools-accent,var(--hat-l-state));
+--hat-l-icon-bg:var(--ha-tools-icon-background,var(--bubble-button-icon-background-color,var(--bubble-icon-background-color,var(--secondary-background-color,#e5e5e5))));
+--hat-l-glyph:var(--ha-tools-icon-color,var(--bubble-icon-color,var(--primary-text-color,#212121)));
+background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-radius);box-shadow:var(--hat-l-shadow);display:flex;align-items:center;gap:8px;padding:0 ${m.pad}px}
+.hat-l[data-state=ok]{--hat-l-state:var(--success-color,#43a047)}
+.hat-l[data-state=warn]{--hat-l-state:var(--warning-color,#ffa600)}
+.hat-l[data-state=error]{--hat-l-state:var(--error-color,#db4437)}
+.hat-l[data-state=idle]{--hat-l-state:var(--disabled-text-color,var(--secondary-text-color,#727272))}
+.hat-l[data-state=warn],.hat-l[data-state=error]{--hat-l-glyph:var(--hat-l-accent)}
+.hat-l[data-state=warn]{--hat-l-tint:var(--ha-tools-warn-tint,color-mix(in srgb,var(--hat-l-state) ${STATE_TINT}%,transparent))}
+.hat-l[data-state=error]{--hat-l-tint:var(--ha-tools-error-tint,color-mix(in srgb,var(--hat-l-state) ${STATE_TINT}%,transparent))}
+.hat-l[data-state=warn],.hat-l[data-state=error]{background:linear-gradient(var(--hat-l-tint),var(--hat-l-tint)),var(--hat-l-bg)}
+.hat-l[data-variant=compact][data-state=warn] .hat-l-line,.hat-l[data-variant=compact][data-state=error] .hat-l-line,.hat-l[data-state=warn] .hat-l-summary,.hat-l[data-state=error] .hat-l-summary{color:color-mix(in srgb,var(--primary-text-color,#212121) 80%,transparent)}
+.hat-l[data-variant=button]{block-size:var(--hat-l-pill-h)}
+.hat-l-main{flex:1 1 auto;min-inline-size:0;display:flex;align-items:center;gap:${b.textGap}px;align-self:stretch;cursor:pointer;border-radius:inherit;outline:none;-webkit-tap-highlight-color:transparent;user-select:none}
+.hat-l-main:focus-visible,.hat-l button:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:-2px}
+.hat-l-icon{flex:none;display:grid;place-items:center;inline-size:${m.icon}px;block-size:${m.icon}px;border-radius:50%;color:var(--hat-l-accent);background:color-mix(in srgb,var(--hat-l-accent) 18%,transparent);--mdc-icon-size:22px}
+.hat-l-text{flex:1 1 auto;min-inline-size:0;display:grid}
+.hat-l-name,.hat-l-line,.hat-l-secondary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-inline-size:0}
+.hat-l-name{font-size:14px;line-height:${m.line}px;font-weight:500}
+.hat-l-line{font-size:12px;line-height:${m.small}px;color:var(--secondary-text-color,#727272)}
+.hat-l-value{font-weight:600;color:var(--primary-text-color,#212121)}
+.hat-l[data-variant=button] .hat-l-icon,.hat-l[data-variant=tile] .hat-l-icon{inline-size:${b.icon}px;block-size:${b.icon}px;--mdc-icon-size:${b.glyph}px;color:var(--hat-l-glyph);background:var(--hat-l-icon-bg)}
+.hat-l[data-variant=button] .hat-l-text,.hat-l[data-variant=tile] .hat-l-text{padding-inline-end:${b.end - m.pad}px}
+.hat-l[data-variant=button] .hat-l-name,.hat-l[data-variant=tile] .hat-l-name{font-size:${b.name}px;line-height:${b.line}px;font-weight:600}
+.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{font-size:${b.state}px;line-height:${b.line}px;color:var(--primary-text-color,#212121);opacity:${b.stateOpacity}}
+.hat-l[data-variant=button] .hat-l-value,.hat-l[data-variant=tile] .hat-l-value{font-weight:400;color:inherit}
+.hat-l-line .hat-l-secondary::before{content:" · "}
+.hat-l-actions{flex:none;display:flex;flex-wrap:nowrap;gap:4px;min-inline-size:0}
+.hat-l-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;block-size:${m.action}px;min-inline-size:${m.action}px;padding:0 8px;border:0;border-radius:var(--ha-tools-action-radius,999px);background:color-mix(in srgb,var(--hat-l-accent) 14%,transparent);color:var(--primary-text-color,#212121);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;--mdc-icon-size:20px}
+.hat-l-actions button:disabled{opacity:.5;cursor:default}
+.hat-l[data-variant=button] .hat-l-actions button{padding:0;inline-size:${m.action}px;border-radius:50%}
+.hat-l[data-variant=button] .hat-l-action-label{display:none}
+.hat-l[data-variant=compact]{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:${m.lineGap}px;padding:${m.pad}px}
+.hat-l[data-variant=compact] .hat-l-main{align-self:auto;block-size:${m.icon}px}
+.hat-l[data-variant=compact] .hat-l-text{grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:baseline}
+.hat-l[data-variant=compact] .hat-l-line{font-size:14px;line-height:${m.line}px;text-align:end}
+.hat-l-summary{font-size:13px;line-height:${m.line}px;color:var(--secondary-text-color,#727272);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hat-l-notice{margin:0;font-size:13px;line-height:${m.line}px;color:var(--primary-text-color,#212121);white-space:normal;overflow-wrap:anywhere;min-inline-size:0}
+.hat-l[data-variant=compact] .hat-l-actions button{flex:1 1 0;min-inline-size:0}
+.hat-l[data-variant=compact] .hat-l-actions[data-hat-reserved]{block-size:${m.action}px}
+@container (max-width:239px){.hat-l[data-variant=button] .hat-l-actions,.hat-l[data-variant=tile] .hat-l-actions,.hat-l[data-variant=button] .hat-l-line .hat-l-secondary,.hat-l[data-variant=tile] .hat-l-line .hat-l-secondary{display:none}.hat-l-action-label{display:none}}
+@container (max-width:140px){.hat-l-name,.hat-l-line .hat-l-secondary,.hat-l[data-variant=button] .hat-l-actions,.hat-l[data-variant=tile] .hat-l-actions{display:none}.hat-l-main{gap:6px}.hat-l[data-variant=button] .hat-l-icon,.hat-l[data-variant=tile] .hat-l-icon{inline-size:${m.icon}px;block-size:${m.icon}px;--mdc-icon-size:22px}.hat-l[data-variant=button] .hat-l-text,.hat-l[data-variant=tile] .hat-l-text{padding-inline-end:0}.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{line-height:${m.small}px}}
+@container (max-width:90px){.hat-l-icon{display:none}}`;
+
+  function sanitizeSummary(summary = {}) {
+    const text = value => value == null ? '' : typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+    return {
+      icon: typeof summary.icon === 'string' && ICON.test(summary.icon) ? summary.icon : 'mdi:information-outline',
+      name: text(summary.name), value: text(summary.value), secondary: text(summary.secondary), notice: text(summary.notice),
+      state: STATES.includes(summary.state) ? summary.state : 'idle',
+      actions: (Array.isArray(summary.actions) ? summary.actions : []).filter(a => a && typeof a.id === 'string' && a.id)
+        .map(a => ({id:a.id, label:text(a.label) || a.id, icon:typeof a.icon === 'string' && ICON.test(a.icon) ? a.icon : '', disabled:a.disabled === true})),
+    };
+  }
+  // Renders the button / tile / compact surface from one tool summary.
+  // `esc` must escape & < > " ' (the tool's own HTML escaper). The
+  // [data-hat-open] element is role=button tabindex=0: the consumer binds
+  // bindCardActions() (click, hold, double tap, Enter and Space) to it, and
+  // delegated clicks on [data-hat-action] buttons run quick actions.
+  function renderSummary(normalized, summary, esc) {
+    if (typeof esc !== 'function') throw new TypeError('renderSummary needs an HTML escape function');
+    const n = normalized || {}, s = sanitizeSummary(summary);
+    const variant = ['button', 'tile', 'compact'].includes(n.variant) ? n.variant : 'tile';
+    const icon = typeof n.icon === 'string' && ICON.test(n.icon) ? n.icon : s.icon;
+    const name = typeof n.name === 'string' && n.name ? n.name : s.name;
+    // Dialog title: the card's name, then its title, then the tool's name.
+    const title = (typeof n.title === 'string' || typeof n.title === 'number') ? String(n.title) : '';
+    const dialogName = typeof n.name === 'string' && n.name ? n.name : title || s.name;
+    const showIcon = n.show_icon !== false, showName = n.show_name !== false, showState = n.show_state !== false;
+    const limit = variant === 'tile' ? 1 : MAX_QUICK_ACTIONS;
+    const allowed = Array.isArray(n.quick_actions) ? n.quick_actions : null;
+    const actions = (allowed ? allowed.map(id => s.actions.find(a => a.id === id)).filter(Boolean) : s.actions).slice(0, limit);
+    const spoken = [name, s.value, s.secondary].filter(Boolean).join(', ');
+    const style = styleAttr(appearanceVars(n));
+    const compact = variant === 'compact', tip = text => compact && text ? ` title="${esc(text)}"` : '';
+    const line = showState && (s.value || s.secondary) ? `<span class="hat-l-line"${tip(s.value)}>${s.value ? `<span class="hat-l-value">${esc(s.value)}</span>` : ''}${s.secondary && variant !== 'compact' ? `<span class="hat-l-secondary">${esc(s.secondary)}</span>` : ''}</span>` : '';
+    const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open data-hat-name="${esc(dialogName)}" aria-label="${esc(spoken || name || icon)}">`
+      + (showIcon ? `<span class="hat-l-icon" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span>` : '')
+      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name" title="${esc(name)}">${esc(name)}</span>` : ''}${line}</span></div>`;
+    const summaryRow = variant === 'compact' && showState && s.secondary ? `<div class="hat-l-summary"${tip(s.secondary)}>${esc(s.secondary)}</div>` : '';
+    // Compact only: the notice wraps (whole text visible); button and tile keep it in the tool's tooltip.
+    const noticeRow = compact && s.notice ? `<p class="hat-l-notice" role="status">${esc(s.notice)}</p>` : '';
+    const buttons = actions.length ? `<div class="hat-l-actions">${actions.map(a => `<button type="button" data-hat-action="${esc(a.id)}" aria-label="${esc(a.label)}"${variant === 'button' || compact ? ` title="${esc(a.label)}"` : ''}${a.disabled ? ' disabled' : ''}>${a.icon ? `<ha-icon icon="${esc(a.icon)}" aria-hidden="true"></ha-icon>` : ''}<span class="hat-l-action-label">${esc(a.label)}</span></button>`).join('')}</div>`
+      : compact && Array.isArray(n.quick_actions) && n.quick_actions.length ? '<div class="hat-l-actions" data-hat-reserved aria-hidden="true"></div>' : '';
+    return `<div class="hat-l" data-variant="${variant}" data-appearance="${esc(APPEARANCES.includes(n.appearance) ? n.appearance : 'card')}" data-state="${s.state}"${style ? ` style="${esc(style)}"` : ''}>${main}${summaryRow}${noticeRow}${buttons}</div>`;
+  }
+  // The original DB1 tile API: one value, one secondary line, one action.
+  function tileMarkup({icon, name, value, secondary, state, actionLabel} = {}, esc) {
+    return renderSummary({variant:'tile'}, {icon, name, value, secondary, state, actions:actionLabel ? [{id:'primary', label:actionLabel}] : []}, esc);
+  }
+  // Calls spec.summary(hass, normalized) and renders it; a throwing summary
+  // renders an idle surface instead of breaking the dashboard.
+  function renderCardSummary(spec, hass, normalized, esc) {
+    let summary;
+    try { summary = typeof spec?.summary === 'function' ? spec.summary(hass, normalized) : null; } catch (_) { summary = null; }
+    return renderSummary(normalized, summary || {state:'idle'}, esc);
+  }
+
+  // ---- editor ---------------------------------------------------------------
+  const LABELS = {
+    title:['Title', 'Tytuł'], variant:['Card size', 'Rozmiar karty'], appearance_group:['Appearance', 'Wygląd'],
+    interactions_group:['Interactions', 'Interakcje'], content_group:['Content', 'Zawartość'],
+    appearance:['Style', 'Styl'], accent:['Colour', 'Kolor'], icon:['Icon', 'Ikona'], name:['Name', 'Nazwa'],
+    show_icon:['Show icon', 'Pokaż ikonę'], show_name:['Show name', 'Pokaż nazwę'], show_state:['Show state', 'Pokaż stan'],
+    show_header:['Show header', 'Pokaż nagłówek'], show_help:['Show help', 'Pokaż pomoc'], show_support:['Show support (administrator)', 'Pokaż wsparcie (administrator)'],
+    tap_target:['Tap action', 'Akcja dotknięcia'], hold_action:['Hold action', 'Akcja przytrzymania'], double_tap_action:['Double tap action', 'Akcja podwójnego dotknięcia'],
+    tap_entity:['Entity for details', 'Encja do szczegółów'], navigation_path:['Navigation path', 'Ścieżka widoku'],
+    tabs:['Visible tabs', 'Widoczne zakładki'], default_tab:['First tab', 'Pierwsza zakładka'], quick_actions:['Quick actions (max 3)', 'Szybkie akcje (maks. 3)'],
+  };
+  const OPTION_LABELS = {
+    button:['Button', 'Przycisk'], tile:['Tile', 'Kafelek'], compact:['Compact', 'Kompaktowa'], full:['Full', 'Pełna'],
+    card:['Card', 'Karta'], flat:['Flat (no background)', 'Płaska (bez tła)'], pill:['Pill', 'Pigułka'],
+    state:['By state', 'Według stanu'], theme:['Theme colour', 'Kolor motywu'],
+    none:['Nothing', 'Nic'], 'more-info':['Entity details', 'Szczegóły encji'], navigate:['Open view', 'Otwórz widok'],
+  };
+  const OPTION_LABEL_FULL_ACTION = ['Open full card', 'Otwórz pełną kartę'];
+  function editorLabels(language = 'en') {
+    const i = String(language).startsWith('pl') ? 1 : 0;
+    return Object.fromEntries(Object.entries(LABELS).map(([k, v]) => [k, v[i]]));
+  }
+  // ha-form schema. Pass {config} to hide fields that do not apply (entity
+  // only for more-info, path only for navigate); omit it for the full list.
+  function editorSchema(spec = {}, options = {}) {
+    const s = checkSpec(spec), language = options.language || 'en', i = String(language).startsWith('pl') ? 1 : 0;
+    const config = options.config, opt = id => ({value:id, label:OPTION_LABELS[id][i]});
+    const action = id => id === 'full' ? {value:'full', label:OPTION_LABEL_FULL_ACTION[i]} : opt(id);
+    const select = (ids, make = opt, extra = {}) => ({select:{mode:'dropdown', options:ids.map(make), ...extra}});
+    const kinds = config ? ['tap_target', 'hold_action', 'double_tap_action'].map(k => typeof config[k] === 'string' ? config[k] : config[k]?.action) : null;
+    const content = [{name:'title', selector:{text:{}}}];
+    if (s.tabs.length) {
+      const tabOptions = s.tabs.map(id => ({value:id, label:label(spec.tabLabels?.[id] ?? id, language)}));
+      const visible = config && Array.isArray(config.tabs) && config.tabs.length ? tabOptions.filter(o => config.tabs.includes(o.value)) : tabOptions;
+      content.push({name:'tabs', selector:{select:{multiple:true, mode:'list', options:tabOptions}}}, {name:'default_tab', selector:{select:{mode:'dropdown', options:visible}}});
+    }
+    for (const [key, scope] of Object.entries(spec.scope || {})) {
+      const selector = scope.selector === 'entity' ? {entity:{multiple:!!scope.multiple, ...(scope.domain ? {filter:{domain:scope.domain}} : {})}}
+        : scope.selector === 'area' ? {area:{multiple:!!scope.multiple}}
+          : scope.selector === 'select' ? {select:{multiple:!!scope.multiple, mode:'dropdown', options:scope.options.map(o => typeof o === 'object' ? {value:o.value, label:label(o.label ?? o.value, language)} : {value:o, label:String(o)})}}
+            : {text:{}};
+      content.push({name:key, selector});
+    }
+    if (s.quick.length) content.push({name:'quick_actions', selector:{select:{multiple:true, mode:'list', options:s.quick.map(a => ({value:a.id, label:label(a.label ?? a.id, language)}))}}});
+    content.push({name:'show_header', selector:{boolean:{}}}, {name:'show_help', selector:{boolean:{}}}, {name:'show_support', selector:{boolean:{}}});
+    const appearance = [
+      {name:'appearance', selector:select(APPEARANCES)}, {name:'accent', selector:select(ACCENTS)},
+      {name:'icon', selector:{icon:{}}}, {name:'name', selector:{text:{}}},
+      {name:'show_icon', selector:{boolean:{}}}, {name:'show_name', selector:{boolean:{}}}, {name:'show_state', selector:{boolean:{}}},
+    ];
+    const interactions = [
+      {name:'tap_target', selector:select(TAP_KINDS, action)},
+      {name:'hold_action', selector:select(GESTURE_KINDS, action)},
+      {name:'double_tap_action', selector:select(GESTURE_KINDS, action)},
+    ];
+    if (!kinds || kinds.includes('more-info')) interactions.push({name:'tap_entity', selector:{entity:{}}});
+    if (!kinds || kinds.includes('navigate')) interactions.push({name:'navigation_path', selector:{navigation:{}}});
+    return [
+      {name:'variant', selector:select(s.variants)},
+      {name:'content_group', type:'expandable', flatten:true, schema:content},
+      {name:'appearance_group', type:'expandable', flatten:true, schema:appearance},
+      {name:'interactions_group', type:'expandable', flatten:true, schema:interactions},
+    ];
+  }
+  const fieldNames = schema => schema.flatMap(item => item.type === 'expandable' ? fieldNames(item.schema) : [item.name]);
+  // HA getConfigForm() result (HA 2025.2+): {schema, computeLabel, assertConfig}.
+  function configForm(spec = {}, options = {}) {
+    const labels = editorLabels(options.language);
+    return {schema:editorSchema(spec, options), computeLabel:item => labels[item.name] ?? item.name,
+      assertConfig:config => { normalizeCardLayoutConfig(config, spec); }};
+  }
+  // Applies an ha-form value-changed value to the stored config and removes
+  // every DB1 key that equals its default, so YAML stays minimal. Keys the
+  // form does not own (type, tool options, unknown legacy keys) are kept.
+  function mergeEditorValue(config = {}, value = {}, spec = {}) {
+    const s = checkSpec(spec), out = {...config}, owned = fieldNames(editorSchema(spec));
+    for (const key of owned) {
+      if (own(value, key) && value[key] !== undefined && value[key] !== null && value[key] !== '') out[key] = copy(value[key]);
+      else delete out[key];
+    }
+    for (const [key, item] of Object.entries(value)) if (!owned.includes(key) && item !== undefined) out[key] = copy(item);
+    // A chosen size wins over legacy compact:true at render time, so compact is kept:
+    // clearing the size brings the card back to its earlier layout. Only a pure
+    // alias (variant compact on a tool without legacy compact rendering) is dropped.
+    if (out.variant === 'compact' && !spec.legacyCompact) delete out.compact;
+    for (const key of [...BOOLEANS, 'appearance', 'accent', 'tap_target', 'hold_action', 'double_tap_action']) if (own(out, key) && out[key] === s.defaults[key]) delete out[key];
+    const kinds = ['tap_target', 'hold_action', 'double_tap_action'].map(k => typeof out[k] === 'string' ? out[k] : out[k]?.action ?? (k === 'tap_target' ? 'full' : 'none'));
+    if (!kinds.includes('more-info')) delete out.tap_entity;
+    if (!kinds.includes('navigate')) delete out.navigation_path;
+    if (s.tabs.length) {
+      const visible = Array.isArray(out.tabs) && out.tabs.length ? out.tabs : s.tabs;
+      if (Array.isArray(out.tabs) && (!out.tabs.length || (out.tabs.length === s.tabs.length && out.tabs.every((id, n) => id === s.tabs[n])))) delete out.tabs;
+      if (own(out, 'default_tab') && (out.default_tab === defaultTabFor(spec, visible) || !visible.includes(out.default_tab))) delete out.default_tab;
+    }
+    if (Array.isArray(out.quick_actions)) {
+      const fallback = defaultQuickActions(s);
+      if (out.quick_actions.length === fallback.length && out.quick_actions.every((id, n) => id === fallback[n])) delete out.quick_actions;
+    }
+    for (const key of Object.keys(spec.scope || {})) if (Array.isArray(out[key]) && !out[key].length) delete out[key];
+    return out;
+  }
+
+  // ---- missing entities -----------------------------------------------------
+  // Entities named in the card's own YAML: tap_entity and the entity of a
+  // more-info tap, hold or double tap. Statistic ids and tool options are the
+  // tool's business. Keys are config paths ('tap_entity', 'hold_action.entity').
+  const ENTITY_REF_LABEL = {tap_entity:'tap_entity', 'tap_target.entity':'tap_target', 'hold_action.entity':'hold_action', 'double_tap_action.entity':'double_tap_action'};
+  function entityRefs(raw) {
+    const out = [], c = raw && typeof raw === 'object' ? raw : {};
+    const add = (key, id) => { id = typeof id === 'string' ? id.trim() : ''; if (ENTITY_ID.test(id) && !out.some(ref => ref.id === id)) out.push({key, id}); };
+    add('tap_entity', c.tap_entity);
+    for (const key of ['tap_target', 'hold_action', 'double_tap_action']) if (c[key] && typeof c[key] === 'object' && !Array.isArray(c[key])) add(`${key}.entity`, c[key].entity);
+    return out;
+  }
+  // Nothing is reported before Home Assistant has sent its states.
+  function missingEntities(raw, hass) {
+    const states = hass?.states;
+    if (!states || typeof states !== 'object') return [];
+    let loaded = false; for (const _ in states) { loaded = true; break; }
+    return loaded ? entityRefs(raw).filter(ref => !own(states, ref.id)) : [];
+  }
+  // {short, line, long}: short heading, line for a button or tile, long text for
+  // the tooltip, the spoken label, Compact's notice and the full card. Each id is
+  // followed by the editor's label of its field in the user's language.
+  function missingEntityNotice(missing, options = {}) {
+    const list = Array.isArray(missing) ? missing.filter(ref => ref && typeof ref.id === 'string') : [];
+    const i = String(options.language || 'en').startsWith('pl') ? 1 : 0, t = (en, pl) => i ? pl : en;
+    const many = list.length > 1;
+    const short = many ? t('Entities not found', 'Nie znaleziono encji') : t('Entity not found', 'Nie znaleziono encji');
+    const line = many ? t('Missing entities', 'Brak encji') : t('Missing entity', 'Brak encji');
+    const field = key => { const text = LABELS[ENTITY_REF_LABEL[key]]?.[i]; return text ? text.charAt(0).toLocaleLowerCase(i ? 'pl' : 'en') + text.slice(1) : ''; };
+    const names = list.map(ref => field(ref.key) ? `${ref.id} (${field(ref.key)})` : ref.id).join(', ');
+    const help = options.admin === true
+      ? t('Edit this card and choose an existing entity in the visual editor, or correct the entity id in YAML.', 'Edytuj tę kartę i wybierz istniejącą encję w edytorze wizualnym albo popraw identyfikator encji w YAML.')
+      : t('Ask an administrator to update this card.', 'Poproś administratora o aktualizację tej karty.');
+    return {short, line, long:`${short}: ${names}. ${many ? t('They may have been renamed or removed.', 'Mogły zostać przemianowane lub usunięte.') : t('It may have been renamed or removed.', 'Mogła zostać przemianowana lub usunięta.')} ${help}`};
+  }
+
+  // ---- registration -------------------------------------------------------
+  // A resource loaded twice (HACS + manual, two dashboards) must not throw.
+  function registerCardOnce(win, tag, ctor, customCardEntry) {
+    let defined = false, listed = false;
+    if (!win.customElements.get(tag)) { win.customElements.define(tag, ctor); defined = true; }
+    if (customCardEntry) {
+      if (!Array.isArray(win.customCards)) win.customCards = [];
+      if (!win.customCards.some(card => card && card.type === customCardEntry.type)) { win.customCards.push({...customCardEntry}); listed = true; }
+    }
+    return {defined, listed};
+  }
+
+  return {
+    VERSION:LAYOUT_VERSION, VARIANTS, METRICS, BUTTON_METRICS:copy(BUTTON), GRID:copy(GRID), DIALOG_TAG, DIALOG_REVISION, layoutCss, tileCss:layoutCss,
+    normalizeCardLayoutConfig, cardGridOptions, cardSize, estimateRows,
+    tapAction, fireTapAction, bindCardActions, fullConfigFor, showTitle, displayNameFor, defineFullCardDialog, openFullCardDialog, tabbableElements, tabTrapTarget, returnTarget,
+    appearanceVars, renderSummary, renderCardSummary, tileMarkup,
+    editorSchema, editorLabels, configForm, mergeEditorValue, registerCardOnce,
+    entityRefs, missingEntities, missingEntityNotice,
+  };
+}
+// HA_CARD_LAYOUT_END
+const VWM_LAYOUT_API = createCardLayoutV1();
+
 // XSS protection helper (reuse global from panel, fallback for standalone)
 const _asText = (s) => String(s ?? '');
 // Icons in the card are Home Assistant's own mdi icons, never emoji (5.16.0).
@@ -226,9 +1029,11 @@ function _vwmLitreRange(lower, upper, locale) {
 // Home Assistant's profile "Number format", as its own cards apply it:
 // "language" (or none set) follows the language, "system" the browser,
 // "comma_decimal" 1,234.5, "decimal_comma" 1.234,5, "space_comma" 1 234,5.
+// The card speaks English, Polish and Italian; any other language gets English.
+const _vwmLang = (language) => ['pl', 'it'].find(code => String(language || '').toLowerCase().startsWith(code)) || 'en';
 function _vwmNumberLocale(hass, language) {
   const format = hass?.locale?.number_format;
-  const fallback = language === 'pl' ? 'pl-PL' : language === 'en' ? 'en-US' : (language || 'en-US');
+  const fallback = language === 'pl' ? 'pl-PL' : language === 'it' ? 'it-IT' : language === 'en' ? 'en-US' : (language || 'en-US');
   if (format === 'comma_decimal') return 'en-US';
   if (format === 'decimal_comma') return 'de-DE';
   if (format === 'space_comma') return 'fr-FR';
@@ -237,7 +1042,7 @@ function _vwmNumberLocale(hass, language) {
 }
 const SUPPORT_DISMISSED_KEY = 'ha-vacuum-water-monitor-support-dismissed';
 const supportDismissed = () => { try { return localStorage.getItem(SUPPORT_DISMISSED_KEY) === '1'; } catch (_) { return false; } };
-const ownDonateFooter = (lang = "en") => `<section class="donate-section" data-source="own-card"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer">${lang === "pl" ? "Opcjonalne wsparcie HA Tools" : "Optional support for HA Tools"}</a><button type="button" class="support-dismiss" aria-label="${lang === "pl" ? "Ukryj odnośnik wsparcia" : "Dismiss support link"}">×</button></section>`;
+const ownDonateFooter = (lang = "en") => `<section class="donate-section" data-source="own-card"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer">${lang === "pl" ? "Opcjonalne wsparcie HA Tools" : lang === "it" ? "Sostegno facoltativo a HA Tools" : "Optional support for HA Tools"}</a><button type="button" class="support-dismiss" aria-label="${lang === "pl" ? "Ukryj odnośnik wsparcia" : lang === "it" ? "Nascondi il link di sostegno" : "Dismiss support link"}">×</button></section>`;
 
 const VWM_DOMAIN = 'ha_vacuum_water_monitor';
 // The integration can be downloaded from the HACS catalog. Only then does the
@@ -249,7 +1054,7 @@ const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-close
 const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
 const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
 let vwmIntegrationNoticePending = null;
-const VWM_VERSION = '5.17.0';
+const VWM_VERSION = '5.18.0';
 const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
@@ -258,15 +1063,15 @@ const VWM_BASIS_UNCERTAINTY = { fleet_posterior: 15, owner_device: 20, manufactu
 // Interruption reason codes in words, shared by the unknown-balance note, the
 // Diagnostics and the integration's Repair (repairs.py REASON_GROUPS).
 const VWM_INTERRUPTION_GROUPS = [
-  [['sequential_phase_unobserved'], 'in a vacuum-then-mop mode the robot does not report which phase is running', 'w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa'],
-  [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania'],
-  [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć'],
-  [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania'],
-  [['initial_area_exposure_unobserved'], 'the start of cleaning was not observed', 'nie zaobserwowano początku sprzątania'],
-  [['dock_activity_volume_unmeasured'], 'the dock used water that cannot be measured', 'stacja zużyła wodę, której nie da się zmierzyć'],
+  [['sequential_phase_unobserved'], 'in a vacuum-then-mop mode the robot does not report which phase is running', 'w trybie „najpierw odkurzanie, potem mop” robot nie zgłasza, która faza trwa', 'in una modalità «prima aspirazione, poi lavaggio» il robot non indica quale fase è in corso'],
+  [['observed_setting_unavailable'], 'a cleaning setting had no reading during cleaning', 'ustawienie sprzątania nie miało odczytu podczas sprzątania', "un'impostazione di pulizia non aveva un valore durante la pulizia"],
+  [['accounting_context_changed'], 'a cleaning setting or signal changed mid-run in a way that could not be counted', 'w trakcie sprzątania zmieniło się ustawienie lub sygnał i tej części nie dało się policzyć', "durante la pulizia è cambiata un'impostazione o un segnale e quella parte non si è potuta contare"],
+  [['area_reset', 'area_anomaly'], 'the cleaned-area counter jumped or restarted during cleaning', 'licznik sprzątanej powierzchni skoczył lub zaczął od zera podczas sprzątania', 'il contatore della superficie pulita è saltato o ripartito da zero durante la pulizia'],
+  [['initial_area_exposure_unobserved'], 'the start of cleaning was not observed', 'nie zaobserwowano początku sprzątania', "l'inizio della pulizia non è stato osservato"],
+  [['dock_activity_volume_unmeasured'], 'the dock used water that cannot be measured', 'stacja zużyła wodę, której nie da się zmierzyć', 'la base ha usato acqua che non si può misurare'],
   [['gap_not_bridged', 'area_gap', 'area_unavailable', 'active_time_gap', 'vacuum_unavailable', 'status_unavailable',
     'duration_unavailable', 'distance_reset_or_anomaly', 'wet_exposure_unavailable', 'physical_area_unit_or_exposure_unavailable'],
-    "the robot's signals were unavailable for too long during cleaning", 'sygnały robota były zbyt długo niedostępne podczas sprzątania'],
+    "the robot's signals were unavailable for too long during cleaning", 'sygnały robota były zbyt długo niedostępne podczas sprzątania', 'i segnali del robot sono rimasti troppo a lungo non disponibili durante la pulizia'],
 ];
 
 const VWM_BASIS_LABEL = {
@@ -888,7 +1693,629 @@ const VWM_WATER_TEXT_PL = {
   "This device doesn't track water levels": "Śledzenie wody nie jest skonfigurowane dla tego urządzenia",
   "No estimate for this model yet; set the tank capacity to enable tracking.": "Brak oszacowania dla tego modelu. Ustaw pojemność śledzonego zbiornika, aby włączyć bilans wody.",
   "Tank capacity saved. No built-in consumption estimate for this model.": "Pojemność zbiornika zapisana. Brak wbudowanego oszacowania zużycia dla tego modelu.",
-  "Automatic consumption accounting needs a matching water-use rate and mopping signals.": "Automatyczne rozliczanie zużycia wymaga odpowiedniego tempa zużycia wody i sygnałów mopowania."
+  "Automatic consumption accounting needs a matching water-use rate and mopping signals.": "Automatyczne rozliczanie zużycia wymaga odpowiedniego tempa zużycia wody i sygnałów mopowania.",
+  "Measured water use per minute": "Zmierzone zużycie na minutę",
+  "Robot tank": "Zbiornik robota",
+  "Mop wash": "Mycie mopa",
+  "Coverage": "Powierzchnia",
+  "must be greater than zero": "musi być większe od zera",
+  "Low-water remaining percentage must be between 0 and 50": "Pozostała woda przy alarmie musi mieścić się między 0 a 50%",
+  "Estimated cleaning speed must be greater than zero and at most 5 m²/min": "Szacowana prędkość sprzątania musi być większa od zera i nie większa niż 5 m²/min",
+  "Each mopping mode needs a name and a value greater than zero": "Każdy tryb mopowania musi mieć nazwę i wartość większą od zera",
+  "Could not save:": "Nie zapisano:",
+  "Could not save. Try again.": "Nie udało się zapisać. Spróbuj ponownie.",
+  "Saving…": "Zapisywanie…",
+  "Could not save calibration. Please try again.": "Nie udało się zapisać kalibracji. Spróbuj ponownie.",
+  "Saved in Home Assistant for this device.": "Zapisano w Home Assistant dla tego urządzenia.",
+  "Could not clear calibration. Please try again.": "Nie udało się usunąć kalibracji. Spróbuj ponownie.",
+  "Custom calibration cleared.": "Usunięto własną kalibrację.",
+  "Completed mop washes (absolute integer counter)": "Ukończone mycia mopa (bezwzględny licznik całkowity)",
+  "Device": "Urządzenie",
+  "Device removed": "Usunięto urządzenie",
+  "Could not remove device. Please try again.": "Nie udało się usunąć urządzenia. Spróbuj ponownie.",
+  "Overdue": "Po terminie",
+  "The water counter is not ready yet. Check the vacuum entity configuration.": "Licznik wody nie jest jeszcze gotowy. Sprawdź konfigurację encji robota.",
+  "e.g.": "np.",
+  "Creating…": "Tworzenie…",
+  "Created": "Utworzono",
+  "Helper created. Press Save refill options to use it.": "Utworzono pomocnika. Naciśnij Zapisz opcje dolewania, aby go użyć.",
+  "No vacuum selected.": "Nie wybrano robota.",
+  "Could not save signal mapping. Please try again.": "Nie udało się zapisać mapowania sygnałów. Spróbuj ponownie.",
+  "Saved — signal mapping applied.": "Zapisano — mapowanie sygnałów działa.",
+  "Must start with vacuum.": "Musi zaczynać się od vacuum.",
+  "Added": "Dodano",
+  "Already added": "Już dodany",
+  "Vacuum": "Robot",
+  "An earlier version created these automations:": "Wcześniejsza wersja utworzyła te automatyzacje:",
+  "The options above now reset the tank directly. If a helper with this name exists, the automation also sets it to 0; keep the automation if that helper is your own counter:": "Powyższe opcje zerują teraz zbiornik bezpośrednio. Jeśli istnieje pomocnik o tej nazwie, automatyzacja ustawia go też na 0; zachowaj ją, jeśli to Twój własny licznik:",
+};
+const VWM_WATER_TEXT_IT = {
+  "Will the water last?": "L'acqua basterà?",
+  "About": "Circa",
+  "cleanings": "pulizie",
+  "The forecast appears after 3 mopping runs (recorded: {n} of 3)": "La previsione compare dopo 3 lavaggi (registrati: {n} di 3)",
+  "Forecast unavailable: tank balance or consumption profile is unknown.": "Previsione non disponibile: il bilancio del serbatoio o il profilo di consumo non è noto.",
+  "Uncertainty range unavailable": "Margine di incertezza non disponibile",
+  "How certain is the estimate?": "Quanto è affidabile la stima?",
+  "Estimated range; not a physical volume measurement.": "Intervallo stimato; non è una misura fisica del volume.",
+  "Comparison with the station signal, not a physical measurement.": "Confronto con il segnale della base, non è una misura fisica.",
+  "Chart": "Grafico",
+  "Data": "Dati",
+  "Tank": "Serbatoio",
+  "Error before learning": "Errore prima dell'apprendimento",
+  "Learning": "Apprendimento",
+  "Accepted": "Accettato",
+  "Not learned": "Non appreso",
+  "Reason unavailable": "Motivo non disponibile",
+  "I confirm there are no unmeasured transfers or other water uses from this tank during a measurement cycle.": "Confermo che durante un ciclo di misura questo serbatoio non ha altri trasferimenti o usi d'acqua non misurati.",
+  "Manufacturer data — limited estimate; not used automatically": "Dati del produttore: stima limitata, non usata automaticamente",
+  "No empty-tank history yet": "Nessuno svuotamento registrato finora",
+  "Typical error": "Errore tipico",
+  "Typical error after 3 accepted tanks": "Errore tipico dopo 3 serbatoi accettati",
+  "Estimate uncertainty": "Incertezza della stima",
+  "Uncertainty from": "Incertezza ricavata da",
+  "Settings in the estimate": "Impostazioni nella stima",
+  "Not reported by the integration": "Non comunicato dall'integrazione",
+  "Error": "Errore",
+  "Warning threshold (%)": "Soglia di avviso (%)",
+  "Critical threshold (%)": "Soglia critica (%)",
+  "Save thresholds": "Salva le soglie",
+  "Thresholds saved": "Soglie salvate",
+  "Enter thresholds from 1 to 99%; critical must be lower than warning.": "Inserisci soglie da 1 a 99%; quella critica deve essere inferiore a quella di avviso.",
+  "Could not save thresholds. Try again.": "Impossibile salvare le soglie. Riprova.",
+  "Only an administrator can change integration thresholds.": "Solo un amministratore può modificare le soglie dell'integrazione.",
+  "Card YAML overrides this threshold": "Il codice YAML della scheda sostituisce questa soglia",
+  "Create a reminder from the blueprint": "Crea un promemoria dal blueprint",
+  "The automation has its own threshold; changing these defaults does not change existing reminders.": "L'automazione ha una soglia propria; cambiare questi valori predefiniti non modifica i promemoria esistenti.",
+  "At this tank capacity": "Con questa capacità del serbatoio",
+  "Maintenance": "Manutenzione",
+  "How it works": "Come funziona",
+  "Details": "Dettagli",
+  "Calibration and measurements": "Calibrazione e misure",
+  "Robots": "Robot",
+  "Refilling": "Rabbocco",
+  "Thresholds and reminders": "Soglie e promemoria",
+  "Notifications": "Notifiche",
+  "Signals": "Segnali",
+  "Model and capacity": "Modello e capacità",
+  "Settings sections": "Sezioni delle impostazioni",
+  "signals": "segnali",
+  "automatic": "automatici",
+  "manual": "manuali",
+  "No station alert": "Nessun avviso dalla base",
+  "Station needs attention": "La base richiede attenzione",
+  "Card appearance and sensor overrides remain in the dashboard YAML editor.": "L'aspetto della scheda e i sensori scelti a mano restano nell'editor YAML della plancia.",
+  "Water needs attention": "L'acqua richiede attenzione",
+  "Tracked tank: empty anchor": "Serbatoio monitorato: riferimento di vuoto",
+  "Tank empty": "Serbatoio vuoto",
+  "Tank empty — press Refilled after filling": "Serbatoio vuoto: premi Riempito dopo averlo riempito",
+  "Refill the tank to resume the forecast.": "Riempi il serbatoio per riavere la previsione.",
+  "The level is a VWM estimate, not a physical volume measurement.": "Il livello è una stima di VWM, non una misura fisica del volume.",
+  "Only a qualified full cycle can update nominal learning.": "Solo un ciclo completo valido può aggiornare l'apprendimento nominale.",
+  "Marked with “The tank is empty now”": "Segnato con «Il serbatoio ora è vuoto»",
+  "Station signal": "Segnale della base",
+  "Tracked tank: low-water anchor": "Serbatoio monitorato: riferimento di acqua bassa",
+  "VWM estimate": "Stima di VWM",
+  "Critical water level": "Livello dell'acqua critico",
+  "Station reports water shortage": "La base segnala mancanza d'acqua",
+  "Clean water tank removed": "Serbatoio dell'acqua pulita rimosso",
+  "Clean water tank empty or not installed": "Serbatoio dell'acqua pulita vuoto o non inserito",
+  "Dirty water tank removed": "Serbatoio dell'acqua sporca rimosso",
+  "Dirty water tank full": "Serbatoio dell'acqua sporca pieno",
+  "Check the listed tanks. Empty the dirty-water tank or put it back in place.": "Controlla i serbatoi indicati. Svuota il serbatoio dell'acqua sporca o rimettilo al suo posto.",
+  "Refill needed — the tracked tank is empty.": "Serve un rabbocco: il serbatoio monitorato è vuoto.",
+  "Last accounting interruption": "Ultima interruzione del conteggio",
+  "Interruption reason codes": "Codici del motivo dell'interruzione",
+  "Reported area": "Superficie comunicata",
+  "Area at interruption": "Superficie all'interruzione",
+  "Area change / limit": "Variazione / limite della superficie",
+  "Observation interval": "Intervallo di osservazione",
+  "VWM version at interruption": "Versione di VWM all'interruzione",
+  "Balance restored": "Bilancio ripristinato",
+  "Learning status": "Stato dell'apprendimento",
+  "Learned tanks": "Serbatoi appresi",
+  "Correction factor": "Fattore di correzione",
+  "Check the tanks": "Controlla i serbatoi",
+  "Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.": "Controlla i serbatoi indicati. Riempi il serbatoio monitorato dell'acqua pulita, poi conferma con Riempito.",
+  "Time unavailable": "Ora non disponibile",
+  "Source": "Origine",
+  "Station water-shortage sensor": "Sensore di mancanza d'acqua della base",
+  "Clean-water sensor": "Sensore dell'acqua pulita",
+  "Dirty-water sensor": "Sensore dell'acqua sporca",
+  "No alert from this sensor": "Nessun avviso da questo sensore",
+  "Station signal unavailable": "Segnale della base non disponibile",
+  "Level anchored by an estimate; this is not a physical volume measurement.": "Livello riferito a una stima; non è una misura fisica del volume.",
+  "Recorded floor doses": "Consumi registrati sul pavimento",
+  "Recorded mop-wash doses": "Consumi registrati per il lavaggio dei panni",
+  "Recorded whole-cycle doses": "Consumi registrati per ciclo completo",
+  "Recorded sensor doses": "Consumi registrati dal sensore",
+  "Dose provenance": "Origine dei consumi",
+  "Recorded since this ledger started; nominal level anchors are separate. A measured profile is still a prediction for later sessions.": "Registrato dall'inizio di questo registro; i riferimenti di livello nominali sono separati. Anche un profilo misurato resta una previsione per le sessioni successive.",
+  "HA signal unavailable; declarations cannot override it.": "Segnale di HA non disponibile; le dichiarazioni non possono sostituirlo.",
+  "Physical whole-cycle calibration.": "Calibrazione fisica a ciclo completo.",
+  "The completed session uses a confirmed local total-dose profile within its measured area range. It replaces that session’s floor and wash estimate. Training spread is not verified physical accuracy; see local measurement quality for independent validation.": "La sessione terminata usa un profilo locale confermato di consumo totale, entro la superficie misurata. Sostituisce la stima di pavimento e lavaggi di quella sessione. La dispersione dell'apprendimento non è una precisione fisica verificata; per la verifica indipendente vedi la qualità delle misure locali.",
+  "Whole-cycle estimate pending.": "Stima a ciclo completo in attesa.",
+  "A local total-dose profile can be qualified only after a complete session. Current usage is provisional; missing coverage or an area outside the measured range cannot use that profile.": "Un profilo locale di consumo totale può essere accettato solo dopo una sessione completa. Il consumo attuale è provvisorio; se manca la superficie o è fuori dall'intervallo misurato, il profilo non si può usare.",
+  "The empty signal anchors the estimated level. Only a qualified full cycle can update nominal learning; it is not a physical volume measurement.": "Il segnale di vuoto fissa il livello stimato. Solo un ciclo completo valido può aggiornare l'apprendimento nominale; non è una misura fisica del volume.",
+  "Confirm the technical settings before saving.": "Conferma le impostazioni tecniche prima di salvare.",
+  "Could not save collection settings. Check technical values and connection.": "Impossibile salvare le impostazioni di raccolta. Controlla i valori tecnici e la connessione.",
+  "Enable this contribution preview": "Attiva l'anteprima del contributo",
+  "Held-out maximum error": "Errore massimo sui dati di verifica",
+  "I checked these technical settings for future cycles.": "Ho controllato queste impostazioni tecniche per i cicli futuri.",
+  "I reviewed this exact packet and agree to publish it under CC BY 4.0.": "Ho controllato esattamente questo pacchetto e accetto di pubblicarlo con licenza CC BY 4.0.",
+  "Independent accuracy is unverified.": "La precisione indipendente non è verificata.",
+  "Inspect every field before consent. Download the packet and attach it manually; opening the blank form does not upload it.": "Controlla ogni campo prima di dare il consenso. Scarica il pacchetto e allegalo a mano; aprire il modulo vuoto non lo carica.",
+  "Local measurement quality": "Qualità delle misure locali",
+  "Normal tracking continues automatically. Missing wash and device settings can be declared here for future collection. This does not change the robot or old history. Leave unknown values blank; use not_applicable only for settings this device does not have.": "Il monitoraggio normale continua da solo. Qui puoi dichiarare le impostazioni mancanti di lavaggio e del dispositivo per le raccolte future. Il robot e la cronologia passata non cambiano. Lascia vuoti i valori che non conosci; usa not_applicable solo per le impostazioni che questo dispositivo non ha.",
+  "Open maintained measurement form": "Apri il modulo di misura",
+  "Prepare optional future measurements": "Prepara misure future facoltative",
+  "Rejected outliers": "Valori anomali scartati",
+  "Resolution and training spread": "Risoluzione e dispersione dell'apprendimento",
+  "Sample": "Campione",
+  "Save a confirmed physical measurement before contributing.": "Salva una misura fisica confermata prima di contribuire.",
+  "Save collection settings": "Salva le impostazioni di raccolta",
+  "Saved for future collection. Old cycles stay unchanged.": "Salvato per le raccolte future. I cicli passati restano invariati.",
+  "Saved physical measurement": "Misura fisica salvata",
+  "Share a confirmed measurement (optional)": "Condividi una misura confermata (facoltativo)",
+  "Sharing starts OFF. Select a saved physical measurement, inspect its exact JSON, then consent to publication for this packet. Nothing is sent automatically.": "La condivisione parte DISATTIVATA. Scegli una misura fisica salvata, controlla il suo JSON esatto, poi acconsenti alla pubblicazione di questo pacchetto. Niente viene inviato da solo.",
+  "Technical metadata can identify a device indirectly. GitHub exposes your account. Request withdrawal in the repository; public copies may remain. Unknown context requires maintainer review and never enables a runtime rate.": "I dati tecnici possono identificare indirettamente un dispositivo. GitHub mostra il tuo account. Puoi chiederne il ritiro nel repository; possono restare copie pubbliche. Un contesto sconosciuto richiede il controllo di chi mantiene il progetto e non attiva mai un consumo in uso.",
+  "Unknown; use not_applicable only if absent": "Sconosciuto; usa not_applicable solo se assente",
+  "Whole-cycle ml/m² is an experimental total-dose approximation within the measured area range. It does not identify separate wash or floor rates. Training spread excludes unknown systematic bias; outside the measured range, available automatic estimates continue.": "I ml/m² a ciclo completo sono un'approssimazione sperimentale del consumo totale, entro la superficie misurata. Non distinguono lavaggi e pavimento. La dispersione dell'apprendimento non comprende errori sistematici ignoti; fuori dall'intervallo misurato continuano le stime automatiche disponibili.",
+  "confirmed sample(s)": "campioni confermati",
+  "Observed in HA; declarations cannot override it.": "Rilevato in HA; le dichiarazioni non possono sostituirlo.",
+  "Declare only a known technical setting for future cycles.": "Dichiara solo un'impostazione tecnica nota per i cicli futuri.",
+  "I always fill this reservoir to full at a detected refill.": "Quando viene rilevato un rabbocco, riempio sempre questo serbatoio fino in fondo.",
+  "Future detected refills can qualify nominal full-to-empty learning. This declaration does not measure ml or change previous cycles. Leave it off if you sometimes top up partially.": "I prossimi rabbocchi rilevati possono valere per l'apprendimento nominale da pieno a vuoto. Questa dichiarazione non misura i ml e non cambia i cicli passati. Lasciala disattivata se a volte aggiungi solo un po' d'acqua.",
+  "Confirmed full-refill practice (optional)": "Abitudine confermata di riempire del tutto (facoltativo)",
+  "Contribute confirmed measurements from the History tab. Nominal empty-tank corrections are not physical volume samples.": "Contribuisci con misure confermate dalla scheda Cronologia. Le correzioni nominali da serbatoio vuoto non sono campioni fisici di volume.",
+  "Closing the lid rebases the estimated level. Full-refill confirmation is required for nominal learning.": "La chiusura del coperchio fa ripartire il livello stimato. Per l'apprendimento nominale serve la conferma del riempimento completo.",
+  "I always refill to the same full level after these automatic signals.": "Dopo questi segnali automatici riempio sempre fino allo stesso livello.",
+  "This declaration qualifies future automatic refills for nominal learning. It does not measure millilitres or change old cycles. Leave it OFF if a lid or cleared error can occur without a full refill.": "Questa dichiarazione rende validi i prossimi rabbocchi automatici per l'apprendimento nominale. Non misura i millilitri e non cambia i cicli passati. Lasciala DISATTIVATA se il coperchio o l'errore risolto possono verificarsi senza un riempimento completo.",
+  "active": "attivo",
+  "(active profile)": "(profilo attivo)",
+  "mop system unknown": "sistema di lavaggio sconosciuto",
+  "no estimate": "nessuna stima",
+  "Estimated wash:": "Lavaggio stimato:",
+  "ml/cycle": "ml/ciclo",
+  "ml clean-water capacity": "ml di capacità dell'acqua pulita",
+  "clean-water capacity unknown": "capacità dell'acqua pulita sconosciuta",
+  "m² / fill (tested max)": "m² / pieno (massimo provato)",
+  "m² / charge": "m² / carica",
+  "estimated mop modes": "modalità di lavaggio stimate",
+  "Estimated water usage by mode": "Consumo d'acqua stimato per modalità",
+  "labelled estimate": "stima dichiarata",
+  "capacity unknown": "capacità sconosciuta",
+  "tank (floor only)": "serbatoio (solo pavimento)",
+  "No estimate for this model yet.": "Per questo modello non c'è ancora una stima.",
+  "Mop wash in dock:": "Lavaggio dei panni nella base:",
+  "manufacturer data": "dati del produttore",
+  "low": "basso",
+  "medium": "medio",
+  "high": "alto",
+  "max/deep": "massimo/profondo",
+  "Based on owner-device estimates checked against empty-tank signals": "Basata su stime di dispositivi degli utenti, confrontate con i segnali di serbatoio vuoto",
+  "calibrates automatically.": "si calibra da sola.",
+  "tracked clean-water capacity: dock tank for auto-refill models, otherwise the robot's built-in tank. Published robot and dirty-water capacities are shown separately in the model facts.": "capacità monitorata dell'acqua pulita: serbatoio della base per i modelli con ricarica automatica, altrimenti il serbatoio integrato nel robot. Le capacità pubblicate del robot e dell'acqua sporca sono indicate a parte nei dati del modello.",
+  "estimated area the robot cleans on one full tank in given mode.": "superficie stimata che il robot pulisce con un serbatoio pieno nella modalità indicata.",
+  "reported area on one battery charge (regardless of water).": "superficie dichiarata con una carica della batteria (a prescindere dall'acqua).",
+  "Learned from calibrated devices of this model. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Appreso da dispositivi calibrati di questo modello. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Owner-device estimate; physical volume not independently measured. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Stima da un dispositivo di un utente; volume fisico non misurato in modo indipendente. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Manufacturer-declared quantity. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Quantità dichiarata dal produttore. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Independent review measurement. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Misura da una recensione indipendente. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Transferred from a closely related model. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Ripreso da un modello molto simile. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Typical for this mop system; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Tipico di questo sistema di lavaggio; si calibra da solo. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Typical for this mop system (labelled estimate). No verified automatic empty-tank signal: confirm refills with Refilled and press “The tank is empty now” when it runs dry, so the estimate calibrates; or enter your measured rate.": "Tipico di questo sistema di lavaggio (stima dichiarata). Nessun segnale automatico verificato di serbatoio vuoto: conferma i rabbocchi con Riempito e premi «Il serbatoio ora è vuoto» quando finisce l'acqua, così la stima si calibra; oppure inserisci il consumo che hai misurato.",
+  "Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "Model not recognised: set the tank capacity to enable percentages.": "Modello non riconosciuto: imposta la capacità del serbatoio per vedere le percentuali.",
+  "roller": "a rullo",
+  "rotating": "rotante",
+  "vibrating": "vibrante",
+  "static": "statico",
+  "Needs a refill baseline.": "Serve un rabbocco di partenza.",
+  "Accounting paused.": "Conteggio in pausa.",
+  "Measured volume.": "Volume misurato.",
+  "The configured sensor for this reservoir takes precedence over all estimates.": "Il sensore configurato per questo serbatoio ha la precedenza su tutte le stime.",
+  "The water warning does not identify the tracked reservoir. Accounting is unchanged.": "L'avviso sull'acqua non indica quale serbatoio riguarda. Il conteggio resta invariato.",
+  "Low-water threshold has no measured remaining volume. It cannot calibrate consumption.": "La soglia di acqua bassa non ha un volume residuo misurato. Non può calibrare il consumo.",
+  "Model or accounting signals changed. A new sample baseline is being established.": "Il modello o i segnali del conteggio sono cambiati. Si sta creando un nuovo punto di partenza.",
+  "The vacuum is missing or unavailable. Accounting is paused.": "Il robot manca o non è disponibile. Il conteggio è in pausa.",
+  "The configured duration signal is unavailable. No elapsed time is inferred.": "Il segnale di durata configurato non è disponibile. Il tempo trascorso non viene dedotto.",
+  "The authoritative volume sensor is unavailable. Estimates will not replace it.": "Il sensore di volume di riferimento non è disponibile. Le stime non lo sostituiscono.",
+  "Confirm which reservoir the volume sensor measures.": "Conferma quale serbatoio misura il sensore di volume.",
+  "Dock clean-water tank status": "Stato del serbatoio dell'acqua pulita della base",
+  "Dock dirty-water tank status": "Stato del serbatoio dell'acqua sporca della base",
+  "Tank status reports conditions such as empty or missing, not the volume in ml. Recognized states depend on the integration. Water remaining may be estimated; a volume sensor measures it.": "Lo stato del serbatoio segnala condizioni come vuoto o assente, non il volume in ml. Gli stati riconosciuti dipendono dall'integrazione. L'acqua rimasta può essere stimata; un sensore di volume la misura.",
+  "Volume sensor must publish mL or L.": "Il sensore di volume deve fornire mL o L.",
+  "Typical for this mop system": "Tipico di questo sistema di lavaggio",
+  "Generic mopping estimate": "Stima generica del lavaggio",
+  "Generic estimate for an unknown model — calibrates after “The tank is empty now”": "Stima generica per un modello sconosciuto: si calibra dopo «Il serbatoio ora è vuoto»",
+  "Based on manufacturer-declared quantities": "Basata su quantità dichiarate dal produttore",
+  "Based on an independent review measurement": "Basata su una misura da una recensione indipendente",
+  "Based on a closely related model": "Basata su un modello molto simile",
+  "Learned from calibrated robots of this model": "Appresa da robot calibrati di questo modello",
+  "Labelled estimate": "Stima dichiarata",
+  "Recorded": "Registrato",
+  "Effective": "Effettivo",
+  "Tracked reservoir capacity": "Capacità del serbatoio monitorato",
+  "capacity": "capacità",
+  "no measurement": "nessuna misura",
+  "source unavailable": "origine non disponibile",
+  "Measured event stream": "Flusso di eventi misurati",
+  "This robot does not expose a signal that shows when it mops (mop attached, mop mode or water level). Map one in Settings → Signal mapping so water use can be estimated.": "Questo robot non fornisce un segnale che indichi quando lava (panno montato, modalità di lavaggio o livello dell'acqua). Assegnane uno in Impostazioni → Mappatura dei segnali per poter stimare il consumo d'acqua.",
+  "Accounting status unknown.": "Stato del conteggio sconosciuto.",
+  "No authoritative usage capability was supplied by the integration.": "L'integrazione non fornisce una misura affidabile del consumo.",
+  "Generic mopping estimate; calibrates automatically. Unknown capacities stay unknown; the device calibrates its own scale from empty-tank signals.": "Stima generica del lavaggio; si calibra da sola. Le capacità sconosciute restano tali; il dispositivo calibra la propria scala con i segnali di serbatoio vuoto.",
+  "any mode": "qualsiasi modalità",
+  "unknown": "sconosciuto",
+  "Optional support for HA Tools": "Sostegno facoltativo a HA Tools",
+  "Dismiss support link": "Nascondi il link di sostegno",
+  "Mop signal needed.": "Serve un segnale di lavaggio.",
+  "Tracked reservoir is empty.": "Il serbatoio monitorato è vuoto.",
+  "Low-water alert confirmed.": "Avviso di acqua bassa confermato.",
+  "Missing rate.": "Consumo mancante.",
+  "Automatic estimate is paused until an applicable measured calibration rate is available.": "La stima automatica è in pausa finché non c'è un consumo misurato applicabile.",
+  "Unavailable signal.": "Segnale non disponibile.",
+  "Automatic estimate is waiting for a usable configured same-device status or area signal.": "La stima automatica attende uno stato o una superficie utilizzabile dello stesso dispositivo.",
+  "Calibrated for this robot.": "Calibrato per questo robot.",
+  "Estimating now.": "Stima in corso.",
+  "Estimated usage.": "Consumo stimato.",
+  "Measured calibration active.": "Calibrazione misurata attiva.",
+  "This manual-only model is currently accounting from your measured calibration and same-device signal.": "Questo modello solo manuale viene conteggiato con la tua calibrazione misurata e un segnale dello stesso dispositivo.",
+  "Manual-only.": "Solo manuale.",
+  "This model has capacity data but no published automatic usage telemetry. Add calibration and use manual refill to maintain the estimate.": "Per questo modello è nota la capacità, ma non ci sono dati automatici di consumo. Aggiungi una calibrazione e conferma i rabbocchi a mano per mantenere la stima.",
+  "Active automatic estimate.": "Stima automatica attiva.",
+  "Automatic estimate ready.": "Stima automatica pronta.",
+  "Select a recorded cycle. Optionally enter the water measured to refill the same reservoir to its starting level and your measurement resolution. Review the draft before downloading; nothing is uploaded.": "Scegli un ciclo registrato. Se vuoi, inserisci l'acqua misurata per riportare lo stesso serbatoio al livello iniziale e la risoluzione della misura. Controlla la bozza prima di scaricarla; niente viene caricato.",
+  "Recorded cycle": "Ciclo registrato",
+  "Cycle": "Ciclo",
+  "Measured refill (ml)": "Rabbocco misurato (ml)",
+  "Measurement resolution (ml)": "Risoluzione della misura (ml)",
+  "Private measured calibration": "Calibrazione misurata privata",
+  "Save a full-to-full refill for this device. Three distinct complete cycles with the same historical settings fit a whole-cycle dose per m². Independent validation cycles never change that fit. Partial cycles, missing context and changed settings cannot be used.": "Salva un rabbocco da pieno a pieno per questo dispositivo. Tre cicli completi diversi con le stesse impostazioni determinano un consumo per m² a ciclo completo. I cicli di verifica indipendente non cambiano mai questo calcolo. Non si possono usare cicli parziali, senza contesto o con impostazioni cambiate.",
+  "Instrument": "Strumento",
+  "Graduated jug": "Caraffa graduata",
+  "Scale (water, converted to ml)": "Bilancia (acqua, convertita in ml)",
+  "Flow meter": "Misuratore di portata",
+  "Sample purpose": "Scopo del campione",
+  "Training": "Apprendimento",
+  "Independent validation": "Verifica indipendente",
+  "Same full reservoir level before and after; no intermediate refill or unmeasured transfer": "Stesso livello pieno del serbatoio prima e dopo; nessun rabbocco intermedio o trasferimento non misurato",
+  "Complete cycle observed from zero area, with unchanged settings and no interruption": "Ciclo completo osservato da superficie zero, con impostazioni invariate e senza interruzioni",
+  "Save private measurement": "Salva la misura privata",
+  "The draft excludes identifiers and dates. Historical settings still need verification; estimates and elapsed time are not physical measurements or active mopping time.": "La bozza esclude identificativi e date. Le impostazioni passate vanno ancora verificate; stime e tempo trascorso non sono misure fisiche né tempo di lavaggio attivo.",
+  "Preview contribution draft": "Anteprima della bozza del contributo",
+  "Contribution draft preview": "Anteprima della bozza del contributo",
+  "Download reviewed draft": "Scarica la bozza controllata",
+  "No recorded cycle available.": "Nessun ciclo registrato disponibile.",
+  "historical context": "contesto registrato",
+  "complete single-context cycle": "ciclo completo con un solo contesto",
+  "measured area": "superficie misurata",
+  "Not ready for fitting:": "Non pronto per il calcolo:",
+  "Current settings cannot fill historical gaps.": "Le impostazioni attuali non possono colmare le lacune del passato.",
+  "Historical context and complete area are recorded. Confirm the physical measurement boundaries below.": "Contesto e superficie completa sono registrati. Conferma qui sotto i limiti della misura fisica.",
+  "Enter measured ml and resolution, then confirm both measurement boundaries.": "Inserisci i ml misurati e la risoluzione, poi conferma entrambi i limiti della misura.",
+  "Saved privately.": "Salvato in privato.",
+  "sample(s)": "campioni",
+  "device calibration available within its measured area range. Independent accuracy remains separate.": "calibrazione del dispositivo disponibile entro la superficie misurata. La precisione indipendente resta separata.",
+  "for these settings; at least three distinct training cycles are needed.": "per queste impostazioni; servono almeno tre cicli di apprendimento diversi.",
+  "Could not save. Check complete historical context, measurement boundaries, duplicate cycle and connection.": "Impossibile salvare. Controlla il contesto registrato, i limiti della misura, un eventuale ciclo doppio e la connessione.",
+  "Enter both measured refill and a positive resolution in ml.": "Inserisci sia il rabbocco misurato sia una risoluzione positiva in ml.",
+  "Preparing preview…": "Preparazione dell'anteprima…",
+  "Could not download the reviewed draft. Please try again.": "Impossibile scaricare la bozza controllata. Riprova.",
+  "Review every field. Missing context must be completed before submission. Nothing has been uploaded.": "Controlla ogni campo. Il contesto mancante va completato prima dell'invio. Niente è stato caricato.",
+  "Could not prepare the draft. Check the connection and recorded cycle, then retry.": "Impossibile preparare la bozza. Controlla la connessione e il ciclo registrato, poi riprova.",
+  "Model identifier": "Identificativo del modello",
+  "Retail variant": "Variante commerciale",
+  "Dock variant": "Variante della base",
+  "Firmware": "Firmware",
+  "Integration": "Integrazione",
+  "Integration version": "Versione dell'integrazione",
+  "Reservoir": "Serbatoio",
+  "Action": "Azione",
+  "Route": "Percorso",
+  "Passes": "Passaggi",
+  "Mop wash mode": "Modalità di lavaggio dei panni",
+  "Mop wash frequency": "Frequenza di lavaggio dei panni",
+  "Mop wash temperature": "Temperatura di lavaggio dei panni",
+  "Adaptive mode": "Modalità adattiva",
+  "Detergent mode": "Modalità del detergente",
+  "Task scope": "Ambito dell'attività",
+  "Suction level": "Livello di aspirazione",
+  "Carpet policy": "Regola per i tappeti",
+  "Model": "Modello",
+  "Water usage (ml/m²)": "Consumo d'acqua (ml/m²)",
+  "Coverage / tank": "Superficie / serbatoio",
+  "Coverage / charge": "Superficie / carica",
+  "Notes": "Note",
+  "Share this model’s calibration summary to help improve initial estimates. Nothing is sent automatically: review the data and submit it yourself. The summary contains model, mop system, integration, capacity and tank calibration results; it excludes device names, identifiers, accounts, dates, rooms, maps, areas and firmware. Your GitHub username is visible on the issue.": "Condividi il riepilogo della calibrazione di questo modello per migliorare le stime iniziali. Niente viene inviato da solo: controlla i dati e inviali tu. Il riepilogo contiene modello, sistema di lavaggio, integrazione, capacità e risultati della calibrazione del serbatoio; esclude nomi dei dispositivi, identificativi, account, date, stanze, mappe, superfici e firmware. Nella segnalazione è visibile il tuo nome utente GitHub.",
+  "Home Assistant reports no assignable entities for": "Home Assistant non segnala entità assegnabili per",
+  "The robot’s sensors must belong to the same HA device before they can be selected here.": "I sensori del robot devono appartenere allo stesso dispositivo HA per poterli scegliere qui.",
+  "Optional measurements and contribution drafts": "Misure facoltative e bozze di contributo",
+  "Normal water tracking does not require these measurements. Use them only if you want to provide independently measured data.": "Per il normale monitoraggio dell'acqua queste misure non servono. Usale solo se vuoi fornire dati misurati in modo indipendente.",
+  "Current session": "Sessione in corso",
+  "Area cleaned": "Superficie pulita",
+  "Water used": "Acqua usata",
+  "Duration": "Durata",
+  "Today": "Oggi",
+  "Yesterday": "Ieri",
+  "Last Session (HA)": "Ultima sessione (HA)",
+  "Logged Sessions": "Sessioni registrate",
+  "No session history available. Start a cleaning to record sessions.": "Nessuna cronologia delle sessioni. Avvia una pulizia per registrarle.",
+  "Log Manual Session": "Registra una sessione a mano",
+  "Area m²": "Superficie m²",
+  "Water ml": "Acqua ml",
+  "Duration (e.g. 45m)": "Durata (es. 45m)",
+  "Log": "Registra",
+  "Dismiss": "Chiudi",
+  "All Devices": "Tutti i dispositivi",
+  "This Week (logged)": "Questa settimana (registrate)",
+  "sessions": "sessioni",
+  "m² cleaned": "m² puliti",
+  "L water": "L d'acqua",
+  "known": "noti",
+  "Robot configuration database": "Archivio delle configurazioni dei robot",
+  "Mode Legend": "Legenda delle modalità",
+  "Gentle water output": "Erogazione d'acqua delicata",
+  "Standard water output": "Erogazione d'acqua normale",
+  "High water output": "Erogazione d'acqua elevata",
+  "Deep cleaning": "Pulizia profonda",
+  "Sources": "Fonti",
+  "Profile refreshed. Your calibration and history are preserved.": "Profilo aggiornato. Calibrazione e cronologia sono conservate.",
+  "Could not refresh the profile. Please try again.": "Impossibile aggiornare il profilo. Riprova.",
+  "Enter at least one calibration value.": "Inserisci almeno un valore di calibrazione.",
+  "Saving to Home Assistant…": "Salvataggio in Home Assistant…",
+  "Saved. Refill options apply right away.": "Salvato. Le opzioni di rabbocco valgono da subito.",
+  "Signal mapping": "Mappatura dei segnali",
+  "Automatic": "Automatico",
+  "currently bound": "attualmente assegnato",
+  "several candidates found — please confirm": "trovati più candidati: conferma quello giusto",
+  "Save signal mapping": "Salva la mappatura dei segnali",
+  "Vacuum status": "Stato del robot",
+  "Cleaned area": "Superficie pulita",
+  "Cleaning time": "Tempo di pulizia",
+  "Mop mode": "Modalità di lavaggio",
+  "Water output level": "Livello di erogazione dell'acqua",
+  "Cleaning mode": "Modalità di pulizia",
+  "Mop attached": "Panno montato",
+  "Water tank attached": "Serbatoio dell'acqua montato",
+  "Water shortage": "Mancanza d'acqua",
+  "Dock clean water": "Acqua pulita della base",
+  "Dock dirty water": "Acqua sporca della base",
+  "Help improve estimates (optional, beta)": "Aiuta a migliorare le stime (facoltativo, beta)",
+  "Copy summary": "Copia il riepilogo",
+  "Submit on GitHub": "Invia su GitHub",
+  "I want to share calibration summaries without robot identifiers": "Voglio condividere i riepiloghi di calibrazione senza identificativi del robot",
+  "Nothing to share yet: the summary becomes available after the first calibrated empty tank.": "Non c'è ancora nulla da condividere: il riepilogo sarà disponibile dopo il primo serbatoio vuoto calibrato.",
+  "Add a robot first. Signal assignments are stored for each robot separately.": "Aggiungi prima un robot. I segnali vengono salvati separatamente per ogni robot.",
+  "Signals are detected automatically. Choose a signal here to replace automatic detection; choose Automatic to restore it.": "I segnali vengono rilevati da soli. Scegli qui un segnale per sostituire il rilevamento automatico; scegli Automatico per ripristinarlo.",
+  "Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.": "L'aggiornamento rilegge da Home Assistant il riconoscimento del robot. Capacità dei serbatoi, calibrazione, segnali assegnati e cronologia restano.",
+  "Use measured water loss for this reservoir and mode. A whole-cycle dock measurement includes washes: do not also enter a wash dose for that same water. Capacity and advertised floor coverage are not consumption measurements. The scope applies only to rates you enter here; changing the tank size restarts this robot's learned correction.": "Usa l'acqua consumata misurata per questo serbatoio e questa modalità. Una misura della base a ciclo completo comprende i lavaggi: non inserire anche un consumo di lavaggio per la stessa acqua. La capacità e la superficie pubblicizzata non sono misure di consumo. L'ambito vale solo per i consumi che inserisci qui; cambiare la capacità del serbatoio azzera la correzione appresa per questo robot.",
+  "Model details link to their sources. Water usage is an estimate unless a physical water sensor measures it.": "I dettagli del modello rimandano alle fonti. Il consumo d'acqua è una stima, salvo quando lo misura un sensore fisico.",
+  "HA Consumables": "Materiali di consumo di HA",
+  "Custom Maintenance": "Manutenzione personalizzata",
+  "Add Maintenance Item": "Aggiungi una voce di manutenzione",
+  "Name (e.g. Clean sensors)": "Nome (es. Pulire i sensori)",
+  "Every N days": "Ogni N giorni",
+  "Maintenance icon": "Icona della manutenzione",
+  "Wrench": "Chiave inglese",
+  "Brush": "Spazzola",
+  "Filter": "Filtro",
+  "Task": "Attività",
+  "Container": "Contenitore",
+  "Add": "Aggiungi",
+  "Mark as done today": "Segna come fatto oggi",
+  "Delete": "Elimina",
+  "Calibration measurement scope": "Ambito della misura di calibrazione",
+  "Whole cycle (includes dock washes)": "Ciclo completo (compresi i lavaggi nella base)",
+  "Floor only (dock washes measured separately)": "Solo pavimento (lavaggi nella base misurati a parte)",
+  "Measured water use (ml/active minute)": "Consumo d'acqua misurato (ml/minuto attivo)",
+  "Robot tank (ml)": "Serbatoio del robot (ml)",
+  "Mop washing (ml/cycle)": "Lavaggio dei panni (ml/ciclo)",
+  "Coverage / charge (m²)": "Superficie / carica (m²)",
+  "Remaining water at low-water alert (%)": "Acqua rimasta all'avviso di acqua bassa (%)",
+  "Mopping modes — mode name and ml/m² usage:": "Modalità di lavaggio: nome e consumo in ml/m²:",
+  "+ Add mode": "+ Aggiungi modalità",
+  "Save": "Salva",
+  "Clear": "Cancella",
+  "Mopping mode name": "Nome della modalità di lavaggio",
+  "Measured ml per square metre": "Ml misurati per metro quadrato",
+  "Missing your robot or have more accurate data?": "Manca il tuo robot o hai dati più precisi?",
+  "Report data or correction on GitHub": "Segnala dati o correzioni su GitHub",
+  "Effective calibration layers:": "Livelli di calibrazione in uso:",
+  "default → resolved profile → device": "predefinito → profilo riconosciuto → dispositivo",
+  "no device capacity override": "nessuna capacità impostata per il dispositivo",
+  "Estimate evidence:": "Basi della stima:",
+  "not available": "non disponibile",
+  "Distinct reservoirs:": "Serbatoi distinti:",
+  "No maintenance data available. Add your own items below.": "Nessun dato di manutenzione. Aggiungi qui sotto le tue voci.",
+  "Main Brush": "Spazzola principale",
+  "Side Brush": "Spazzola laterale",
+  "Sensor Cleaning": "Pulizia dei sensori",
+  "Dock Brush": "Spazzola della base",
+  "Dock Strainer": "Filtro a rete della base",
+  "After filling the tank, press Refilled in the Water tab. You can also use the other refill methods.": "Dopo aver riempito il serbatoio, premi Riempito nella scheda Acqua. Puoi usare anche gli altri metodi di rabbocco.",
+  "A cleared empty-tank alarm starts a new balance. Confirm a full refill unless the full-refill practice was already enabled. Disable this option if the alarm can clear without refilling.": "Quando l'allarme di serbatoio vuoto scompare, inizia un nuovo bilancio. Conferma il riempimento completo, a meno che tu non abbia già dichiarato di riempire sempre fino in fondo. Disattiva questa opzione se l'allarme può sparire senza rabbocco.",
+  "Choose a Home Assistant button. Pressing it confirms a full refill. Add it to a dashboard or connect it to a physical button.": "Scegli un pulsante di Home Assistant. Premerlo conferma un riempimento completo. Aggiungilo a una plancia o collegalo a un pulsante fisico.",
+  "With supported refill and empty-tank signals, calibration learns during normal cleaning. You do not need to test each mode. The measurements below are optional overrides.": "Con i segnali supportati di rabbocco e di serbatoio vuoto, la calibrazione impara durante la pulizia normale. Non devi provare ogni modalità. Le misure qui sotto sono valori facoltativi che la sostituiscono.",
+  "Your measurements (optional)": "Le tue misure (facoltative)",
+  "click to expand": "clicca per espandere",
+  "Refresh detected profile": "Aggiorna il profilo rilevato",
+  "Device management, tank reset methods and automations.": "Gestione dei dispositivi, metodi di rabbocco e automazioni.",
+  "Devices": "Dispositivi",
+  "Add, remove, or discover vacuum cleaners in Home Assistant.": "Aggiungi, rimuovi o cerca robot aspirapolvere in Home Assistant.",
+  "Discovered vacuums (not configured)": "Robot trovati (non configurati)",
+  "Manually added": "Aggiunto a mano",
+  "Manual vacuum addition": "Aggiunta manuale di un robot",
+  "Enter vacuum entity_id if auto-discovery didn't find it": "Inserisci l'entity_id del robot se la ricerca automatica non l'ha trovato",
+  "+ Add": "+ Aggiungi",
+  "Remove": "Rimuovi",
+  "Tank reset methods": "Metodi di rabbocco",
+  "Choose how Home Assistant detects a possible refill. A lid or cleared alarm needs full-tank confirmation unless you declared a full-refill practice.": "Scegli come Home Assistant rileva un possibile rabbocco. Un coperchio o un allarme risolto richiede la conferma del serbatoio pieno, a meno che tu non abbia dichiarato di riempire sempre fino in fondo.",
+  "On": "Sì",
+  "Off": "No",
+  "not available for this robot": "non disponibile per questo robot",
+  "Refilled button in this card": "Pulsante Riempito in questa scheda",
+  "Automatic from the dock": "Automatico dalla base",
+  "Refill automatically when the dock's empty-tank error clears": "Registra il rabbocco quando scompare l'errore di serbatoio vuoto della base",
+  "Dashboard or physical button": "Pulsante sulla plancia o fisico",
+  "— Not used —": "— Non usato —",
+  "+ Create input_button": "+ Crea input_button",
+  "Tank lid or door sensor": "Sensore del coperchio o dello sportello del serbatoio",
+  "Automation, script or NFC tag": "Automazione, script o tag NFC",
+  "Call this action from anything in Home Assistant:": "Richiama questa azione da qualsiasi punto di Home Assistant:",
+  "Save refill options": "Salva le opzioni di rabbocco",
+  "Add the robot at any time. A complete water balance starts after a detected refill or confirmation that the tank is full.": "Puoi aggiungere il robot in qualsiasi momento. Il bilancio completo dell'acqua inizia dopo un rabbocco rilevato o la conferma che il serbatoio è pieno.",
+  "No Water": "Senza acqua",
+  "EMPTY": "VUOTO",
+  "LOW WATER": "ACQUA BASSA",
+  "Unknown": "Sconosciuto",
+  "Critical": "Critico",
+  "Low": "Basso",
+  "Cleaning": "In pulizia",
+  "Idle": "Inattivo",
+  "Mop washing": "Lavaggio dei panni",
+  "Last session": "Ultima sessione",
+  "Filter life": "Durata del filtro",
+  "days": "giorni",
+  "Never": "Mai",
+  "Just now": "Proprio ora",
+  "Physical transfer balance": "Bilancio fisico dei trasferimenti",
+  "Transfer source": "Origine del trasferimento",
+  "External supply": "Alimentazione esterna",
+  "External drain": "Scarico esterno",
+  "Consumption method": "Metodo di calcolo del consumo",
+  "Evidence tier": "Livello di affidabilità",
+  "Estimate label": "Etichetta della stima",
+  "Declared quantity": "Quantità dichiarata",
+  "Estimate basis": "Base della stima",
+  "Estimate limitations": "Limiti della stima",
+  "Consumption profile": "Profilo di consumo",
+  "Dataset version": "Versione dei dati",
+  "Consumption evidence": "Basi del consumo",
+  "Observed holdout maximum error": "Errore massimo osservato nella verifica",
+  "Independent accuracy": "Precisione indipendente",
+  "Applicable exposure": "Utilizzo applicabile",
+  "Integration adapter": "Adattatore dell'integrazione",
+  "Signal contract": "Contratto dei segnali",
+  "Mop accounting gate": "Condizione per contare il lavaggio",
+  "Profile": "Profilo",
+  "Resolution": "Riconoscimento",
+  "Tracked reservoir": "Serbatoio monitorato",
+  "Not specified": "Non specificato",
+  "Accounting": "Conteggio",
+  "Active-time conversion": "Conversione dal tempo attivo",
+  "Mop system": "Sistema di lavaggio",
+  "Estimated accuracy": "Precisione stimata",
+  "Last empty tanks": "Ultimi serbatoi vuoti",
+  "Calibration check": "Controllo della calibrazione",
+  "Water level": "Livello dell'acqua",
+  "Signal gaps bridged": "Interruzioni di segnale superate",
+  "Recent refills": "Rabbocchi recenti",
+  "Device calibration": "Calibrazione del dispositivo",
+  "Water anchor": "Riferimento del livello",
+  "Tank percentages": "Percentuali dei serbatoi",
+  "Derived estimate, calibrated on this robot": "Stima derivata, calibrata su questo robot",
+  "Derived estimate": "Stima derivata",
+  "Measured calibration": "Calibrazione misurata",
+  "Measured": "Misurato",
+  "Not measured": "Non misurato",
+  "affirmative mop mode or attachment required": "serve la conferma della modalità di lavaggio o del panno montato",
+  "An unusual tank result waits for the next tank to confirm it": "Un risultato insolito attende la conferma del serbatoio successivo",
+  "Labelled estimate: cleaned area × route/water level + dock washes": "Stima dichiarata: superficie pulita × percorso/livello dell'acqua + lavaggi nella base",
+  "Refilled button": "Pulsante Riempito",
+  "automation / script": "automazione / script",
+  "refill button": "pulsante di rabbocco",
+  "tank lid": "coperchio del serbatoio",
+  "station alarm cleared": "allarme della base risolto",
+  "clean tank taken out and back": "serbatoio dell'acqua pulita tolto e rimesso",
+  "full: lid opened and clean tank taken out": "pieno: coperchio aperto e serbatoio dell'acqua pulita tolto",
+  "full: refilled after the empty alarm": "pieno: riempito dopo l'allarme di vuoto",
+  "Last tank event": "Ultimo evento del serbatoio",
+  "Settings changed; the forecast returns after 3 mopping runs with these settings (recorded: {n} of 3)": "Impostazioni cambiate; la previsione torna dopo 3 lavaggi con queste impostazioni (registrati: {n} di 3)",
+  "full confirmed by user": "pieno confermato dall'utente",
+  "full confirmed by automation": "pieno confermato da un'automazione",
+  "full-refill practice enabled": "abitudine di riempire del tutto attiva",
+  "Previous refill confirmed; recorded consumption retained.": "Rabbocco precedente confermato; il consumo registrato è conservato.",
+  "earlier version": "versione precedente",
+  "Refilled button (device page)": "Pulsante Riempito (pagina del dispositivo)",
+  "confirmed in Repairs": "confermato in Riparazioni",
+  "Calibration": "Calibrazione",
+  "Tracked tank": "Serbatoio monitorato",
+  "Model reference": "Riferimento del modello",
+  "Mop": "Panno",
+  "Est. area/charge": "Superficie stimata/carica",
+  "Est. floor area/tank": "Pavimento stimato/serbatoio",
+  "standard route, excl. washes": "percorso normale, lavaggi esclusi",
+  "Estimated water usage per m²": "Consumo d'acqua stimato per m²",
+  "Configured base usage per m²": "Consumo base impostato per m²",
+  "Usage recorded.": "Consumo registrato.",
+  "Water": "Acqua",
+  "Maint.": "Manut.",
+  "History": "Cronologia",
+  "Stats": "Statistiche",
+  "Database": "Archivio",
+  "Settings": "Impostazioni",
+  "Recorded consumption is retained between mopping and mop-wash events. Accounting continues when supported water-use signals are observed.": "Il consumo registrato si conserva tra il lavaggio dei pavimenti e quello dei panni. Il conteggio continua quando arrivano segnali supportati di uso dell'acqua.",
+  "Configured rates; accuracy is not verified.": "Consumi impostati; la precisione non è verificata.",
+  "whole cycle, including washes": "ciclo completo, lavaggi compresi",
+  "Dock Status": "Stato della base",
+  "Clean Water Box": "Contenitore dell'acqua pulita",
+  "Dirty Water Box": "Contenitore dell'acqua sporca",
+  "Water Shortage": "Mancanza d'acqua",
+  "Mop Pad": "Panno per lavare",
+  "Empty": "Vuoto",
+  "Not installed": "Non inserito",
+  "Out / not installed": "Fuori / non inserito",
+  "Full — empty it": "Pieno: svuotalo",
+  "Shortage!": "Manca acqua!",
+  "Normal": "Normale",
+  "Drying...": "Asciugatura...",
+  "Attached": "Montato",
+  "Detached": "Smontato",
+  "Physical": "Fisico",
+  "Recorded estimate (incomplete)": "Stima registrata (incompleta)",
+  "Water balance incomplete.": "Bilancio dell'acqua incompleto.",
+  "Consumption from available signals is still recorded. The recorded estimate may omit earlier usage, so remaining water is unknown. Refill the tracked tank to full and confirm to restore the balance.": "Il consumo dai segnali disponibili viene comunque registrato. La stima può non comprendere l'uso precedente, quindi l'acqua rimasta non è nota. Riempi del tutto il serbatoio monitorato e conferma per ripristinare il bilancio.",
+  "Balanced": "Bilanciata",
+  "Unknown model": "Modello sconosciuto",
+  "This device doesn't track water levels": "Questo dispositivo non misura il livello dell'acqua",
+  "No estimate for this model yet; set the tank capacity to enable tracking.": "Per questo modello non c'è ancora una stima; imposta la capacità del serbatoio per attivare il monitoraggio.",
+  "Tank capacity saved. No built-in consumption estimate for this model.": "Capacità del serbatoio salvata. Per questo modello non c'è una stima di consumo predefinita.",
+  "Automatic consumption accounting needs a matching water-use rate and mopping signals.": "Per contare il consumo da solo servono un consumo adatto e segnali di lavaggio.",
+  "Measured water use per minute": "Consumo misurato al minuto",
+  "Robot tank": "Serbatoio del robot",
+  "Mop wash": "Lavaggio dei panni",
+  "Coverage": "Superficie",
+  "must be greater than zero": "deve essere maggiore di zero",
+  "Low-water remaining percentage must be between 0 and 50": "L'acqua rimasta all'avviso deve essere tra 0 e 50%",
+  "Estimated cleaning speed must be greater than zero and at most 5 m²/min": "La velocità di pulizia stimata deve essere maggiore di zero e al massimo 5 m²/min",
+  "Each mopping mode needs a name and a value greater than zero": "Ogni modalità di lavaggio deve avere un nome e un valore maggiore di zero",
+  "Could not save:": "Impossibile salvare:",
+  "Could not save. Try again.": "Impossibile salvare. Riprova.",
+  "Saving…": "Salvataggio…",
+  "Could not save calibration. Please try again.": "Impossibile salvare la calibrazione. Riprova.",
+  "Saved in Home Assistant for this device.": "Salvato in Home Assistant per questo dispositivo.",
+  "Could not clear calibration. Please try again.": "Impossibile cancellare la calibrazione. Riprova.",
+  "Custom calibration cleared.": "Calibrazione personalizzata cancellata.",
+  "Completed mop washes (absolute integer counter)": "Lavaggi dei panni completati (contatore assoluto intero)",
+  "Device": "Dispositivo",
+  "Device removed": "Dispositivo rimosso",
+  "Could not remove device. Please try again.": "Impossibile rimuovere il dispositivo. Riprova.",
+  "Overdue": "Scaduto",
+  "The water counter is not ready yet. Check the vacuum entity configuration.": "Il contatore dell'acqua non è ancora pronto. Controlla la configurazione dell'entità del robot.",
+  "e.g.": "es.",
+  "Creating…": "Creazione…",
+  "Created": "Creato",
+  "Helper created. Press Save refill options to use it.": "Aiutante creato. Premi Salva le opzioni di rabbocco per usarlo.",
+  "No vacuum selected.": "Nessun robot scelto.",
+  "Could not save signal mapping. Please try again.": "Impossibile salvare la mappatura dei segnali. Riprova.",
+  "Saved — signal mapping applied.": "Salvato: la mappatura dei segnali è attiva.",
+  "Must start with vacuum.": "Deve iniziare con vacuum.",
+  "Added": "Aggiunto",
+  "Already added": "Già aggiunto",
+  "Vacuum": "Robot",
+  "An earlier version created these automations:": "Una versione precedente ha creato queste automazioni:",
+  "The options above now reset the tank directly. If a helper with this name exists, the automation also sets it to 0; keep the automation if that helper is your own counter:": "Le opzioni qui sopra ora azzerano direttamente il serbatoio. Se esiste un aiutante con questo nome, l'automazione imposta a 0 anche quello; conserva l'automazione se è il tuo contatore:",
 };
 
 const VWM_SETUP_TEXT = {
@@ -951,6 +2378,26 @@ const VWM_SETUP_TEXT = {
       signal_unavailable: 'A robot signal is unavailable right now; counting resumes when it is back.',
       not_tracked: 'This robot does not report mopping. If it has a water tank, enter its size to start tracking.',
     },
+    dirty: {
+      title: 'Dirty-water tank', byRobot: 'Reported by the robot.', estimate: 'estimate',
+      status: { ok: 'Not full', full: 'Full: empty it', full_or_missing: 'Full or not in place', missing: 'Not in place' },
+      noSignal: 'The robot’s signal is unavailable right now.',
+      about: (p) => `About ${p}% full`, atLeast: (p) => `At least ${p}% full`, shouldBeFull: 'Should be full: empty it',
+      amount: (used, size) => `${used} of ${size} ml`, emptiedAt: (when) => `emptied ${when}`,
+      note: 'Estimated from the clean water used since you last emptied it. Some of that water dries on the floor, so there may be less in the tank.',
+      noteIncomplete: 'Part of the water use could not be counted, so the tank may be fuller than shown.',
+      awaiting: 'Empty the tank and press Emptied. The estimate starts from that moment.',
+      usageUnknown: 'The water used since the last emptying could not be counted. Look into the tank.',
+      emptied: 'Emptied', marked: 'Saved; counting starts from an empty dirty-water tank.',
+      shortFull: 'Dirty water · full', shortNear: 'Dirty water · almost full', shortCheck: 'Dirty water · check',
+      needSize: 'The size of the dirty-water tank is missing. Enter it in Settings → Model and capacity.',
+      robotReports: 'This robot reports its dirty-water tank itself; there is nothing to confirm.',
+      sizeTitle: 'Dirty-water tank (optional)', sizeField: 'Dirty-water tank size',
+      sizeMissing: 'Missing: the size of this tank. The model database has no value with a source, so nothing is estimated. Enter the size from the manual to see how full the tank is and to press Emptied.',
+      sizeModel: (size) => `Size from the model database: ${size} ml.`, sizeOwn: (size) => `Your setting: ${size} ml.`,
+      clear: 'Clear the size',
+      eventWarning: 'Dirty-water tank almost full', eventFull: 'Dirty-water tank full or not in place',
+    },
   },
   pl: {
     setupTitle: (name) => `Konfiguracja liczenia wody: ${name}`,
@@ -1011,6 +2458,106 @@ const VWM_SETUP_TEXT = {
       signal_unavailable: 'Sygna\u0142 robota jest chwilowo niedost\u0119pny; liczenie wr\u00F3ci, gdy si\u0119 pojawi.',
       not_tracked: 'Ten robot nie zg\u0142asza mopowania. Je\u015Bli ma zbiornik wody, wpisz jego pojemno\u015B\u0107, aby zacz\u0105\u0107 liczenie.',
     },
+    dirty: {
+      title: 'Zbiornik brudnej wody', byRobot: 'Zgłasza robot.', estimate: 'szacunek',
+      status: { ok: 'Nie jest pełny', full: 'Pełny: opróżnij go', full_or_missing: 'Pełny albo wyjęty', missing: 'Wyjęty' },
+      noSignal: 'Sygnał robota jest teraz niedostępny.',
+      about: (p) => `Pełny w około ${p}%`, atLeast: (p) => `Pełny co najmniej w ${p}%`, shouldBeFull: 'Powinien być pełny: opróżnij go',
+      amount: (used, size) => `${used} z ${size} ml`, emptiedAt: (when) => `opróżniono ${when}`,
+      note: 'Szacunek z czystej wody zużytej od ostatniego opróżnienia. Część tej wody wysycha na podłodze, więc w zbiorniku może być jej mniej.',
+      noteIncomplete: 'Części zużycia wody nie dało się policzyć, więc zbiornik może być pełniejszy, niż widać.',
+      awaiting: 'Opróżnij zbiornik i naciśnij Opróżniony. Szacunek zaczyna się od tej chwili.',
+      usageUnknown: 'Nie dało się policzyć wody zużytej od ostatniego opróżnienia. Zajrzyj do zbiornika.',
+      emptied: 'Opróżniony', marked: 'Zapisano; liczenie zaczyna się od pustego zbiornika brudnej wody.',
+      shortFull: 'Brudna woda · pełny', shortNear: 'Brudna woda · prawie pełny', shortCheck: 'Brudna woda · sprawdź',
+      needSize: 'Brakuje pojemności zbiornika brudnej wody. Wpisz ją w Ustawienia → Model i pojemność.',
+      robotReports: 'Ten robot sam zgłasza stan zbiornika brudnej wody; nie trzeba nic potwierdzać.',
+      sizeTitle: 'Zbiornik brudnej wody (opcjonalnie)', sizeField: 'Pojemność zbiornika brudnej wody',
+      sizeMissing: 'Brakuje pojemności tego zbiornika. Baza modeli nie ma wartości ze źródłem, więc nic nie jest szacowane. Wpisz pojemność z instrukcji, aby widzieć zapełnienie i móc nacisnąć Opróżniony.',
+      sizeModel: (size) => `Pojemność z bazy modeli: ${size} ml.`, sizeOwn: (size) => `Twoje ustawienie: ${size} ml.`,
+      clear: 'Usuń pojemność',
+      eventWarning: 'Zbiornik brudnej wody prawie pełny', eventFull: 'Zbiornik brudnej wody pełny albo wyjęty',
+    },
+  },
+  it: {
+    setupTitle: (name) => `Configura il monitoraggio dell'acqua: ${name}`,
+    allGood: 'Controlli della configurazione superati',
+    notTracked: "Il monitoraggio dell'acqua non è configurato",
+    remaining: 'Rimasta', used: 'Usata', lastRefill: 'Ultimo rabbocco', diagnostics: 'Diagnostica',
+    model: 'Modello', tank: 'Serbatoio', accuracy: 'Incertezza stimata', unknown: 'sconosciuto',
+    change: 'Cambia', save: 'Salva', tankSize: 'Capacità del serbatoio', useModel: 'Usa la capacità del modello',
+    source: { user_option: 'la tua impostazione', card: 'impostazione della scheda', calibration: 'modulo di calibrazione', configured: 'configurazione', model: 'archivio dei modelli' },
+    calibrated: (n) => `Calibrato su ${n} ${n === 1 ? 'serbatoio vuoto' : 'serbatoi vuoti'}`,
+    learns: 'Si calibra da solo ogni volta che la base segnala il serbatoio vuoto',
+    refill: {
+      dock_auto: "Rabbocco: riconosciuto da solo quando scompare l'errore di acqua finita della base",
+      button: 'Rabbocco: il tuo pulsante di rabbocco', lid: 'Rabbocco: sensore del coperchio del serbatoio', measured: 'Livello: misurato da un sensore',
+      manual: 'Rabbocco: premi Riempito dopo aver riempito (scheda, pagina del dispositivo o automazione)',
+    },
+    fullQ: "Il serbatoio dell'acqua pulita ora è pieno?",
+    fullAuto: 'Sì: il monitoraggio inizia ora. Dopo un rabbocco nella base confermalo una volta, oppure attiva «Riempio sempre fino in fondo»; i rabbocchi successivi nella base vengono poi contati da soli.',
+    refillQ: 'Rabbocco rilevato: il serbatoio è pieno?',
+    refillHint: 'Un rabbocco può essere parziale, quindi il livello resta sconosciuto finché non confermi. Con «Riempio sempre fino in fondo» i rabbocchi successivi nella base valgono da soli come pieno.',
+    refillYes: 'Sì, è pieno',
+    refillEntityMissing: entity => `Il sensore o il pulsante di rabbocco (${_esc(entity)}) non esiste. Sceglilo di nuovo in Impostazioni → Rabbocco; fino ad allora i rabbocchi non vengono rilevati.`,
+    notRefill: 'Non era un rabbocco',
+    notRefillDone: "Rabbocco annullato; l'acqua usata prima viene contata di nuovo.",
+    alwaysFull: 'Riempio sempre fino in fondo',
+    alwaysFullSaved: 'Salvato: i rabbocchi nella base ora valgono come serbatoio pieno.',
+    fullManual: 'Sì: il monitoraggio inizia ora. Non è pieno: prima riempilo, poi conferma.',
+    pausedQ: "Il bilancio dell'acqua è incompleto. Il consumo dai segnali disponibili viene comunque registrato.",
+    pausedHint: "L'acqua rimasta non è nota. Riempi del tutto il serbatoio monitorato e conferma per ripristinare il bilancio. Quello che il robot ha appreso resta.",
+    missingRate: "Manca il consumo d'acqua",
+    missingRateHint: "Con i segnali disponibili non si può calcolare il consumo d'acqua. Inserisci un consumo misurato in Manutenzione → Le tue misure (facoltative). Confermare il serbatoio pieno non basta a ricavarlo; l'acqua rimasta resta sconosciuta.",
+    yesFull: 'Sì, il serbatoio è pieno',
+    needSize: "L'archivio dei modelli non conosce il serbatoio di questo robot. Inserisci la capacità utile del serbatoio dell'acqua pulita.",
+    mopSignal: "Nessun segnale indica quando questo robot lava, quindi il consumo d'acqua non si può ancora stimare.",
+    openSignals: 'Scegli il segnale di lavaggio',
+    invalidSize: 'Inserisci una capacità tra 100 e 10000 ml.',
+    failed: 'Impossibile salvare. Riprova.',
+    supply: (n, d, f = String) => `Basta per circa ${f(n)} ${n === 1 ? 'pulizia' : 'pulizie'}${d != null ? ` (circa ${f(d)} ${d === 1 ? 'giorno' : 'giorni'})` : ''}`,
+    lastTank: (e, note, f = String) => `Ultimo serbatoio vuoto: la stima era sbagliata del ${e > 0 ? '+' : ''}${f(e)}%${note ? ` (${note})` : ', poi appresa'}`,
+    typical: (e, f = String) => `Errore tipico degli ultimi serbatoi: ±${f(e)}%`,
+    markEmpty: 'Il serbatoio ora è vuoto',
+    refilled: 'Riempito',
+    markedEmpty: 'Segnato come vuoto; la stima impara da questo serbatoio.',
+    markedRefilled: 'Rabbocco salvato; il monitoraggio riparte da un serbatoio pieno.',
+    actionsLabel: "Azioni per l'acqua",
+    working: 'Salvataggio…',
+    undo: 'Annulla',
+    undoIn: (s) => `Annulla (${s} s)`,
+    undone: 'Annullato; è tornato lo stato precedente.',
+    undoChanged: 'Impossibile annullare: nel frattempo il robot ha usato acqua o il serbatoio è cambiato.',
+    undoExpired: "Non è più possibile annullare.",
+    noPermission: "Puoi vedere il livello dell'acqua; un amministratore può autorizzare queste azioni.",
+    info: {
+      split_wash_completion_missing: "Per apprendere separatamente pavimento e lavaggio dei panni serve un contatore assoluto dei lavaggi completati. Uno stato della base o un pulsante non confermano il completamento; il monitoraggio di base funziona comunque.",
+      split_water_measurement_missing: "Per apprendere separatamente pavimento e lavaggio dei panni serve il consumo d'acqua misurato: un riempimento completo misurato o un sensore di volume del serbatoio dell'acqua pulita. Superficie e stato di lavaggio da soli non danno i ml.",
+      manual_refill: 'Suggerimento: la pagina del dispositivo del robot ha un pulsante Riempito che puoi mettere su una plancia o associare a un tag NFC.',
+      no_empty_signal: "Questo robot non segnala il serbatoio vuoto. Quando finisce l'acqua, premi Il serbatoio ora è vuoto in alto nella scheda dell'acqua (o lo stesso pulsante nella pagina del dispositivo), così la stima impara.",
+      signal_unavailable: 'Un segnale del robot al momento non è disponibile; il conteggio riprende quando torna.',
+      not_tracked: "Questo robot non segnala il lavaggio. Se ha un serbatoio dell'acqua, inserisci la capacità per iniziare il monitoraggio.",
+    },
+    dirty: {
+      title: "Serbatoio dell'acqua sporca", byRobot: 'Segnalato dal robot.', estimate: 'stima',
+      status: { ok: 'Non è pieno', full: 'Pieno: svuotalo', full_or_missing: 'Pieno o non inserito', missing: 'Non inserito' },
+      noSignal: 'Il segnale del robot al momento non è disponibile.',
+      about: (p) => `Pieno al ${p}% circa`, atLeast: (p) => `Pieno almeno al ${p}%`, shouldBeFull: 'Dovrebbe essere pieno: svuotalo',
+      amount: (used, size) => `${used} di ${size} ml`, emptiedAt: (when) => `svuotato: ${when}`,
+      note: "Stima basata sull'acqua pulita usata dall'ultimo svuotamento. Una parte di quell'acqua si asciuga sul pavimento, quindi nel serbatoio può essercene meno.",
+      noteIncomplete: "Una parte del consumo d'acqua non è stata conteggiata, quindi il serbatoio può essere più pieno di quanto indicato.",
+      awaiting: 'Svuota il serbatoio e premi Svuotato. La stima parte da quel momento.',
+      usageUnknown: "Non è stato possibile contare l'acqua usata dall'ultimo svuotamento. Controlla il serbatoio.",
+      emptied: 'Svuotato', marked: "Salvato; il conteggio riparte dal serbatoio dell'acqua sporca vuoto.",
+      shortFull: 'Acqua sporca · pieno', shortNear: 'Acqua sporca · quasi pieno', shortCheck: 'Acqua sporca · controlla',
+      needSize: "Manca la capacità del serbatoio dell'acqua sporca. Inseriscila in Impostazioni → Modello e capacità.",
+      robotReports: "Questo robot segnala da solo lo stato del serbatoio dell'acqua sporca; non c'è nulla da confermare.",
+      sizeTitle: "Serbatoio dell'acqua sporca (facoltativo)", sizeField: "Capacità del serbatoio dell'acqua sporca",
+      sizeMissing: "Manca la capacità di questo serbatoio. L'archivio dei modelli non ha un valore con una fonte, quindi non viene stimato nulla. Inserisci la capacità indicata nel manuale per vedere quanto è pieno e poter premere Svuotato.",
+      sizeModel: (size) => `Capacità dall'archivio dei modelli: ${size} ml.`, sizeOwn: (size) => `La tua impostazione: ${size} ml.`,
+      clear: 'Cancella la capacità',
+      eventWarning: "Serbatoio dell'acqua sporca quasi pieno", eventFull: "Serbatoio dell'acqua sporca pieno o non inserito",
+    },
   },
 };
 const VWM_TANK_REASON_LABEL = {
@@ -1036,6 +2583,18 @@ const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_mixed_modes: 'nienauczony: w tym zbiorniku mieszano tryby sprzątania',
   calibration_sample_setting_crossing: 'nienauczony: ustawienia zbyt często zmieniały się w tym zbiorniku',
   calibration_sample_partial_refill_possible: 'czeka: zbiornik mógł być dolany tylko częściowo',
+};
+const VWM_TANK_REASON_LABEL_IT = {
+  calibration_sample_unconfirmed: 'insolito, in attesa di conferma dal prossimo serbatoio',
+  calibration_sample_outlier: 'non appreso: lontano dal solito (per esempio serbatoio riempito in parte)',
+  calibration_sample_out_of_range: "non appreso: osservazione fuori dall'intervallo di correzione supportato",
+  calibration_sample_over_capacity: 'non appreso: la previsione supera un serbatoio; controlla i rabbocchi o usa un ciclo misurato',
+  calibration_sample_incomplete_cycle: 'non appreso: mancavano dei segnali',
+  calibration_sample_no_refill_since_empty: "non appreso: nessun rabbocco dall'ultimo serbatoio vuoto",
+  calibration_sample_sequential_estimate: 'non appreso: in questo serbatoio è stato stimato un ciclo «prima aspirazione, poi lavaggio»',
+  calibration_sample_mixed_modes: 'non appreso: in questo serbatoio sono state usate modalità di pulizia diverse',
+  calibration_sample_setting_crossing: 'non appreso: in questo serbatoio le impostazioni sono cambiate troppo spesso',
+  calibration_sample_partial_refill_possible: 'in attesa: il serbatoio potrebbe essere stato riempito solo in parte',
 };
 const VWM_EVENT = 'ha_vacuum_water_monitor_state_changed';
 
@@ -1204,8 +2763,8 @@ function _calibrationFacts(model, lang = 'en') {
   if (model.drying_temp_c) facts.push(`${number(model.drying_temp_c)}°C drying air`);
   if (model.smart_dirt_detection) facts.push('smart dirt detection');
   if (model.auto_detergent) facts.push('automatic detergent dosing');
-  if (lang !== 'pl') return facts;
-  const labels = {"ml clean dock": "ml czystej wody w stacji", "ml dirty dock": "ml brudnej wody w stacji", "ml robot dirty": "ml brudnej wody w robocie", "ml robot": "ml w robocie", "m²/fill (manufacturer test)": "m² na zbiornik (test producenta)", "up to ": "do ", "rpm max": "obr./min maks.", "mm lift max": "mm uniesienia maks.", "N pressure max": "N nacisku maks.", "water levels": "poziomów wody", "-stage mop wash": " etapów mycia mopa", "continuous fresh-water delivery": "ciągłe podawanie czystej wody", "ml pre-task": "ml przed zadaniem", "ml mid-task": "ml w trakcie zadania", "wash interval: ": "odstęp mycia: ", "(default ": "(domyślnie ", "wash-frequency levels": "poziomów częstotliwości mycia", "mop-cleaning preferences": "ustawień mycia mopa", "°C wash": "°C mycia", "°C drying air": "°C suszenia", "smart dirt detection": "rozpoznawanie zabrudzeń", "automatic detergent dosing": "automatyczne dozowanie detergentu"};
+  if (!['pl', 'it'].includes(lang)) return facts;
+  const labels = lang === 'it' ? {"ml clean dock":"ml di acqua pulita nella base","ml dirty dock":"ml di acqua sporca nella base","ml robot dirty":"ml di acqua sporca nel robot","ml robot":"ml nel robot","m²/fill (manufacturer test)":"m² a serbatoio (prova del produttore)","up to ":"fino a ","rpm max":"giri/min max","mm lift max":"mm di sollevamento max","N pressure max":"N di pressione max","water levels":"livelli d'acqua","-stage mop wash":" fasi di lavaggio dei panni","continuous fresh-water delivery":"erogazione continua di acqua pulita","ml pre-task":"ml prima dell'attività","ml mid-task":"ml durante l'attività","wash interval: ":"intervallo di lavaggio: ","(default ":"(predefinito ","wash-frequency levels":"livelli di frequenza di lavaggio","mop-cleaning preferences":"preferenze di lavaggio dei panni","°C wash":"°C di lavaggio","°C drying air":"°C di asciugatura","smart dirt detection":"rilevamento dello sporco","automatic detergent dosing":"dosaggio automatico del detergente"} : {"ml clean dock": "ml czystej wody w stacji", "ml dirty dock": "ml brudnej wody w stacji", "ml robot dirty": "ml brudnej wody w robocie", "ml robot": "ml w robocie", "m²/fill (manufacturer test)": "m² na zbiornik (test producenta)", "up to ": "do ", "rpm max": "obr./min maks.", "mm lift max": "mm uniesienia maks.", "N pressure max": "N nacisku maks.", "water levels": "poziomów wody", "-stage mop wash": " etapów mycia mopa", "continuous fresh-water delivery": "ciągłe podawanie czystej wody", "ml pre-task": "ml przed zadaniem", "ml mid-task": "ml w trakcie zadania", "wash interval: ": "odstęp mycia: ", "(default ": "(domyślnie ", "wash-frequency levels": "poziomów częstotliwości mycia", "mop-cleaning preferences": "ustawień mycia mopa", "°C wash": "°C mycia", "°C drying air": "°C suszenia", "smart dirt detection": "rozpoznawanie zabrudzeń", "automatic detergent dosing": "automatyczne dozowanie detergentu"};
   return facts.map(fact => Object.entries(labels).reduce((text, [from, to]) => text.split(from).join(to), fact));
 }
 
@@ -1708,7 +3267,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   constructor() {
     super();
     this._toolId = this.tagName.toLowerCase().replace('ha-', '');
-    this._lang = (navigator.language || '').startsWith('pl') ? 'pl' : 'en';
+    this._lang = _vwmLang(navigator.language);
     this.attachShadow({ mode: 'open' });
     this._hass = null;
     this._config = {};
@@ -1761,7 +3320,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       this._themeSynced = !!this.isConnected;
       this._syncTheme(hass);
     }
-    if (hass?.locale?.language || hass?.language) this._lang = (hass.locale?.language || hass.language).startsWith('pl') ? 'pl' : 'en';
+    if (hass?.locale?.language || hass?.language) this._lang = _vwmLang(hass.locale?.language || hass.language);
     const previous = this._hass?.user, next = hass?.user;
     if (previous && (previous.id !== next?.id || previous.is_admin !== next?.is_admin || next?.is_active === false)) {
       this._closeServerSubscription(); this._serverReady = false;
@@ -1918,6 +3477,26 @@ class HAVacuumWaterMonitor extends HTMLElement {
         noDevices: 'No configured devices.',
         addVacuum: 'Add a vacuum in the Settings tab.',
       },
+      it: {
+        title: 'Monitor di robot e acqua',
+        loading: 'Caricamento...',
+        noData: 'Nessun dato',
+        error: 'Errore',
+        water: 'Acqua',
+        vacuum: 'Robot',
+        maintenance: 'Manutenzione',
+        status: 'Stato',
+        lastRun: 'Ultimo avvio',
+        nextRun: 'Prossimo avvio',
+        fillLevel: 'Livello di riempimento',
+        tankEmpty: 'Serbatoio vuoto',
+        tankFull: 'Serbatoio pieno',
+        refill: 'Riempi',
+        clean: 'Pulisci',
+        history: 'Cronologia',
+        noDevices: 'Nessun dispositivo configurato.',
+        addVacuum: 'Aggiungi un robot nella scheda Impostazioni.',
+      },
     };
     return T[this._lang] || T.en;
   }
@@ -1979,8 +3558,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
   // Card on its own (no integration): read-only list of the robots Home
   // Assistant reports; nothing is written and no integration request is sent.
   _cardOnlyHtml(full) {
-    const pl = this._lang === 'pl';
-    const line = `<div class="empty-state" role="status">${pl?'Dane Vacuum Water Monitor pochodzą z integracji Vacuum Water Monitor, której nie ma w tym Home Assistant.':'Vacuum Water Monitor data comes from the Vacuum Water Monitor integration, which is not set up in this Home Assistant.'}</div>`;
+    const pl = this._lang === 'pl', it = this._lang === 'it';
+    const line = `<div class="empty-state" role="status">${pl?'Dane Vacuum Water Monitor pochodzą z integracji Vacuum Water Monitor, której nie ma w tym Home Assistant.':it ? "I dati di Vacuum Water Monitor vengono dall'integrazione Vacuum Water Monitor, che non è configurata in questo Home Assistant." : 'Vacuum Water Monitor data comes from the Vacuum Water Monitor integration, which is not set up in this Home Assistant.'}</div>`;
     if (!full) return line;
     const states = this._hass?.states || {};
     const configured = (Array.isArray(this._config?.devices) ? this._config.devices : [this._config])
@@ -2002,7 +3581,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const minor = vwmMinorVersion();
     try { if (localStorage.getItem(VWM_INTEGRATION_NOTICE_KEY) === minor) return; } catch (_) { /* no storage: the existing-notification check still applies */ }
     if (vwmIntegrationNoticePending) return;
-    const hass = this._hass, pl = this._lang === 'pl';
+    const hass = this._hass, pl = this._lang === 'pl', it = this._lang === 'it';
     vwmIntegrationNoticePending = (async () => {
       try {
         const existing = await hass.callWS({type: 'persistent_notification/get'}).catch(() => null);
@@ -2013,7 +3592,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
             title: 'Vacuum Water Monitor',
             message: pl
               ? `Integracja Vacuum Water Monitor jest dostępna w HACS. Tylko ona daje bilans wody, historię, prognozy, encje i panel boczny; dalszy rozwój i wsparcie są w integracji. [Przejście na integrację](${href})`
-              : `The Vacuum Water Monitor integration is available in HACS. Only the integration provides the water balance, history, forecasts, entities and the sidebar panel; further development and support continue there. [Move to the integration](${href})`,
+              : it ? `L'integrazione Vacuum Water Monitor è disponibile in HACS. Solo l'integrazione offre il bilancio dell'acqua, la cronologia, le previsioni, le entità e il pannello laterale; lo sviluppo e l'assistenza proseguono lì. [Passa all'integrazione](${href})` : `The Vacuum Water Monitor integration is available in HACS. Only the integration provides the water balance, history, forecasts, entities and the sidebar panel; further development and support continue there. [Move to the integration](${href})`,
           });
         }
         try { localStorage.setItem(VWM_INTEGRATION_NOTICE_KEY, minor); } catch (_) { /* checked against the notification next time */ }
@@ -2034,13 +3613,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _integrationInfoHtml() {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const features = pl ? [
       'bilans wody w zbiorniku i śledzenie dolewek dla każdego robota',
       'historia sesji, prognoza i uczenie zużycia dla modelu',
       'encje Home Assistant, akcja „mark_refilled” i blueprint przypomnienia o dolaniu',
       'naprawy, które prowadzą przez konfigurację, oraz panel boczny',
       'reguły dostępu dla domowników',
+    ] : it ? [
+      "bilancio dell'acqua nel serbatoio e registro dei rabbocchi per ogni robot",
+      'cronologia delle sessioni, previsioni e apprendimento del consumo per modello',
+      "entità di Home Assistant, l'azione mark_refilled e il blueprint per ricordare il rabbocco",
+      'riparazioni che guidano la configurazione e il pannello laterale',
+      'regole di accesso per chi vive in casa',
     ] : [
       'tank water balance and refill tracking for each robot',
       'session history, forecasts and per-model consumption learning',
@@ -2050,11 +3635,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
     ];
     const href = `https://github.com/MacSiem/ha-vacuum-water-monitor#${pl ? 'przej%C5%9Bcie-na-integracj%C4%99' : 'move-to-the-integration'}`;
     return `<aside class="vwm-integration-info" data-vwm-integration-info role="note" style="position:relative;margin:0 0 12px;padding:12px 40px 12px 14px;border:1px solid var(--divider-color,#d0d7de);border-radius:12px;background:var(--secondary-background-color,transparent);color:var(--primary-text-color);font-size:13px;line-height:1.5">
-      <button type="button" data-vwm-integration-info-close aria-label="${pl?'Zamknij':'Close'}" style="position:absolute;top:4px;right:4px;min-width:36px;min-height:36px;border:0;background:none;color:var(--secondary-text-color);font-size:18px;cursor:pointer">×</button>
-      <div><strong>${pl?'Vacuum Water Monitor działa najlepiej z integracją':'Vacuum Water Monitor works best with its integration'}</strong></div>
-      <div>${pl?'Tylko integracja daje:':'Only the integration provides:'}</div>
+      <button type="button" data-vwm-integration-info-close aria-label="${pl?'Zamknij':it ? 'Chiudi' : 'Close'}" style="position:absolute;top:4px;right:4px;min-width:36px;min-height:36px;border:0;background:none;color:var(--secondary-text-color);font-size:18px;cursor:pointer">×</button>
+      <div><strong>${pl?'Vacuum Water Monitor działa najlepiej z integracją':it ? 'Vacuum Water Monitor funziona al meglio con la sua integrazione' : 'Vacuum Water Monitor works best with its integration'}</strong></div>
+      <div>${pl?'Tylko integracja daje:':it ? "Solo l'integrazione offre:" : 'Only the integration provides:'}</div>
       <ul style="margin:4px 0;padding-left:20px">${features.map(item => `<li>${_esc(item)}</li>`).join('')}</ul>
-      <div>${pl?'Dalszy rozwój i wsparcie są w integracji; sama karta dostaje tylko poprawki.':'Further development and support continue in the integration; the card on its own gets fixes only.'} <a href="${href}" target="_blank" rel="noopener noreferrer">${pl?'Przejście na integrację':'Move to the integration'}</a></div>
+      <div>${pl?'Dalszy rozwój i wsparcie są w integracji; sama karta dostaje tylko poprawki.':it ? "Lo sviluppo e l'assistenza proseguono nell'integrazione; la sola scheda riceve soltanto correzioni." : 'Further development and support continue in the integration; the card on its own gets fixes only.'} <a href="${href}" target="_blank" rel="noopener noreferrer">${pl?'Przejście na integrację':it ? "Passa all'integrazione" : 'Move to the integration'}</a></div>
     </aside>`;
   }
 
@@ -2259,13 +3844,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   // Short first-run explanation; the setup panel asks the actual questions.
   _tipHtml() {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const items = pl ? [
       'Roboty s\u0105 wykrywane automatycznie, bez YAML.',
       'Dla ka\u017Cdego robota odpowiedz na pytanie w zak\u0142adce Woda (zwykle: czy zbiornik jest teraz pe\u0142ny?).',
       'Potwierdź pełne dolanie przyciskiem, chyba że pokrywa z wyjętym zbiornikiem, dolanie po alarmie braku wody albo deklaracja pełnego dolewania już je potwierdziły.',
       'Szacunek uczy się na pełnych cyklach zbiornika z obsługiwanymi sygnałami dolania i braku wody; wystarczy zwykłe sprzątanie.',
       'To, co wymaga uwagi, pojawia si\u0119 te\u017C w Ustawienia \u2192 Naprawy.',
+    ] : it ? [
+      'I robot vengono trovati da soli, senza YAML.',
+      'Per ogni robot rispondi alla domanda nella scheda Acqua (di solito: il serbatoio ora è pieno?).',
+      "Conferma il riempimento completo con il pulsante, a meno che non l'abbiano già confermato il coperchio con il serbatoio tolto, un rabbocco dopo l'allarme di vuoto o l'abitudine dichiarata di riempire del tutto.",
+      'La stima impara dai cicli completi del serbatoio, con segnali supportati di rabbocco e di vuoto; basta la pulizia normale.',
+      'Ciò che richiede la tua attenzione compare anche in Impostazioni \u2192 Riparazioni.',
     ] : [
       'Robots are found automatically, with no YAML.',
       'For each robot, answer the question in the Water tab (usually: is the tank full now?).',
@@ -2273,7 +3864,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       'The estimate learns from complete tank cycles with supported refill and empty-tank signals; normal cleaning is enough.',
       'Anything that needs you also appears in Settings \u2192 Repairs.',
     ];
-    return `<div class="tip-banner-title">${_vwmIcon('lightbulb-outline')} ${pl ? 'Jak to dzia\u0142a' : 'How it works'}</div><ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>`;
+    return `<div class="tip-banner-title">${_vwmIcon('lightbulb-outline')} ${pl ? 'Jak to dzia\u0142a' : it ? 'Come funziona' : 'How it works'}</div><ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>`;
   }
 
   _sharingIntroText() {
@@ -2292,6 +3883,21 @@ class HAVacuumWaterMonitor extends HTMLElement {
       declined: 'Zapisany wybór: nie teraz. Udostępnianie pozostaje wyłączone.',
       interested: 'Zapisany wybór: chcę dowiedzieć się więcej. To nie jest zgoda na publikację pakietu.',
       error: 'Nie udało się zapisać wyboru. Spróbuj ponownie; monitorowanie wody nadal działa.',
+    } : this._lang === 'it' ? {
+      question: 'Vuoi sapere di più sulla condivisione facoltativa delle misure?',
+      link: 'Condivisione facoltativa delle misure',
+      title: "Contributo facoltativo all'archivio comune delle misure",
+      purpose: "Le misure confermate possono migliorare le stime per robot e impostazioni diversi. La condivisione parte DISATTIVATA. Rifiutare non limita il monitoraggio dell'acqua né la calibrazione locale.",
+      summary: 'Niente viene inviato da solo. Prima di condividere a mano vedrai il pacchetto esatto e darai un consenso separato alla sua pubblicazione.',
+      details: 'Quali dati e a quali condizioni?',
+      retained: 'Il pacchetto contiene il modello, la variante del dispositivo e della base, il firmware, l\'integrazione, le impostazioni e la misura confermata scelta con la sua qualità. Omettiamo identificativi della casa e dei dispositivi, nomi, account, token, indirizzi IP, mappe, stanze, date e orari esatti degli eventi e cronologie grezze.',
+      limits: "I dati tecnici possono identificare indirettamente un dispositivo. Un invio manuale su GitHub mostra l'account dell'autore. L'anonimato completo non è garantito.",
+      process: "Niente viene inviato da solo. Prima scegli una misura e controlli l'anteprima JSON locale esatta. Ogni pacchetto richiede un consenso separato alla condivisione pubblica con licenza CC BY 4.0; solo dopo puoi scaricarlo e inviarlo tu. Volerne sapere di più non equivale a questo consenso.",
+      change: 'Puoi cambiare la scelta più tardi nelle Impostazioni. È salvata in questa installazione di Home Assistant, così non la chiediamo a ogni visita. Per ritirare un contributo pubblicato scrivi nel repository; possono restare copie pubbliche.',
+      decline: 'Non ora', more: 'Voglio saperne di più',
+      declined: 'Scelta salvata: non ora. La condivisione resta DISATTIVATA.',
+      interested: 'Scelta salvata: saperne di più. Non è un consenso a pubblicare un pacchetto.',
+      error: "Impossibile salvare la scelta. Riprova; il monitoraggio dell'acqua funziona comunque.",
     } : {
       question: 'Would you like to learn about optional measurement sharing?',
       link: 'Optional measurement sharing',
@@ -2373,7 +3979,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // The duplicate question has its own banner above the robot tabs.
     const blocking = checks.filter(c => c.severity !== 'info' && c.id !== 'possible_duplicate');
     const infos = checks.filter(c => c.severity === 'info');
-    const locale = this._lang === 'pl' ? 'pl-PL' : 'en-US';
+    const locale = this._lang === 'pl' ? 'pl-PL' : this._lang === 'it' ? 'it-IT' : 'en-US';
     const capacity = Number(report.capacity_ml) > 0 ? `${Number(report.capacity_ml).toLocaleString(locale)} ml` : L.unknown;
     const facts = [
       report.model ? `${L.model}: ${_esc(report.model)}` : '',
@@ -2383,7 +3989,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       L.refill[report.refill_method] || '',
       report.supply && report.supply.cleanings_left != null ? L.supply(Number(report.supply.cleanings_left), report.supply.days_left != null ? Number(report.supply.days_left) : null, value => this._formatUi().number(value, {maximumFractionDigits:1})) : '',
       report.last_tank && typeof report.last_tank.error_percent === 'number' && Number.isFinite(report.last_tank.error_percent)
-        ? L.lastTank(Number(report.last_tank.error_percent), report.last_tank.accepted === true ? '' : ((this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[report.last_tank.reason] || (this._lang === 'pl' ? 'nienauczony' : 'not learned')), value => this._formatUi().number(value, {maximumFractionDigits:1}))
+        ? L.lastTank(Number(report.last_tank.error_percent), report.last_tank.accepted === true ? '' : ((this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : this._lang === 'it' ? VWM_TANK_REASON_LABEL_IT : VWM_TANK_REASON_LABEL)[report.last_tank.reason] || (this._lang === 'pl' ? 'nienauczony' : this._lang === 'it' ? 'non appreso' : 'not learned')), value => this._formatUi().number(value, {maximumFractionDigits:1}))
         : '',
       Number(report.calibration_samples) >= 3 && report.typical_error_percent != null ? L.typical(Number(report.typical_error_percent), value => this._formatUi().number(value, {maximumFractionDigits:1})) : '',
     ].filter(Boolean);
@@ -2586,7 +4192,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const expected = {maintenance_items: this._serverState.settings.maintenance_items || []};
     const result = await this._saveServerSettings({maintenance_items: next}, {expected});
     if (!result.ok) {
-      this._toast(this._lang === 'pl' ? 'Nie zapisano. Odśwież kartę i spróbuj ponownie.' : 'Not saved. Refresh the card and retry.', true);
+      this._toast(this._lang === 'pl' ? 'Nie zapisano. Odśwież kartę i spróbuj ponownie.' : this._lang === 'it' ? 'Non salvato. Aggiorna la scheda e riprova.' : 'Not saved. Refresh the card and retry.', true);
       await this._ensureServerState(true);
     }
     this._render({preserveDraft:true});
@@ -2612,7 +4218,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       icon: '\uD83E\uDD16',
     }, ['vacuum_entity']);
     const result = await this._saveUserDevices(added);
-    if (!result.ok) { this._toast(this._lang === 'pl' ? 'Nie zapisano urządzenia.' : 'Device was not saved.', true); return false; }
+    if (!result.ok) { this._toast(this._lang === 'pl' ? 'Nie zapisano urządzenia.' : this._lang === 'it' ? 'Il dispositivo non è stato salvato.' : 'Device was not saved.', true); return false; }
     return true;
   }
 
@@ -2626,12 +4232,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
         this._serverState.settings = result.settings;
         this._applyServerSettings();
       }
-      this._toast('Device removed');
+      this._toast(this._waterText('Device removed'));
       this._render();
     } catch (err) {
       this._userDevices = prev;
       console.error('[ha-vacuum-water-monitor] remove device failed:', err);
-      this._toast('Could not remove device: ' + ((err && err.message) || 'unknown error'), true);
+      this._toast(this._waterText('Could not remove device. Please try again.'), true);
       this._render();
     }
   }
@@ -3160,7 +4766,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   // A Matter-bridged robot of the same maker as one native robot is suggested
   // as a duplicate; the user decides, and can undo it here.
   _duplicateNoticeHtml() {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const links = this._robotLinks();
     const vacuums = this._discoveredVacuums || [];
     const nameOf = (id) => {
@@ -3173,13 +4779,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const id = _esc(device.vacuum_entity);
       parts.push(`<div class="alert-banner alert-warn">${pl
         ? `Karta wstrzymana: identyfikator „${id}” należy teraz do innego robota. Zmień identyfikator w konfiguracji albo utwórz kartę z automatycznym wyborem.`
-        : `Card paused: "${id}" now identifies another robot. Update the configured ID or create a card with automatic selection.`}</div>`);
+        : it ? `Scheda in pausa: «${id}» ora indica un altro robot. Aggiorna l'ID configurato o crea una scheda con la scelta automatica.` : `Card paused: "${id}" now identifies another robot. Update the configured ID or create a card with automatic selection.`}</div>`);
     }
     for (const conflict of this._serverState?.registry_identity_conflicts || []) {
       const id = _esc(conflict.entity_id || '');
       parts.push(`<div class="alert-banner alert-warn">${pl
         ? `Historia „${id}” została wstrzymana: nie można potwierdzić tożsamości robota.`
-        : `History for "${id}" is held because the robot identity cannot be confirmed.`}</div>`);
+        : it ? `La cronologia di «${id}» è sospesa perché non è possibile confermare l'identità del robot.` : `History for "${id}" is held because the robot identity cannot be confirmed.`}</div>`);
     }
     for (const v of vacuums) {
       const target = v.possible_duplicate_of;
@@ -3187,12 +4793,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (target && !links[v.entity_id]) {
         parts.push(`<div class="alert-banner alert-warn dup-banner">${tapo ? (pl
           ? `Czy to ten sam robot? Połącz „${nameOf(v.entity_id)}” (Matter) z „${nameOf(target)}”. Karta wykorzysta dane z Tapo i wybrany program z Matter.`
-          : `Is this the same robot? Link "${nameOf(v.entity_id)}" (Matter) with "${nameOf(target)}". The card will use data from Tapo and the selected program from Matter.`) : pl
+          : it ? `È lo stesso robot? Collega «${nameOf(v.entity_id)}» (Matter) a «${nameOf(target)}». La scheda userà i dati di Tapo e il programma scelto da Matter.` : `Is this the same robot? Link "${nameOf(v.entity_id)}" (Matter) with "${nameOf(target)}". The card will use data from Tapo and the selected program from Matter.`) : pl
           ? `„${nameOf(v.entity_id)}” (Matter) wygląda na tego samego robota co „${nameOf(target)}”. Ukryć duplikat? Bilans będzie pochodził z integracji ${_esc(vacuums.find(x => x.entity_id === target)?.platform || target)}.`
-          : `"${nameOf(v.entity_id)}" (Matter) looks like the same robot as "${nameOf(target)}". Hide the duplicate? The balance will use the ${_esc(vacuums.find(x => x.entity_id === target)?.platform || target)} integration.`}
+          : it ? `«${nameOf(v.entity_id)}» (Matter) sembra lo stesso robot di «${nameOf(target)}». Nascondere il duplicato? Il bilancio userà l'integrazione ${_esc(vacuums.find(x => x.entity_id === target)?.platform || target)}.` : `"${nameOf(v.entity_id)}" (Matter) looks like the same robot as "${nameOf(target)}". Hide the duplicate? The balance will use the ${_esc(vacuums.find(x => x.entity_id === target)?.platform || target)} integration.`}
           <div class="dup-actions">
-            <button class="dup-btn" data-dup="${_esc(v.entity_id)}" data-target="${_esc(target)}">${tapo ? (pl ? 'Połącz' : 'Link') : (pl ? 'Ukryj duplikat' : 'Hide duplicate')}</button>
-            <button class="dup-btn" data-dup="${_esc(v.entity_id)}" data-target="distinct">${pl ? 'To inny robot' : 'It is another robot'}</button>
+            <button class="dup-btn" data-dup="${_esc(v.entity_id)}" data-target="${_esc(target)}">${tapo ? (pl ? 'Połącz' : it ? 'Collega' : 'Link') : (pl ? 'Ukryj duplikat' : it ? 'Nascondi il duplicato' : 'Hide duplicate')}</button>
+            <button class="dup-btn" data-dup="${_esc(v.entity_id)}" data-target="distinct">${pl ? 'To inny robot' : it ? 'È un altro robot' : 'It is another robot'}</button>
           </div></div>`);
       }
     }
@@ -3201,10 +4807,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
         const tapo = vacuums.find(x => x.entity_id === target)?.integration_adapter === 'tapo_rv30';
         parts.push(`<div class="dup-hidden">${tapo ? (pl
           ? `Połączone: ${nameOf(target)}: dane z Tapo i wybrany program z Matter (${nameOf(entity)}).`
-          : `Linked: ${nameOf(target)}: data from Tapo and the selected program from Matter (${nameOf(entity)}).`) : pl
+          : it ? `Collegati: ${nameOf(target)}: dati di Tapo e programma scelto da Matter (${nameOf(entity)}).` : `Linked: ${nameOf(target)}: data from Tapo and the selected program from Matter (${nameOf(entity)}).`) : pl
           ? `Ukryty duplikat: ${nameOf(entity)} (ten sam robot co ${nameOf(target)}).`
-          : `Hidden duplicate: ${nameOf(entity)} (same robot as ${nameOf(target)}).`}
-          <button class="dup-btn dup-undo" data-dup="${_esc(entity)}" data-target="distinct">${tapo ? (pl ? 'Rozłącz' : 'Unlink') : (pl ? 'Pokaż' : 'Show')}</button></div>`);
+          : it ? `Duplicato nascosto: ${nameOf(entity)} (stesso robot di ${nameOf(target)}).` : `Hidden duplicate: ${nameOf(entity)} (same robot as ${nameOf(target)}).`}
+          <button class="dup-btn dup-undo" data-dup="${_esc(entity)}" data-target="distinct">${tapo ? (pl ? 'Rozłącz' : it ? 'Scollega' : 'Unlink') : (pl ? 'Pokaż' : it ? 'Mostra' : 'Show')}</button></div>`);
       }
     }
     return parts.join('');
@@ -3264,7 +4870,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const discoveredSingle = (this._discoveredVacuums || []).find(v => v.entity_id === single.vacuum_entity);
     single.name = single.device_name || this._config.device_name
       || (discoveredSingle && discoveredSingle.name)
-      || this._hass?.states?.[single.vacuum_entity]?.attributes?.friendly_name || 'Vacuum';
+      || this._hass?.states?.[single.vacuum_entity]?.attributes?.friendly_name || this._waterText('Vacuum');
     // Merge config single device + user-added devices
     const userDevs = (this._userDevices || []).filter(ud => ud.vacuum_entity !== single.vacuum_entity).map(d => {
       return this._decorateLegacyProfile(d);
@@ -3309,13 +4915,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _userRateCorrectionText(data) {
     if (!(Number(data?.calibrationSamples) > 0) || !data.userRate) return '';
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const number = value => this._formatUi().number(Number(value), {maximumFractionDigits:2});
     const factor = number(data.calibrationFactor || 1);
     const rate = data.userRate.value != null ? `${number(data.userRate.value)} ${data.userRate.unit}` : '';
     return pl
       ? `${rate ? `Twoja stawka ${rate}` : 'Twoje stawki'} \u00D7 korekta ${factor} z pomiaru pustego zbiornika`
-      : `${rate ? `Your rate ${rate}` : 'Your rates'} \u00D7 correction ${factor} from the empty-tank measurement`;
+      : it ? `${rate ? `Il tuo consumo ${rate}` : 'I tuoi consumi'} \u00D7 correzione ${factor} dalla misura a serbatoio vuoto` : `${rate ? `Your rate ${rate}` : 'Your rates'} \u00D7 correction ${factor} from the empty-tank measurement`;
   }
 
   _calcDeviceData(device) {
@@ -3595,8 +5201,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _waterText(value) {
-    return this._lang === 'pl' && typeof value === 'string' && Object.hasOwn(VWM_WATER_TEXT_PL, value)
-      ? VWM_WATER_TEXT_PL[value] : value;
+    const texts = {pl: VWM_WATER_TEXT_PL, it: VWM_WATER_TEXT_IT}[this._lang];
+    return texts && typeof value === 'string' && Object.hasOwn(texts, value) ? texts[value] : value;
   }
 
   // Mirrors sensor_calculations.conservative_remaining_percent.
@@ -3614,7 +5220,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _getStatus(data, cfg) {
     if (data.waterEmpty) return { label: this._waterText('EMPTY'), color: '#ef4444', icon: 'alert-outline' };
-    if (data.vacUnavailable) return { label: this._lang === 'pl' ? 'Robot niedostępny' : 'Robot unavailable', color: '#f59e0b', icon: 'alert-outline' };
+    if (data.vacUnavailable) return { label: this._lang === 'pl' ? 'Robot niedostępny' : this._lang === 'it' ? 'Robot non disponibile' : 'Robot unavailable', color: '#f59e0b', icon: 'alert-outline' };
     if (data.waterLow || data.waterShortage) return { label: this._waterText('LOW WATER'), color: '#f59e0b', icon: 'alert-outline' };
     if (data.totalMl === 0 || data.percentRemaining === null) return { label: this._waterText('Unknown'), color: '#6b7280', icon: 'help-circle-outline' };
     if (this._warnPercent(data) <= (cfg.critical_threshold || 10)) return { label: this._waterText('Critical'), color: '#ef4444', icon: 'alarm-light-outline' };
@@ -3630,18 +5236,18 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const now = new Date();
       const diffH = (now - d) / 3600000;
       if (diffH < 1) return this._waterText('Just now');
-      if (diffH < 24) return this._lang === 'pl' ? Math.round(diffH) + ' godz. temu' : Math.round(diffH) + 'h ago';
-      return this._lang === 'pl' ? Math.round(diffH / 24) + ' dni temu' : Math.round(diffH / 24) + ' days ago';
+      if (diffH < 24) return this._lang === 'pl' ? Math.round(diffH) + ' godz. temu' : this._lang === 'it' ? Math.round(diffH) + ' h fa' : Math.round(diffH) + 'h ago';
+      return this._lang === 'pl' ? Math.round(diffH / 24) + ' dni temu' : this._lang === 'it' ? Math.round(diffH / 24) + (Math.round(diffH / 24) === 1 ? ' giorno fa' : ' giorni fa') : Math.round(diffH / 24) + ' days ago';
     } catch { return dt; }
   }
 
   _hoursToDisplay(hours) {
     if (hours === null) return null;
-    if (hours < 0) return { text: 'Overdue', color: '#ef4444' };
+    if (hours < 0) return { text: this._waterText('Overdue'), color: '#ef4444' };
     const h = Math.round(hours);
     if (h < 24) return { text: h + 'h', color: h < 5 ? '#ef4444' : '#f59e0b' };
     const d = Math.round(hours / 24);
-    return { text: d + ' days', color: d < 3 ? '#ef4444' : d < 14 ? '#f59e0b' : '#22c55e' };
+    return { text: `${d} ${this._waterText('days')}`, color: d < 3 ? '#ef4444' : d < 14 ? '#f59e0b' : '#22c55e' };
   }
 
   _formatDuration(seconds) {
@@ -3719,13 +5325,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
       && warn < Number(data.percentRemaining) - 0.5
       ? `<p data-alert-bound>${_esc(this._lang === 'pl'
         ? `Szacunek pokazuje ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, ale w granicach swojej niepewności zbiornik może mieć już tylko ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Ostrzeżenia liczą się od tej ostrożnej wartości.`
-        : `The estimate shows ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, but within its uncertainty the tank may already be down to ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Warnings count from this cautious value.`)}</p>` : '';
+        : this._lang === 'it' ? `La stima indica ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, ma entro la sua incertezza il serbatoio potrebbe essere già al ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Gli avvisi partono da questo valore prudente.` : `The estimate shows ${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits: 0})}%, but within its uncertainty the tank may already be down to ${this._formatUi().number(warn, {maximumFractionDigits: 0})}%. Warnings count from this cautious value.`)}</p>` : '';
     // A confirmed empty tank on its own gets a plain title; its row then only names the source.
     const onlyEmpty = data.waterEmpty && reasons.length === 1;
     const reasonList = onlyEmpty ? [reasons[0].replace(/^(<li data-alert-reason="empty">)<b>[^<]*<\/b><br>/, '$1')] : reasons;
     return `<section class="water-alert section-block" role="status" aria-live="polite"><b>${_vwmIcon('alert-outline')} ${this._waterText(onlyEmpty ? 'Tank empty' : 'Water needs attention')}</b><ul>${reasonList.join('')}</ul>${lowBound}
       ${(data.waterEmpty || data.waterLow) ? `<p>${this._waterText('The level is a VWM estimate, not a physical volume measurement.')}${data.waterEmpty ? ' ' + this._waterText('Only a qualified full cycle can update nominal learning.') : ''}${data.waterLow && data.percentRemaining != null ? ` ${data.percentRemaining}%` : ''}</p>` : ''}
-      <p>${data.externalMode ? (this._lang === 'pl' ? 'Sprawdź zbiorniki i obsłuż dolanie we własnej automatyzacji licznika.' : 'Check the tanks and handle refills in your counter automation.') : this._waterText(data.dockDirtyWaterProblem && !data.waterEmpty && !data.waterLow && !data.waterShortage && !data.dockCleanWaterProblem && !(data.percentRemaining != null && this._warnPercent(data) <= this._config.critical_threshold) ? 'Check the listed tanks. Empty the dirty-water tank or put it back in place.' : 'Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.')}</p>
+      <p>${data.externalMode ? (this._lang === 'pl' ? 'Sprawdź zbiorniki i obsłuż dolanie we własnej automatyzacji licznika.' : this._lang === 'it' ? 'Controlla i serbatoi e gestisci i rabbocchi nella tua automazione del contatore.' : 'Check the tanks and handle refills in your counter automation.') : this._waterText(data.dockDirtyWaterProblem && !data.waterEmpty && !data.waterLow && !data.waterShortage && !data.dockCleanWaterProblem && !(data.percentRemaining != null && this._warnPercent(data) <= this._config.critical_threshold) ? 'Check the listed tanks. Empty the dirty-water tank or put it back in place.' : 'Check the listed tanks. Refill the tracked clean-water tank, then confirm Refilled.')}</p>
       <button type="button" data-water-action>${this._waterText('Check the tanks')}</button></section>`;
   }
 
@@ -3795,7 +5401,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (band == null || typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
       const lower = Math.max(0, value * (1-band));
       const upper = Math.min(capacity, value * (1+band));
-      const format = n => n.toLocaleString(this._lang === 'pl' ? 'pl-PL' : 'en-US', {minimumFractionDigits:digits,maximumFractionDigits:digits});
+      const format = n => n.toLocaleString(this._lang === 'pl' ? 'pl-PL' : this._lang === 'it' ? 'it-IT' : 'en-US', {minimumFractionDigits:digits,maximumFractionDigits:digits});
       return `${format(digits ? lower : Math.floor(lower))}–${format(digits ? upper : Math.ceil(upper))}`;
     };
     // The uncertainty belongs to the water used, as in the backend: remaining
@@ -3816,32 +5422,32 @@ class HAVacuumWaterMonitor extends HTMLElement {
   _bandSource(device, data, p = this._supplyPresentation(device, data)) {
     const water = p.known && !data.waterEmpty ? p.waterRange(data.remainingL, data.totalMl / 1000) : null;
     if (!water) return null;
-    const pl = this._lang === 'pl', n = data.uncertaintyRefills, f = this._formatUi();
-    if (data.uncertaintySource !== 'refills' || !(n >= 1)) return {line: pl ? `Szacunek ${water} L · dokładniej po pierwszym dolaniu do pełna` : `Estimate ${water} L · more accurate after the first refill to full`,
-      note: pl ? ' Dokładniej po pierwszym dolaniu do pełna.' : ' More accurate after the first refill to full.'};
-    const count = `${pl ? 'z' : 'from'} ${f.number(n)} ${pl ? (n === 1 ? 'dolania' : 'dolań') : n === 1 ? 'refill' : 'refills'}`;
-    const last = data.uncertaintyLastTs ? `${pl ? 'ostatnie' : 'last'} ${f.date(data.uncertaintyLastTs, true)}` : '';
-    return {line: [`${water} L`, count, last].filter(Boolean).join(' · '), note: ` ${pl ? 'Zakres' : 'Range'} ${count} ${pl ? 'do pełna' : 'to full'}${last ? ` (${last})` : ''}.`};
+    const pl = this._lang === 'pl', it = this._lang === 'it', n = data.uncertaintyRefills, f = this._formatUi();
+    if (data.uncertaintySource !== 'refills' || !(n >= 1)) return {line: pl ? `Szacunek ${water} L · dokładniej po pierwszym dolaniu do pełna` : it ? `Stima ${water} L · più precisa dopo il primo riempimento completo` : `Estimate ${water} L · more accurate after the first refill to full`,
+      note: pl ? ' Dokładniej po pierwszym dolaniu do pełna.' : it ? ' Più precisa dopo il primo riempimento completo.' : ' More accurate after the first refill to full.'};
+    const count = `${pl ? 'z' : it ? 'da' : 'from'} ${f.number(n)} ${pl ? (n === 1 ? 'dolania' : 'dolań') : it ? (n === 1 ? 'rabbocco' : 'rabbocchi') : n === 1 ? 'refill' : 'refills'}`;
+    const last = data.uncertaintyLastTs ? `${pl ? 'ostatnie' : it ? 'ultimo' : 'last'} ${f.date(data.uncertaintyLastTs, true)}` : '';
+    return {line: [`${water} L`, count, last].filter(Boolean).join(' · '), note: ` ${pl ? 'Zakres' : it ? 'Intervallo' : 'Range'} ${count} ${pl ? 'do pełna' : it ? 'fino al pieno' : 'to full'}${last ? ` (${last})` : ''}.`};
   }
 
   _bandSourceDiagnostic(d) {
-    const pl = this._lang === 'pl', n = d.uncertaintyRefills, f = this._formatUi();
-    const mode = {sequential: pl ? 'najpierw odkurzanie, potem mop' : 'vacuum then mop', simultaneous: pl ? 'odkurzanie i mop razem' : 'vacuum and mop together'}[d.uncertaintyMode];
-    const tail = (mode ? ` (${mode})` : '') + (d.uncertaintyLastTs && n >= 1 ? `, ${pl ? 'ostatnie' : 'last'} ${f.date(d.uncertaintyLastTs, true)}` : '');
-    if (d.uncertaintySource === 'refills' && n >= 1) return f.count(n, pl ? {one:'dolanie', few:'dolania', many:'dolań', other:'dolania'} : {one:'refill', other:'refills'}) + (pl ? ' do pełna' : ' to full') + tail;
-    return d.uncertaintySource === 'prior' ? (pl ? 'wstępny szacunek, jeszcze bez dolania do pełna' : 'initial estimate, no refill to full yet') + tail : null;
+    const pl = this._lang === 'pl', it = this._lang === 'it', n = d.uncertaintyRefills, f = this._formatUi();
+    const mode = {sequential: pl ? 'najpierw odkurzanie, potem mop' : it ? 'prima aspirazione, poi lavaggio' : 'vacuum then mop', simultaneous: pl ? 'odkurzanie i mop razem' : it ? 'aspirazione e lavaggio insieme' : 'vacuum and mop together'}[d.uncertaintyMode];
+    const tail = (mode ? ` (${mode})` : '') + (d.uncertaintyLastTs && n >= 1 ? `, ${pl ? 'ostatnie' : it ? 'ultimo' : 'last'} ${f.date(d.uncertaintyLastTs, true)}` : '');
+    if (d.uncertaintySource === 'refills' && n >= 1) return f.count(n, pl ? {one:'dolanie', few:'dolania', many:'dolań', other:'dolania'} : it ? {one:'rabbocco', many:'rabbocchi', other:'rabbocchi'} : {one:'refill', other:'refills'}) + (pl ? ' do pełna' : it ? ' fino al pieno' : ' to full') + tail;
+    return d.uncertaintySource === 'prior' ? (pl ? 'wstępny szacunek, jeszcze bez dolania do pełna' : it ? 'stima iniziale, ancora nessun riempimento completo' : 'initial estimate, no refill to full yet') + tail : null;
   }
 
   _buildSupplyAnswer(device, data) {
     if (data.stateReason === 'plumbed_supply_unmeasured') {
-      const explanation = this._lang === 'pl' ? 'Stacja jest podłączona do wody; brak pomiaru poboru i prognozy pozostałych sprzątań.' : 'The dock uses a plumbed supply; water draw and remaining cleanings are not measured.';
+      const explanation = this._lang === 'pl' ? 'Stacja jest podłączona do wody; brak pomiaru poboru i prognozy pozostałych sprzątań.' : this._lang === 'it' ? "La base è collegata alla rete idrica; il prelievo d'acqua e le pulizie rimanenti non sono misurati." : 'The dock uses a plumbed supply; water draw and remaining cleanings are not measured.';
       return `<section class="supply-answer"><h3>${this._waterText('Will the water last?')}</h3><p>${explanation}</p></section>`;
     }
     if (data.externalMode) {
       const isCounter = this._healthFor(device)?.supply?.reason === 'external_counter';
       const explanation = isCounter
-        ? (this._lang === 'pl' ? 'Brak prognozy: bilans pochodzi z licznika zewnętrznego, który nie określa liczby pozostałych sprzątań.' : 'Forecast unavailable: the balance comes from an external counter, which does not establish remaining cleanings.')
-        : (this._lang === 'pl' ? 'Brak prognozy dla zewnętrznego źródła wody. Bilans pochodzi ze skonfigurowanego źródła zewnętrznego.' : 'Forecast unavailable for an external water source. The balance comes from the configured external source.');
+        ? (this._lang === 'pl' ? 'Brak prognozy: bilans pochodzi z licznika zewnętrznego, który nie określa liczby pozostałych sprzątań.' : this._lang === 'it' ? 'Previsione non disponibile: il bilancio viene da un contatore esterno, che non indica quante pulizie restano.' : 'Forecast unavailable: the balance comes from an external counter, which does not establish remaining cleanings.')
+        : (this._lang === 'pl' ? 'Brak prognozy dla zewnętrznego źródła wody. Bilans pochodzi ze skonfigurowanego źródła zewnętrznego.' : this._lang === 'it' ? "Previsione non disponibile per una fonte d'acqua esterna. Il bilancio viene dalla fonte esterna configurata." : 'Forecast unavailable for an external water source. The balance comes from the configured external source.');
       return `<section class="supply-answer"><h3>${this._waterText('Will the water last?')}</h3><p>${explanation}</p></section>`;
     }
     const {report, known, band, range, waterRange} = this._supplyPresentation(device, data);
@@ -3879,8 +5485,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
   // reason was not recorded (never "Reason unavailable").
   _tankReasonText(tank) {
     if (tank?.accepted) return this._waterText('Accepted');
-    return (this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL)[tank?.reason]
-      || (this._lang === 'pl' ? 'nieużyty do kalibracji' : 'not used for calibration');
+    return (this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : this._lang === 'it' ? VWM_TANK_REASON_LABEL_IT : VWM_TANK_REASON_LABEL)[tank?.reason]
+      || (this._lang === 'pl' ? 'nieużyty do kalibracji' : this._lang === 'it' ? 'non usato per la calibrazione' : 'not used for calibration');
   }
 
   _tankErrorText(tank) {
@@ -3893,7 +5499,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const report = this._healthFor(device);
     const accepted = history.filter(t => t.accepted === true && typeof t.error_percent === 'number' && Number.isFinite(t.error_percent)).length;
     const typical = accepted >= 3 && typeof report?.typical_error_percent === 'number' && Number.isFinite(report.typical_error_percent) ? report.typical_error_percent : null;
-    const labels = this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : VWM_TANK_REASON_LABEL;
+    const labels = this._lang === 'pl' ? VWM_TANK_REASON_LABEL_PL : this._lang === 'it' ? VWM_TANK_REASON_LABEL_IT : VWM_TANK_REASON_LABEL;
     const rows = tanks.map((tank,i) => `<tr><th scope="row">${i+1}</th><td data-tank-error>${_esc(this._tankErrorPercent(tank))}</td><td>${_esc(this._tankReasonText(tank))}</td></tr>`).join('');
     const max = Math.max(1,...tanks.map(t => typeof t.error_percent === 'number' && Number.isFinite(t.error_percent) ? Math.abs(t.error_percent) : 0));
     const chart = tanks.map((tank,i) => `<div class="tank-chart-row"><span>${this._waterText('Tank')} ${i+1}</span><span class="tank-chart-track"><i style="width:${typeof tank.error_percent === 'number' && Number.isFinite(tank.error_percent) ? Math.abs(tank.error_percent)/max*100 : 0}%;background:${tank.accepted ? 'var(--bento-primary,#3b82f6)' : 'var(--bento-text-secondary,#64748b)'}"></i></span><span>${_esc(this._tankErrorText(tank))}</span></div>`).join('');
@@ -3915,6 +5521,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const allowed = this._featureAllowed('water', 'execute', device);
     const pending = this._waterAction && this._waterAction.vacuum === device.vacuum_entity ? this._waterAction : null;
     const busy = pending?.phase === 'busy';
+    // The dirty-water tank shows its own message and Undo (_buildDirtyTank).
+    const own = pending?.scope === 'dirty' && !compact ? null : pending;
     const refill = cfg.show_refill_button !== false
       ? `<button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}" title="${_esc(L.refilled)}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-plus')}<span>${_esc(L.refilled)}</span></button>` : '';
     const showEmpty = report && report.manual_empty_button === true && report.tracks_water !== false
@@ -3922,14 +5530,80 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const empty = showEmpty
       ? `<button type="button" class="vwm-act" data-vwm-act="empty" data-vacuum="${vacuum}" title="${_esc(L.markEmpty)}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('water-off-outline')}<span>${_esc(L.markEmpty)}</span></button>` : '';
     if (!refill && !empty) return '';
-    const remaining = pending?.undo ? Math.max(0, Math.ceil((pending.undo.expires - Date.now()) / 1000)) : 0;
-    const undo = pending?.undo && remaining > 0 && allowed
-      ? `<button type="button" class="vwm-act vwm-undo" data-vwm-act="undo" data-vacuum="${vacuum}" title="${_esc(L.undoIn(remaining))}" aria-label="${_esc(L.undoIn(remaining))}"${busy ? ' disabled' : ''}>${_vwmIcon('undo-variant')}<span data-undo-label>${_esc(L.undoIn(remaining))}</span></button>` : '';
-    const message = busy ? L.working : pending?.message || (!allowed ? L.noPermission : '');
-    const tone = pending?.phase === 'error' ? ' error' : '';
+    const undo = allowed ? this._undoButton(own, vacuum, busy) : '';
+    const message = own && busy ? L.working : own?.message || (!allowed ? L.noPermission : '');
+    const tone = own?.phase === 'error' ? ' error' : '';
     return `<div class="vwm-actions${compact ? ' compact' : ''}${undo ? ' has-undo' : ''}" role="group" aria-label="${_esc(L.actionsLabel)}">
       <div class="vwm-action-buttons">${refill}${empty}${undo}</div>
       <p class="vwm-action-status${tone}" role="status" aria-live="polite">${_esc(message)}</p></div>`;
+  }
+
+  _undoButton(pending, vacuum, busy) {
+    const remaining = pending?.undo ? Math.max(0, Math.ceil((pending.undo.expires - Date.now()) / 1000)) : 0;
+    if (!remaining) return '';
+    const label = _esc(this._setupText().undoIn(remaining));
+    return `<button type="button" class="vwm-act vwm-undo" data-vwm-act="undo" data-vacuum="${vacuum}" title="${label}" aria-label="${label}"${busy ? ' disabled' : ''}>${_vwmIcon('undo-variant')}<span data-undo-label>${label}</span></button>`;
+  }
+
+  // The dock's dirty-water tank (5.18.0, #26): the robot's own report, else a labelled
+  // estimate. Nothing at all for robots without such a tank; a robot whose dirty-tank
+  // sensor already has its row in Dock Status is not repeated here.
+  _dirtyTank(device) {
+    const tank = this._healthFor(device)?.dirty_tank;
+    return tank && (tank.can_mark_emptied || !device.dock_dirty_water_sensor) ? tank : null;
+  }
+
+  _dirtyTankShort(device) {
+    const tank = this._dirtyTank(device), D = this._setupText().dirty;
+    return !tank ? '' : tank.status === 'full' ? D.shortFull : tank.status === 'nearly_full' ? D.shortNear
+      : ['full_or_missing', 'missing'].includes(tank.status) ? D.shortCheck : '';
+  }
+
+  _buildDirtyTank(device) {
+    const tank = this._dirtyTank(device);
+    if (!tank) return '';
+    const L = this._setupText(), D = L.dirty, f = this._formatUi();
+    const estimate = tank.source === 'estimate';
+    const alert = ['full', 'full_or_missing', 'missing'].includes(tank.status);
+    const number = value => f.number(Number(value), {maximumFractionDigits: 0});
+    let value = '', note = '';
+    if (!estimate) {
+      value = D.status[tank.status] || '';
+      note = tank.status ? D.byRobot : D.noSignal;
+    } else if (tank.status) {
+      value = `${tank.status === 'full' ? D.shouldBeFull : tank.incomplete ? D.atLeast(number(tank.percent)) : D.about(number(tank.percent))} (${D.estimate})`;
+      note = tank.incomplete ? D.noteIncomplete : D.note;
+    } else note = tank.reason === 'usage_unknown' ? D.usageUnknown : D.awaiting;
+    const when = tank.emptied_ts ? this._haDateTime(tank.emptied_ts, true) : null;
+    const facts = [estimate && tank.used_ml != null && tank.capacity_ml ? D.amount(number(tank.used_ml), number(tank.capacity_ml)) : '', when ? D.emptiedAt(when) : ''].filter(Boolean).join(' · ');
+    const vacuum = _esc(device.vacuum_entity || '');
+    const allowed = this._featureAllowed('water', 'execute', device);
+    const pending = this._waterAction?.vacuum === device.vacuum_entity ? this._waterAction : null;
+    const own = pending?.scope === 'dirty' ? pending : null;
+    const busy = pending?.phase === 'busy';
+    const button = tank.can_mark_emptied
+      ? `<button type="button" class="vwm-act" data-vwm-act="dirty-emptied" data-vacuum="${vacuum}" title="${_esc(D.emptied)}"${busy || !allowed ? ' disabled' : ''}>${_vwmIcon('pail-remove-outline')}<span>${_esc(D.emptied)}</span></button>` : '';
+    const undo = allowed ? this._undoButton(own, vacuum, busy) : '';
+    const message = own && busy ? L.working : own?.message || (button && !allowed ? L.noPermission : '');
+    const tone = alert ? ' alert' : tank.status === 'nearly_full' ? ' warn' : '';
+    return `<section class="section-block vwm-dirty${tone}" data-dirty-tank="${_esc(tank.source)}" data-dirty-status="${_esc(tank.status || tank.reason || '')}">
+      <div class="vwm-dirty-head"><b>${_vwmIcon('pail-outline')} ${_esc(D.title)}</b>${value ? `<span class="vwm-dirty-value"${alert ? ' role="status"' : ''}>${alert ? _vwmIcon('alert-outline') + ' ' : ''}${_esc(value)}</span>` : ''}</div>
+      ${facts ? `<p data-dirty-facts>${_esc(facts)}</p>` : ''}<p class="vwm-dirty-note">${_esc(note)}</p>
+      ${button || undo || message ? `<div class="vwm-actions"><div class="vwm-action-buttons">${button}${undo}</div><p class="vwm-action-status${own?.phase === 'error' ? ' error' : ''}" role="status" aria-live="polite">${_esc(message)}</p></div>` : ''}</section>`;
+  }
+
+  // Settings: the tank's size, and what is missing when there is no estimate.
+  _buildDirtyTankSettings(device) {
+    const setup = this._healthFor(device)?.dirty_tank_setup;
+    if (!setup) return '';
+    const L = this._setupText(), D = L.dirty, vacuum = _esc(device.vacuum_entity || '');
+    const number = value => this._formatUi().number(Number(value), {maximumFractionDigits: 0});
+    const size = Number(setup.capacity_ml) > 0 ? Number(setup.capacity_ml) : null;
+    const own = setup.capacity_source === 'user_option', model = Number(setup.model_capacity_ml) > 0;
+    const hint = !size ? D.sizeMissing : own ? D.sizeOwn(number(size)) : D.sizeModel(number(size));
+    return `<details class="section-block" data-dirty-size><summary>${_esc(D.sizeTitle)}</summary><p>${_esc(hint)}</p>
+      <div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${_esc(D.sizeField)} <input id="vwm-dirty-capacity" type="number" min="100" max="10000" step="50" inputmode="numeric" value="${_esc(size || '')}"> ml</label>
+      <button type="button" class="vwm-act" data-setup="save-dirty-capacity" data-vacuum="${vacuum}">${_esc(L.save)}</button>${own ? `<button type="button" class="vwm-act" data-setup="reset-dirty-capacity" data-vacuum="${vacuum}">${_esc(model ? `${L.useModel} (${number(setup.model_capacity_ml)} ml)` : D.clear)}</button>` : ''}</div></details>`;
   }
 
   // An unknown model (audit J2 R3): ask for the tank size at the top instead of a bare "unknown".
@@ -3937,15 +5611,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const unknown = data.stateReason === 'unknown_capacity'
       || (report?.checks || []).some(check => check.id === 'unknown_capacity');
     if (!unknown || data.externalMode) return '';
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const vacuum = _esc(device.vacuum_entity || '');
     const allowed = this._featureAllowed('settings', 'execute', device);
-    const title = pl ? 'Podaj pojemność zbiornika' : 'Enter the tank size';
+    const title = pl ? 'Podaj pojemność zbiornika' : it ? 'Inserisci la capacità del serbatoio' : 'Enter the tank size';
     const hint = pl ? 'Baza modeli nie zna zbiornika tego robota, więc pozostała woda jest nieznana. Wpisz użyteczną pojemność zbiornika czystej wody (ml).'
-      : 'The model database does not know this robot’s tank, so the remaining water is unknown. Enter the usable clean-water tank size (ml).';
+      : it ? "L'archivio dei modelli non conosce il serbatoio di questo robot, quindi l'acqua rimasta non è nota. Inserisci la capacità utile del serbatoio dell'acqua pulita (ml)." : 'The model database does not know this robot’s tank, so the remaining water is unknown. Enter the usable clean-water tank size (ml).';
     const form = allowed
-      ? `<div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${pl ? 'Pojemność' : 'Tank size'} <input type="number" min="100" max="10000" step="50" inputmode="numeric" aria-label="${_esc(title)}"> ml</label><button type="button" class="vwm-act refill-btn" data-setup="save-capacity" data-vacuum="${vacuum}">${pl ? 'Zapisz' : 'Save'}</button></div>`
-      : `<p>${pl ? 'Pojemność może wpisać osoba z uprawnieniem do ustawień.' : 'Someone allowed to change settings can enter the size.'}</p>`;
+      ? `<div class="vwm-action-buttons" data-capacity-form><label class="vwm-capacity-field">${pl ? 'Pojemność' : it ? 'Capacità del serbatoio' : 'Tank size'} <input type="number" min="100" max="10000" step="50" inputmode="numeric" aria-label="${_esc(title)}"> ml</label><button type="button" class="vwm-act refill-btn" data-setup="save-capacity" data-vacuum="${vacuum}">${pl ? 'Zapisz' : it ? 'Salva' : 'Save'}</button></div>`
+      : `<p>${pl ? 'Pojemność może wpisać osoba z uprawnieniem do ustawień.' : it ? 'La capacità può essere inserita da chi è autorizzato a modificare le impostazioni.' : 'Someone allowed to change settings can enter the size.'}</p>`;
     return `<section class="refill-confirm section-block" role="status" data-capacity-prompt><b>${_esc(title)}</b><p>${_esc(hint)}</p>${form}</section>`;
   }
 
@@ -3970,7 +5644,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // A second press while the first is on its way is ignored: one request only.
     if (this._waterAction?.phase === 'busy') return;
     const previous = this._waterAction && this._waterAction.vacuum === vacuum ? this._waterAction : null;
-    this._waterAction = { vacuum, phase: 'busy', kind };
+    // Undo belongs to the tank whose action it takes back.
+    const scope = kind === 'dirty-emptied' || (kind === 'undo' && previous?.scope === 'dirty') ? 'dirty' : 'clean';
+    this._waterAction = { vacuum, phase: 'busy', kind, scope };
     this._lastHtml = '';
     this._render({ preserveDraft: true });
     const epoch = this._accessEpoch;
@@ -3986,6 +5662,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       } else if (kind === 'empty') {
         result = await this._hass.callWS({ type: `${VWM_DOMAIN}/mark_empty`, vacuum_entity: vacuum });
         if (result && result.state) this._saveWaterState({ vacuum_entity: result.vacuum_entity || vacuum }, result.state);
+      } else if (kind === 'dirty-emptied') {
+        result = await this._hass.callWS({ type: `${VWM_DOMAIN}/mark_dirty_emptied`, vacuum_entity: vacuum });
+        if (result && result.state) this._saveWaterState({ vacuum_entity: result.vacuum_entity || vacuum }, result.state);
       } else {
         const token = previous?.undo?.token;
         if (!token) throw Object.assign(new Error('undo_unavailable'), { code: 'undo_unavailable' });
@@ -3995,8 +5674,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (epoch !== this._accessEpoch) return;
       const offer = kind !== 'undo' && result?.undo?.token ? result.undo : null;
       this._waterAction = {
-        vacuum, phase: 'done', kind,
-        message: kind === 'refill' ? L.markedRefilled : kind === 'always-full' ? L.alwaysFullSaved : kind === 'not-refill' ? L.notRefillDone : kind === 'empty' ? L.markedEmpty : L.undone,
+        vacuum, phase: 'done', kind, scope,
+        message: kind === 'refill' ? L.markedRefilled : kind === 'always-full' ? L.alwaysFullSaved : kind === 'not-refill' ? L.notRefillDone : kind === 'empty' ? L.markedEmpty : kind === 'dirty-emptied' ? L.dirty.marked : L.undone,
         undo: offer ? { token: offer.token, vacuum: result.vacuum_entity || vacuum,
           expires: Date.now() + Math.max(1, Number(offer.seconds) || 30) * 1000 } : null,
       };
@@ -4006,8 +5685,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (epoch !== this._accessEpoch) return;
       console.error('[ha-vacuum-water-monitor] water action failed:', err);
       const code = err?.code;
-      this._waterAction = { vacuum, phase: 'error', kind,
-        message: code === 'undo_changed' ? L.undoChanged : code === 'undo_expired' || code === 'undo_unavailable' ? L.undoExpired : L.failed };
+      this._waterAction = { vacuum, phase: 'error', kind, scope,
+        message: code === 'undo_changed' ? L.undoChanged : code === 'undo_expired' || code === 'undo_unavailable' ? L.undoExpired
+          : code === 'dirty_capacity_unknown' ? L.dirty.needSize : code === 'dirty_reported_by_robot' ? L.dirty.robotReports : L.failed };
     }
     this._lastHtml = '';
     this._render({ preserveDraft: true });
@@ -4058,7 +5738,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const partialUsedRow = data.partialUsedMl != null
       ? `<div class="row"><span class="row-label">${this._waterText('Recorded estimate (incomplete)')}</span><span class="row-val">${_vwmLitres(data.partialUsedMl / 1000, this._litreLocale())} L</span></div>` : '';
 
-    const robotUnavailableText = this._lang === 'pl' ? 'Robot niedostępny' : 'Robot unavailable';
+    const robotUnavailableText = this._lang === 'pl' ? 'Robot niedostępny' : this._lang === 'it' ? 'Robot non disponibile' : 'Robot unavailable';
     const vacStateChip = data.vacUnavailable
       ? `<span class="chip chip-idle chip-unavailable" data-robot-unavailable>${_vwmIcon('alert-outline')} ${_esc(robotUnavailableText)}</span>`
       : data.vacState
@@ -4097,21 +5777,21 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
     const alertBanner = this._buildWaterAlert(device, data);
     const tankAdvisory = data.cleanTankAdvisory === 'low_water'
-      ? (this._lang === 'pl' ? 'Stacja zgłasza niski poziom wody w zbiorniku' : 'Station reports low water in the tank')
+      ? (this._lang === 'pl' ? 'Stacja zgłasza niski poziom wody w zbiorniku' : this._lang === 'it' ? 'La base segnala poca acqua nel serbatoio' : 'Station reports low water in the tank')
       : data.cleanTankAdvisory === 'missing'
-        ? (this._lang === 'pl' ? 'Stacja zgłasza brak zbiornika czystej wody' : 'Station reports the clean-water tank is missing') : '';
+        ? (this._lang === 'pl' ? 'Stacja zgłasza brak zbiornika czystej wody' : this._lang === 'it' ? "La base segnala che manca il serbatoio dell'acqua pulita" : 'Station reports the clean-water tank is missing') : '';
     const shortTankAdvisory = (data.cleanTankAdvisory === 'low_water'
-      ? (this._lang === 'pl' ? 'Mało wody · stacja' : 'Low water · station')
+      ? (this._lang === 'pl' ? 'Mało wody · stacja' : this._lang === 'it' ? 'Poca acqua · base' : 'Low water · station')
       : data.cleanTankAdvisory === 'missing'
-        ? (this._lang === 'pl' ? 'Brak zbiornika · stacja' : 'Tank missing · station') : '')
-      || (data.vacUnavailable && !data.waterEmpty ? robotUnavailableText : '');
+        ? (this._lang === 'pl' ? 'Brak zbiornika · stacja' : this._lang === 'it' ? 'Serbatoio assente · base' : 'Tank missing · station') : '')
+      || (data.vacUnavailable && !data.waterEmpty ? robotUnavailableText : '') || this._dirtyTankShort(device);
 
     const configMissingBanner = data.configMissing
       ? `<div style="padding:12px 16px;background:rgba(245,158,11,0.08);border:1.5px solid #f59e0b;border-radius:8px;margin-bottom:12px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:18px">${_vwmIcon('wrench')}</span>
             <div style="font-size:13px;color:var(--bento-text,#1a1a2e);">
-              <b>Setup:</b> The water counter is not ready yet. Check the vacuum entity configuration.
+              ${this._waterText('The water counter is not ready yet. Check the vacuum entity configuration.')}
             </div>
           </div>
         </div>`
@@ -4126,11 +5806,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
       && !Object.keys(this._effectiveCustomCalibration(device).usage_ml_per_active_minute || {}).length;
     const sparseMatterHtml = sparseMatter ? `<p role="status">${this._lang === 'pl'
       ? 'Dla tego połączenia Matter nie przypisano sygnałów powierzchni, wody ani mycia mopa. Stan wody pozostaje nieznany; pojemność modelu to specyfikacja, nie pomiar.'
-      : 'No area, water or mop-wash signals are assigned for this Matter connection. Water remaining is unknown; model capacity is a specification, not a measurement.'}</p>` : '';
+      : this._lang === 'it' ? "Per questa connessione Matter non sono assegnati segnali di superficie, acqua o lavaggio dei panni. L'acqua rimasta non è nota; la capacità del modello è un dato di fabbrica, non una misura." : 'No area, water or mop-wash signals are assigned for this Matter connection. Water remaining is unknown; model capacity is a specification, not a measurement.'}</p>` : '';
     const setupHtml = data.stateReason === 'plumbed_supply_unmeasured' ? '' : this._buildSetupPanel(device, healthReport);
     const setupBlocking = Boolean(healthReport && healthReport.status === 'action_needed');
     // The setup panel asks the question the guidance box would only describe.
-    const accountingHtml = data.stateReason === 'plumbed_supply_unmeasured' ? '' : data.externalMode ? `<div role="status">${this._lang === 'pl' ? 'Stan pochodzi z zewnętrznego licznika i odświeża się po jego zmianie. Dolanie obsłuż we własnej automatyzacji; VWM nie resetuje licznika.' : 'Water state follows your external counter. Handle refills in your own automation; VWM does not reset the counter.'}</div>` : setupBlocking && ['awaiting_refill', 'accounting_incomplete', 'mop_signal_unbound'].includes(data.stateReason)
+    const accountingHtml = data.stateReason === 'plumbed_supply_unmeasured' ? '' : data.externalMode ? `<div role="status">${this._lang === 'pl' ? 'Stan pochodzi z zewnętrznego licznika i odświeża się po jego zmianie. Dolanie obsłuż we własnej automatyzacji; VWM nie resetuje licznika.' : this._lang === 'it' ? "Lo stato dell'acqua segue il tuo contatore esterno. Gestisci i rabbocchi nella tua automazione; VWM non azzera il contatore." : 'Water state follows your external counter. Handle refills in your own automation; VWM does not reset the counter.'}</div>` : setupBlocking && ['awaiting_refill', 'accounting_incomplete', 'mop_signal_unbound'].includes(data.stateReason)
       ? '' : this._buildAccountingGuidance(data);
     const nominal = this._serverState?.tank_states?.[device.vacuum_entity]?.nominal_time_resolution;
     const learning = healthReport?.physical_learning_resolution || this._serverState?.tank_states?.[device.vacuum_entity]?.physical_learning_resolution;
@@ -4150,10 +5830,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ? (presentation.range(runEstimate) || this._formatUi().number(runEstimate,{maximumFractionDigits:1})) : null;
       const percent = data.percentRemaining != null && Number.isFinite(Number(data.percentRemaining))
         ? Math.max(0, Math.min(100, Number(data.percentRemaining))) : null;
-      const unknown = data.waterEmpty ? this._waterText('Tank empty') : this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown';
+      const unknown = data.waterEmpty ? this._waterText('Tank empty') : this._lang === 'pl' ? 'Stan zbiornika nieznany' : this._lang === 'it' ? 'Stato del serbatoio sconosciuto' : 'Tank state unknown';
       const forecastText = data.waterEmpty ? this._waterText('Refill the tank to resume the forecast.')
         : forecast ? `${this._waterText('About')} ${forecast} ${this._waterText('cleanings')}`
-        : (this._lang === 'pl' ? 'Prognoza niedostępna' : 'Forecast unavailable');
+        : (this._lang === 'pl' ? 'Prognoza niedostępna' : this._lang === 'it' ? 'Previsione non disponibile' : 'Forecast unavailable');
       const runs = Number(presentation.report?.supply?.cleanings_left);
       const warnPercent = percent == null ? null : Math.max(0, Math.min(100, Number(this._warnPercent(data))));
       const settings=this._serverState?.settings||{};
@@ -4162,41 +5842,42 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const warning = data.waterEmpty ? status.label : shortTankAdvisory || (data.waterLow || data.waterShortage ? status.label
         : authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10) ? this._waterText('Critical')
         : authoredPercent && percent!==null && warnPercent<=Number(cfg.warning_threshold||20) ? this._waterText('Low')
-        : !authoredPercent && forecast && Number.isFinite(runs) && runs < 1 ? (this._lang==='pl'?'Krytycznie mało wody':'Water critically low')
-        : !authoredPercent && forecast && Number.isFinite(runs) && runs <= 2 ? (this._lang==='pl'?'Mało wody':'Water low') : '');
+        : !authoredPercent && forecast && Number.isFinite(runs) && runs < 1 ? (this._lang==='pl'?'Krytycznie mało wody':this._lang==='it' ? 'Acqua quasi finita' : 'Water critically low')
+        : !authoredPercent && forecast && Number.isFinite(runs) && runs <= 2 ? (this._lang==='pl'?'Mało wody':this._lang==='it' ? 'Poca acqua' : 'Water low') : '');
       const critical = data.waterEmpty || (authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10)) || (!authoredPercent && forecast && runs<1);
       const tone = critical ? 'crit' : warning ? 'warn' : 'normal';
       const meter = percent == null ? '' : `<div class="vwm-meter ${tone}" role="progressbar" aria-label="${_esc(L.remaining)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
-      const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):'Robot water');
+      const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):this._lang==='it' ? 'Acqua del robot' : 'Robot water');
       const shortValue = data.remainingL == null ? unknown : `${_vwmLitres(data.remainingL, this._litreLocale())} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
       if (tile) return `<div class="tab-content vwm-compact vwm-tile"><button type="button" class="vwm-tile-surface" id="vwm-expand" data-r6-open>
         <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null ? shortTankAdvisory || unknown : shortValue))}"><strong>${_esc(displayTitle)}</strong>
         <span class="vwm-tile-long">${_esc(data.remainingL == null ? shortTankAdvisory || unknown : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
-        <span class="vwm-tile-short">${_esc(shortTankAdvisory || (data.remainingL == null && !data.waterEmpty ? (this._lang === 'pl' ? 'Nieznany' : 'Unknown') : shortValue))}</span></span></button>
+        <span class="vwm-tile-short">${_esc(shortTankAdvisory || (data.remainingL == null && !data.waterEmpty ? (this._lang === 'pl' ? 'Nieznany' : this._lang === 'it' ? 'Sconosciuto' : 'Unknown') : shortValue))}</span></span></button>
         <div class="vwm-tile-action">${compactRefill}</div></div>`;
       const name=device.name || device.device_name || device.vacuum_entity || '';
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
       const bandSource=data.waterEmpty ? null : this._bandSource(device, data, presentation);
-      const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':'Confidence unknown');
+      const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':this._lang==='it' ? 'Affidabilità sconosciuta' : 'Confidence unknown');
       const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._litreLocale()))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(_vwmLitres(data.totalMl/1000, this._litreLocale())):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
         <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span data-band-source>${_esc(confidence)}</span></div></button>
-        <div class="vwm-compact-actions">${compactRefill}<button type="button" data-r6-details>${this._lang==='pl'?'Szczegóły':'Details'}</button></div>
+        <div class="vwm-compact-actions">${compactRefill}<button type="button" data-r6-details>${this._lang==='pl'?'Szczegóły':this._lang==='it' ? 'Dettagli' : 'Details'}</button></div>
       </div>`;
     }
     return `
       <div class="tab-content">
         ${this._buildCapacityPrompt(device, data, healthReport)}${this._buildRefillConfirm(device, data)}
-        ${noWaterTracking ? `${emptyNote || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`}${actionsHtml}` : `
+        ${noWaterTracking ? `${emptyNote || `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : this._lang === 'it' ? 'Stato del serbatoio sconosciuto' : 'Tank state unknown'}</p>`}${actionsHtml}` : `
         <div class="vwm-top">
           <div class="gauge-wrap">
             ${vacStateChip}
-            ${data.vacUnavailable ? `<p class="robot-unavailable-note" role="status">${_esc(this._lang === 'pl' ? 'Robot jest niedostępny; poziom wody to ostatni znany stan.' : 'The robot is unavailable; the water level is the last known.')}</p>` : ''}
-            ${gaugeSvg}${emptyNote || (gaugeSvg ? '' : `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : 'Tank state unknown'}</p>`)}
+            ${data.vacUnavailable ? `<p class="robot-unavailable-note" role="status">${_esc(this._lang === 'pl' ? 'Robot jest niedostępny; poziom wody to ostatni znany stan.' : this._lang === 'it' ? "Il robot non è disponibile; il livello dell'acqua è l'ultimo noto." : 'The robot is unavailable; the water level is the last known.')}</p>` : ''}
+            ${gaugeSvg}${emptyNote || (gaugeSvg ? '' : `<p class="tank-unknown" role="status">${this._lang === 'pl' ? 'Stan zbiornika nieznany' : this._lang === 'it' ? 'Stato del serbatoio sconosciuto' : 'Tank state unknown'}</p>`)}
           </div>
           ${actionsHtml}
         </div>`}
+        ${this._buildDirtyTank(device)}
         ${this._buildSupplyAnswer(device, data)}
         ${alertBanner}
         ${tankAdvisory ? `<section class="water-alert section-block" role="status" aria-live="polite">${_vwmIcon('alert-outline')} ${_esc(tankAdvisory)}</section>` : ''}
@@ -4220,7 +5901,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   // Why the level is unknown and what to do, in plain words, for every user.
   _buildBalanceUnknownNote(data) {
     if (data.stateReason !== 'accounting_incomplete' || data.externalMode) return '';
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const interruption = data.lastAccountingInterruption && typeof data.lastAccountingInterruption === 'object'
       && !(data.lastAccountingInterruption.resolved_ts > 0) ? data.lastAccountingInterruption : null;
     const reasons = Array.isArray(interruption?.reasons) ? interruption.reasons.map(String) : [];
@@ -4229,16 +5910,16 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const group = groups.find(([codes]) => codes.includes(first));
     const unconfirmed = !interruption && data.refillUnconfirmed;
     const reason = unconfirmed
-      ? (pl ? 'wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika' : 'a refill was detected, but nobody confirmed the tank is full')
-      : group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
+      ? (pl ? 'wykryto dolanie, ale nikt nie potwierdził pełnego zbiornika' : it ? 'è stato rilevato un rabbocco, ma nessuno ha confermato che il serbatoio è pieno' : 'a refill was detected, but nobody confirmed the tank is full')
+      : group ? group[pl ? 2 : it ? 3 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : it ? "una parte del consumo d'acqua non è stata conteggiata" : 'part of the water use could not be counted');
     const ts = Number(interruption?.ts);
     const since = !unconfirmed && Number.isFinite(ts) && ts > 0 ? this._haDateTime(ts, true) : null;
-    const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (since ? `Water level unknown since ${since}` : 'Water level unknown');
+    const head = pl ? (since ? `Poziom wody nieznany od ${since}` : 'Poziom wody nieznany') : (it ? (since ? `Livello dell'acqua sconosciuto dal ${since}` : "Livello dell'acqua sconosciuto") : since ? `Water level unknown since ${since}` : 'Water level unknown');
     const action = unconfirmed
-      ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : 'If the tank is full now, press Refilled.')
+      ? (pl ? 'Jeśli zbiornik jest teraz pełny, naciśnij Dolano.' : it ? 'Se ora il serbatoio è pieno, premi Riempito.' : 'If the tank is full now, press Refilled.')
       : first === 'sequential_phase_unobserved'
-        ? (pl ? 'Wybierz tryb jednoczesny (odkurzanie i mop razem) albo naciśnij Dolano po napełnieniu zbiornika.' : 'Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.')
-      : (pl ? 'Po napełnieniu zbiornika naciśnij Dolano.' : 'After you fill the tank, press Refilled.');
+        ? (pl ? 'Wybierz tryb jednoczesny (odkurzanie i mop razem) albo naciśnij Dolano po napełnieniu zbiornika.' : it ? 'Scegli la modalità simultanea (aspirazione e lavaggio insieme) oppure premi Riempito dopo aver riempito il serbatoio.' : 'Choose the simultaneous mode (vacuum and mop together) or press Refilled after filling the tank.')
+      : (pl ? 'Po napełnieniu zbiornika naciśnij Dolano.' : it ? 'Dopo aver riempito il serbatoio, premi Riempito.' : 'After you fill the tank, press Refilled.');
     return `<p class="balance-unknown" role="status" data-balance-unknown="${_esc(unconfirmed ? 'refill_unconfirmed' : first || 'unknown')}">${_esc(`${head}: ${reason}. ${action}`)}</p>`;
   }
 
@@ -4248,18 +5929,18 @@ class HAVacuumWaterMonitor extends HTMLElement {
       return box('Mop signal needed.', 'This robot does not expose a signal that shows when it mops (mop attached, mop mode or water level). Map one in Settings \u2192 Signal mapping so water use can be estimated.', '#f59e0b');
     }
     if (data.stateReason === 'plumbed_supply_unmeasured') {
-      return box('Water balance incomplete.', this._lang === 'pl' ? 'Zasilanie wodociągowe nie ma skończonego poziomu zbiornika. Podłącz licznik poboru, aby pokazać zmierzone zużycie.' : 'A mains supply has no finite tank level. Connect a supply meter to show measured consumption.');
+      return box('Water balance incomplete.', this._lang === 'pl' ? 'Zasilanie wodociągowe nie ma skończonego poziomu zbiornika. Podłącz licznik poboru, aby pokazać zmierzone zużycie.' : this._lang === 'it' ? "L'allacciamento alla rete idrica non ha un livello di serbatoio. Collega un contatore dell'acqua per vedere il consumo misurato." : 'A mains supply has no finite tank level. Connect a supply meter to show measured consumption.');
     }
     if (data.stateReason === 'accounting_incomplete') {
-      if (data.lastUnmeasuredDockActivity && data.lastAccountingInterruption && data.lastUnmeasuredDockActivity.ts >= data.lastAccountingInterruption.ts) return box('Water balance incomplete.', this._lang === 'pl' ? 'Wykryto sygnał czynności stacji, ale brak pomiaru jej objętości. Bilans może być niepełny.' : 'A dock activity signal was observed, but its volume was not measured. The balance may be incomplete.', '#f59e0b');
-      if ((data.lastAccountingInterruption?.reasons || []).includes('wet_exposure_unavailable')) return box('Water balance incomplete.', this._lang === 'pl' ? 'Brak wiarygodnej powierzchni, mokrego dystansu lub czasu dla tego odcinka.' : 'No reliable area, wet distance or time was available for this interval.', '#f59e0b');
+      if (data.lastUnmeasuredDockActivity && data.lastAccountingInterruption && data.lastUnmeasuredDockActivity.ts >= data.lastAccountingInterruption.ts) return box('Water balance incomplete.', this._lang === 'pl' ? 'Wykryto sygnał czynności stacji, ale brak pomiaru jej objętości. Bilans może być niepełny.' : this._lang === 'it' ? "È stata rilevata un'attività della base, ma il suo volume non è stato misurato. Il bilancio può essere incompleto." : 'A dock activity signal was observed, but its volume was not measured. The balance may be incomplete.', '#f59e0b');
+      if ((data.lastAccountingInterruption?.reasons || []).includes('wet_exposure_unavailable')) return box('Water balance incomplete.', this._lang === 'pl' ? 'Brak wiarygodnej powierzchni, mokrego dystansu lub czasu dla tego odcinka.' : this._lang === 'it' ? 'Per questo intervallo non erano disponibili superficie, distanza bagnata o tempo affidabili.' : 'No reliable area, wet distance or time was available for this interval.', '#f59e0b');
       return box(this._waterText('Water balance incomplete.'), this._waterText('Consumption from available signals is still recorded. The recorded estimate may omit earlier usage, so remaining water is unknown. Refill the tracked tank to full and confirm to restore the balance.'), '#f59e0b');
     }
     if (!data.initialized && !['missing_area_rate','missing_time_rate','missing_wash_rate'].includes(data.stateReason)) {
       const capability = data.capability === 'manual_only'
-        ? ' Manual-only: add calibration and use manual refill to maintain the estimate.'
+        ? (this._lang === 'it' ? ' Solo manuale: aggiungi una calibrazione e conferma i rabbocchi a mano per mantenere la stima.' : ' Manual-only: add calibration and use manual refill to maintain the estimate.')
         : '';
-      return box('Needs a refill baseline.', (this._lang === 'pl' ? `Pozostała i zużyta woda są nieznane, dopóki nie potwierdzisz pełnego śledzonego zbiornika przyciskiem Dolano.${data.capability === 'manual_only' ? ' Rozliczanie ręczne: dodaj kalibrację i potwierdzaj dolanie.' : ''}` : `Water remaining and used are unknown until you press Refilled with a full tracked reservoir.${capability}`), '#f59e0b');
+      return box('Needs a refill baseline.', (this._lang === 'pl' ? `Pozostała i zużyta woda są nieznane, dopóki nie potwierdzisz pełnego śledzonego zbiornika przyciskiem Dolano.${data.capability === 'manual_only' ? ' Rozliczanie ręczne: dodaj kalibrację i potwierdzaj dolanie.' : ''}` : this._lang === 'it' ? `L'acqua rimasta e quella usata restano sconosciute finché non premi Riempito con il serbatoio monitorato pieno.${capability}` : `Water remaining and used are unknown until you press Refilled with a full tracked reservoir.${capability}`), '#f59e0b');
     }
     const blockedReasons = {
       water_anchor_reservoir_unverified: 'The water warning does not identify the tracked reservoir. Accounting is unchanged.',
@@ -4292,18 +5973,18 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const active = Boolean(data.accountingSource && Number.isFinite(Number(data.accountingRate)) && Number(data.accountingRate) > 0 && !data.stateReason);
     const hasUncertainty = data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent));
     const uncertainty = hasUncertainty
-      ? (this._lang === 'pl' ? ' Wstępny szacunek; dokładniej po pierwszym dolaniu do pełna.' : ' Initial estimate; more accurate after the first refill to full.')
+      ? (this._lang === 'pl' ? ' Wstępny szacunek; dokładniej po pierwszym dolaniu do pełna.' : this._lang === 'it' ? ' Stima iniziale; più precisa dopo il primo riempimento completo.' : ' Initial estimate; more accurate after the first refill to full.')
       : '';
     const samples = Math.max(0, Number(data.calibrationSamples) || 0);
     const accuracy = hasUncertainty ? (data.uncertaintySource === 'refills' && data.uncertaintyRefills >= 1 ? '' : uncertainty)
-      + (this._lang === 'pl' ? ' Dokładność fizyczna nie jest potwierdzona.' : ' Physical accuracy is not verified.') : '';
+      + (this._lang === 'pl' ? ' Dokładność fizyczna nie jest potwierdzona.' : this._lang === 'it' ? ' La precisione fisica non è verificata.' : ' Physical accuracy is not verified.') : '';
     if (samples > 0) {
       const factor = Number.isFinite(Number(data.calibrationFactor)) ? Number(data.calibrationFactor) : 1;
-      return box('Calibrated for this robot.', (this._lang === 'pl' ? `Kalibracja na ${samples} cyklach zbiornika (współczynnik ×${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Kolejne poprawne cykle pełnego zbiornika ulepszają szacunek automatycznie.` : `Calibrated on ${samples} empty ${samples === 1 ? 'tank' : 'tanks'} (correction \u00D7${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Complete refill-to-empty cycles refine it automatically.`), '#22c55e');
+      return box('Calibrated for this robot.', (this._lang === 'pl' ? `Kalibracja na ${samples} cyklach zbiornika (współczynnik ×${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Kolejne poprawne cykle pełnego zbiornika ulepszają szacunek automatycznie.` : this._lang === 'it' ? `Calibrato su ${samples} ${samples === 1 ? 'serbatoio vuoto' : 'serbatoi vuoti'} (correzione \u00D7${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} I cicli completi da pieno a vuoto la affinano da soli.` : `Calibrated on ${samples} empty ${samples === 1 ? 'tank' : 'tanks'} (correction \u00D7${this._formatUi().number(factor, {maximumFractionDigits:2})}).${accuracy} Complete refill-to-empty cycles refine it automatically.`), '#22c55e');
     }
     if (data.estimateBasis) {
       const label = this._waterText(VWM_BASIS_LABEL[data.estimateBasis] || 'Labelled estimate');
-      return box(active ? 'Estimating now.' : 'Estimated usage.', (this._lang === 'pl' ? `${_esc(label)}.${accuracy} Potwierdzony sygnał pustego śledzonego zbiornika może kalibrować szacunek; bez niego można dodać kalibrację z pomiaru.` : `${_esc(label)}.${accuracy} A verified empty signal for the tracked tank can calibrate this estimate; otherwise add a measured calibration.`), '#22c55e');
+      return box(active ? 'Estimating now.' : 'Estimated usage.', (this._lang === 'pl' ? `${_esc(label)}.${accuracy} Potwierdzony sygnał pustego śledzonego zbiornika może kalibrować szacunek; bez niego można dodać kalibrację z pomiaru.` : this._lang === 'it' ? `${_esc(label)}.${accuracy} Un segnale verificato di vuoto del serbatoio monitorato può calibrare questa stima; altrimenti aggiungi una calibrazione misurata.` : `${_esc(label)}.${accuracy} A verified empty signal for the tracked tank can calibrate this estimate; otherwise add a measured calibration.`), '#22c55e');
     }
     if (data.capability === 'manual_only' && active && data.accountingEvidence === 'user_calibration') {
       return box('Measured calibration active.', 'This manual-only model is currently accounting from your measured calibration and same-device signal.', '#22c55e');
@@ -4313,45 +5994,45 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     if (data.capability === 'automatic_estimate') {
       const activeSource = data.accountingSource === 'active_time'
-        ? (this._lang === 'pl' ? `Zużycie jest szacowane z czasu aktywnego mopowania, ponieważ integracja nie podaje powierzchni.${uncertainty}` : `Usage is being estimated from active time while mopping because this integration does not expose cleaned area.${uncertainty}`)
-        : (this._lang === 'pl' ? `Zużycie jest szacowane z wykrytych sygnałów trybu, intensywności, powierzchni i mycia mopów.${uncertainty}` : `Usage is being estimated from the discovered mode, intensity, area, and wash signals.${uncertainty}`);
+        ? (this._lang === 'pl' ? `Zużycie jest szacowane z czasu aktywnego mopowania, ponieważ integracja nie podaje powierzchni.${uncertainty}` : this._lang === 'it' ? `Il consumo è stimato dal tempo di lavaggio attivo, perché questa integrazione non fornisce la superficie pulita.${uncertainty}` : `Usage is being estimated from active time while mopping because this integration does not expose cleaned area.${uncertainty}`)
+        : (this._lang === 'pl' ? `Zużycie jest szacowane z wykrytych sygnałów trybu, intensywności, powierzchni i mycia mopów.${uncertainty}` : this._lang === 'it' ? `Il consumo è stimato dai segnali rilevati di modalità, intensità, superficie e lavaggio.${uncertainty}` : `Usage is being estimated from the discovered mode, intensity, area, and wash signals.${uncertainty}`);
       const recorded = Number.isFinite(Number(data.usedMl)) && Number(data.usedMl) > 0;
       return box(active ? 'Active automatic estimate.' : recorded ? this._waterText('Usage recorded.') : 'Automatic estimate ready.',
         active ? activeSource : recorded
           ? this._waterText('Recorded consumption is retained between mopping and mop-wash events. Accounting continues when supported water-use signals are observed.')
-          : (this._lang === 'pl' ? `Rozliczanie rozpocznie się po rozpoznaniu obsługiwanego stanu mopowania.${uncertainty}` : `Accounting will begin when a supported mopping status is observed.${uncertainty}`), '#22c55e');
+          : (this._lang === 'pl' ? `Rozliczanie rozpocznie się po rozpoznaniu obsługiwanego stanu mopowania.${uncertainty}` : this._lang === 'it' ? `Il conteggio inizierà quando arriverà uno stato di lavaggio supportato.${uncertainty}` : `Accounting will begin when a supported mopping status is observed.${uncertainty}`), '#22c55e');
     }
     return box('Accounting status unknown.', 'No authoritative usage capability was supplied by the integration.', '#64748b');
   }
 
   _physicalLearningRows(learning) {
     if (!learning || typeof learning !== 'object' || !learning.status) return [];
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const labels = {
-      active:['Aktywna','Active'], provisional:['Wstępna','Provisional'], unavailable:['Niedostępna','Unavailable'],
-      bound_reservoir_volume_sensor:['Czujnik objętości zbiornika','Reservoir volume sensor'], whole_session:['Cała sesja','Whole session'],
-      physical_model_selected:['Wybrano wyuczony model','Learned model selected'], physical_binding_removed_or_anchor_required:['Brak dawnego czujnika lub wymaganej kotwicy','Former sensor or required anchor missing'],
-      physical_binding_removed:['Usunięto przypisanie czujnika','Sensor binding removed'], physical_observation_in_progress:['Trwa obserwacja','Observation in progress'],
-      physical_start_boundary_unobserved:['Nie zaobserwowano początku sesji','Session start was not observed'], physical_session_incomplete:['Niepełna sesja','Incomplete session'],
-      physical_observation_gap:['Przerwa w obserwacji','Observation gap'], physical_exposure_incomplete:['Niepełna ekspozycja','Incomplete exposure'],
-      physical_exposure_unavailable:['Brak ekspozycji lub pomiaru','Exposure or measurement unavailable'], physical_context_or_binding_changed:['Zmienił się kontekst lub czujnik','Context or sensor changed'],
-      physical_exposure_reset:['Zresetowano powierzchnię','Area counter reset'], physical_exposure_anomaly:['Nietypowy przyrost powierzchni','Anomalous area change'],
-      physical_refill_or_level_increase:['Dolanie lub wzrost poziomu','Refill or level increase'], physical_no_observed_draw_or_exposure:['Brak poboru lub powierzchni','No draw or area observed'],
-      physical_invalid_saved_observation:['Nieprawidłowy zapis obserwacji','Invalid saved observation'], physical_outlier_pending:['Odchylenie oczekuje potwierdzenia','Outlier awaiting confirmation'],
-      physical_shift_confirmed:['Potwierdzono zmianę zużycia','Consumption change confirmed'], physical_sample_accepted:['Przyjęto próbkę','Sample accepted'],
-      vacuum_unavailable:['Robot niedostępny','Robot unavailable'], real_sensor_unavailable:['Czujnik niedostępny','Sensor unavailable'],
-      real_sensor_reservoir_unverified:['Niepotwierdzony zbiornik czujnika','Sensor reservoir not confirmed'], real_sensor_unit_unknown:['Nieznana jednostka czujnika','Sensor unit unknown'],
-      real_sensor_out_of_range:['Odczyt poza zakresem','Sensor value out of range'], real_sensor_baseline:['Oczekiwanie na kolejny odczyt','Waiting for another reading'],
-      real_sensor_refill_observed:['Wykryto dolanie','Refill detected']
+      active:['Aktywna','Active','Attivo'], provisional:['Wstępna','Provisional','Provvisorio'], unavailable:['Niedostępna','Unavailable','Non disponibile'],
+      bound_reservoir_volume_sensor:['Czujnik objętości zbiornika','Reservoir volume sensor','Sensore di volume del serbatoio'], whole_session:['Cała sesja','Whole session','Sessione intera'],
+      physical_model_selected:['Wybrano wyuczony model','Learned model selected','Modello appreso scelto'], physical_binding_removed_or_anchor_required:['Brak dawnego czujnika lub wymaganej kotwicy','Former sensor or required anchor missing','Manca il sensore precedente o il riferimento richiesto'],
+      physical_binding_removed:['Usunięto przypisanie czujnika','Sensor binding removed','Collegamento del sensore rimosso'], physical_observation_in_progress:['Trwa obserwacja','Observation in progress','Osservazione in corso'],
+      physical_start_boundary_unobserved:['Nie zaobserwowano początku sesji','Session start was not observed','Inizio della sessione non osservato'], physical_session_incomplete:['Niepełna sesja','Incomplete session','Sessione incompleta'],
+      physical_observation_gap:['Przerwa w obserwacji','Observation gap',"Interruzione nell'osservazione"], physical_exposure_incomplete:['Niepełna ekspozycja','Incomplete exposure','Superficie osservata incompleta'],
+      physical_exposure_unavailable:['Brak ekspozycji lub pomiaru','Exposure or measurement unavailable','Superficie o misura non disponibile'], physical_context_or_binding_changed:['Zmienił się kontekst lub czujnik','Context or sensor changed','Contesto o sensore cambiato'],
+      physical_exposure_reset:['Zresetowano powierzchnię','Area counter reset','Contatore della superficie azzerato'], physical_exposure_anomaly:['Nietypowy przyrost powierzchni','Anomalous area change','Variazione anomala della superficie'],
+      physical_refill_or_level_increase:['Dolanie lub wzrost poziomu','Refill or level increase','Rabbocco o aumento del livello'], physical_no_observed_draw_or_exposure:['Brak poboru lub powierzchni','No draw or area observed','Nessun consumo o superficie osservati'],
+      physical_invalid_saved_observation:['Nieprawidłowy zapis obserwacji','Invalid saved observation','Osservazione salvata non valida'], physical_outlier_pending:['Odchylenie oczekuje potwierdzenia','Outlier awaiting confirmation','Valore anomalo in attesa di conferma'],
+      physical_shift_confirmed:['Potwierdzono zmianę zużycia','Consumption change confirmed','Variazione del consumo confermata'], physical_sample_accepted:['Przyjęto próbkę','Sample accepted','Campione accettato'],
+      vacuum_unavailable:['Robot niedostępny','Robot unavailable','Robot non disponibile'], real_sensor_unavailable:['Czujnik niedostępny','Sensor unavailable','Sensore non disponibile'],
+      real_sensor_reservoir_unverified:['Niepotwierdzony zbiornik czujnika','Sensor reservoir not confirmed','Serbatoio del sensore non confermato'], real_sensor_unit_unknown:['Nieznana jednostka czujnika','Sensor unit unknown','Unità del sensore sconosciuta'],
+      real_sensor_out_of_range:['Odczyt poza zakresem','Sensor value out of range',"Valore del sensore fuori dall'intervallo"], real_sensor_baseline:['Oczekiwanie na kolejny odczyt','Waiting for another reading',"In attesa di un'altra lettura"],
+      real_sensor_refill_observed:['Wykryto dolanie','Refill detected','Rabbocco rilevato']
     };
-    const label = code => labels[code]?.[pl ? 0 : 1] || String(code || '');
-    const rows = [[pl ? 'Nauka z pomiaru' : 'Learning from measurement', label(learning.status)]];
-    for (const [key, title] of [['source',pl?'Źródło':'Source'], ['scope',pl?'Zakres':'Scope'], ['reason',pl?'Przyczyna':'Reason']])
+    const label = code => labels[code]?.[pl ? 0 : it ? 2 : 1] || String(code || '');
+    const rows = [[pl ? 'Nauka z pomiaru' : it ? 'Apprendimento dalla misura' : 'Learning from measurement', label(learning.status)]];
+    for (const [key, title] of [['source',pl?'Źródło':it ? 'Origine' : 'Source'], ['scope',pl?'Zakres':it ? 'Ambito' : 'Scope'], ['reason',pl?'Przyczyna':it ? 'Motivo' : 'Reason']])
       if (learning[key]) rows.push([title, label(learning[key])]);
-    for (const [key, title] of [['sample_count',pl?'Próbki':'Samples'], ['pending_count',pl?'Oczekujące próbki':'Pending samples']])
+    for (const [key, title] of [['sample_count',pl?'Próbki':it ? 'Campioni' : 'Samples'], ['pending_count',pl?'Oczekujące próbki':it ? 'Campioni in attesa' : 'Pending samples']])
       if (typeof learning[key] === 'number' && Number.isFinite(learning[key])) rows.push([title, String(learning[key])]);
     const rate = learning.coefficient_ml_per_m2 ?? learning.coefficient;
-    if (typeof rate === 'number' && Number.isFinite(rate)) rows.push([pl?'Zużycie na sesję':'Session consumption', `${this._formatUi().number(rate, {maximumFractionDigits:3})} ml/m²`]);
+    if (typeof rate === 'number' && Number.isFinite(rate)) rows.push([pl?'Zużycie na sesję':it ? 'Consumo della sessione' : 'Session consumption', `${this._formatUi().number(rate, {maximumFractionDigits:3})} ml/m²`]);
     return rows;
   }
 
@@ -4403,8 +6084,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const resolved = data.consumptionResolution;
     const nominalActive = data.nominalTimeResolution?.status === 'active' && data.accountingEvidence === 'nominal_full_to_empty_time';
     if (nominalActive) {
-      rows.push(['Consumption method', this._lang === 'pl' ? 'Nominalne zużycie całego zbiornika na aktywną minutę mopowania; obejmuje niewidoczną wodę stacji.' : 'Nominal whole-tank depletion per active mopping minute; includes unobserved dock water.']);
-      rows.push(['Evidence tier', this._lang === 'pl' ? 'Prywatny szacunek nominalny; dokładność fizyczna nieustalona.' : 'Private nominal estimate; physical accuracy not established.']);
+      rows.push(['Consumption method', this._lang === 'pl' ? 'Nominalne zużycie całego zbiornika na aktywną minutę mopowania; obejmuje niewidoczną wodę stacji.' : this._lang === 'it' ? "Consumo nominale dell'intero serbatoio per minuto di lavaggio attivo; comprende l'acqua della base non osservata." : 'Nominal whole-tank depletion per active mopping minute; includes unobserved dock water.']);
+      rows.push(['Evidence tier', this._lang === 'pl' ? 'Prywatny szacunek nominalny; dokładność fizyczna nieustalona.' : this._lang === 'it' ? 'Stima nominale privata; precisione fisica non stabilita.' : 'Private nominal estimate; physical accuracy not established.']);
     }
     const labelledEstimate = !nominalActive && Boolean(data.estimateBasis) && (!resolved || resolved.source === 'unknown');
     if (labelledEstimate) {
@@ -4422,12 +6103,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
       } else if (resolved.source === 'verified_model' || resolved.source === 'device_calibration') {
         rows.push(['Evidence tier', resolved.source === 'device_calibration' ? 'Measured calibration' : 'Measured']);
       } else if (resolved.source === 'unknown') {
-        rows.push(['Evidence tier', 'Unknown']);
+        rows.push(['Evidence tier', 'Unknown','Sconosciuto']);
       }
       if (resolved.profile_id) rows.push(['Consumption profile', resolved.profile_id]);
       if (resolved.dataset_version) rows.push(['Dataset version', resolved.dataset_version]);
       if (resolved.confidence) rows.push(['Consumption evidence', resolved.confidence]);
-      if (resolved.validation?.max_error_ml != null) rows.push(['Observed holdout maximum error', `${this._formatMl(resolved.validation.max_error_ml)} (${this._lang === 'pl' ? 'to nie gwarantowana granica' : 'not a guaranteed bound'})`]);
+      if (resolved.validation?.max_error_ml != null) rows.push(['Observed holdout maximum error', `${this._formatMl(resolved.validation.max_error_ml)} (${this._lang === 'pl' ? 'to nie gwarantowana granica' : this._lang === 'it' ? 'non è un limite garantito' : 'not a guaranteed bound'})`]);
       else rows.push(['Independent accuracy', 'Not measured']);
       if (resolved.exposure_domain) rows.push(['Applicable exposure', `${resolved.exposure_domain.min}–${resolved.exposure_domain.max}; ${resolved.unit || ''}`]);
     }
@@ -4450,9 +6131,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.uncertaintyPercent != null && Number.isFinite(Number(data.uncertaintyPercent))) rows.push(['Estimate uncertainty', `\u00B1${this._formatUi().number(Number(data.uncertaintyPercent), {maximumFractionDigits:1})}%`]);
     const bandSource = this._bandSourceDiagnostic(data);
     if (bandSource) rows.push(['Uncertainty from', bandSource]);
-    const cs = data.consumptionSettings, pl = this._lang === 'pl';
+    const cs = data.consumptionSettings, pl = this._lang === 'pl', it = this._lang === 'it';
     const csName = k => (pl ? {water_level:'poziom wody',cleaning_mode:'tryb sprzątania',mop_route:'trasa mopowania',passes:'liczba przejazdów',wash_frequency:'częstotliwość mycia mopa',wash_mode:'tryb mycia mopa',carpet:'dywany',mop_drying:'suszenie mopa',tank_empty_signal:'sygnał pustego zbiornika'}
-      : {water_level:'water level',cleaning_mode:'cleaning mode',mop_route:'mop route',passes:'passes',wash_frequency:'mop wash frequency',wash_mode:'mop wash mode',carpet:'carpets',mop_drying:'mop drying',tank_empty_signal:'empty-tank signal'})[k] || k;
+      : it ? {water_level:"livello dell'acqua",cleaning_mode:'modalità di pulizia',mop_route:'percorso di lavaggio',passes:'passaggi',wash_frequency:'frequenza di lavaggio dei panni',wash_mode:'modalità di lavaggio dei panni',carpet:'tappeti',mop_drying:'asciugatura dei panni',tank_empty_signal:'segnale di serbatoio vuoto'} : {water_level:'water level',cleaning_mode:'cleaning mode',mop_route:'mop route',passes:'passes',wash_frequency:'mop wash frequency',wash_mode:'mop wash mode',carpet:'carpets',mop_drying:'mop drying',tank_empty_signal:'empty-tank signal'})[k] || k;
     if (cs?.read?.length) rows.push(['Settings in the estimate', cs.read.map(csName).join(', ')]);
     if (cs?.unavailable?.length) rows.push(['Not reported by the integration', cs.unavailable.map(csName).join(', ')]);
     const tanks = (data.calibrationHistory || []).slice(0, 5);
@@ -4466,18 +6147,18 @@ class HAVacuumWaterMonitor extends HTMLElement {
       return `${this._haDateTime(r.ts, true) || this._waterText('Time unavailable')}${how ? ` (${this._waterText(how)})` : ''}`;
     }).join(' · ')]);
     const userRateText = this._userRateCorrectionText(data);
-    if (userRateText) rows.push([this._lang === 'pl' ? 'Twoja stawka i korekta' : 'Your rate and correction', userRateText]);
+    if (userRateText) rows.push([this._lang === 'pl' ? 'Twoja stawka i korekta' : this._lang === 'it' ? 'Il tuo consumo e la correzione' : 'Your rate and correction', userRateText]);
     else if (Number(data.calibrationSamples) > 0) {
       const samples = Number(data.calibrationSamples);
-      const tanksText = this._formatUi().count(samples, this._lang === 'pl' ? {one:'zbiornik', few:'zbiorniki', many:'zbiorników', other:'zbiornika'} : {one:'tank', other:'tanks'});
-      rows.push(['Device calibration', `${tanksText} / ${this._lang === 'pl' ? 'korekta' : 'correction'} \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
+      const tanksText = this._formatUi().count(samples, this._lang === 'pl' ? {one:'zbiornik', few:'zbiorniki', many:'zbiorników', other:'zbiornika'} : this._lang === 'it' ? {one:'serbatoio', many:'serbatoi', other:'serbatoi'} : {one:'tank', other:'tanks'});
+      rows.push(['Device calibration', `${tanksText} / ${this._lang === 'pl' ? 'korekta' : this._lang === 'it' ? 'correzione' : 'correction'} \u00D7${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}`]);
     }
     if (data.waterAnchorSource || data.waterAnchorKind || data.waterAnchorConfidence) rows.push(['Water anchor', [data.waterAnchorSource, data.waterAnchorKind, data.waterAnchorConfidence].filter(Boolean).join(' / ')]);
     if ((data.tankLevel != null || data.dockTankLevel != null) && !data.tankSemanticsConfirmed) {
       const levels = [data.tankLevel, data.dockTankLevel].filter(value => value != null).map(value => Number.isFinite(Number(value)) ? `${this._formatUi().number(Number(value))}%` : String(value)).join(' / ');
       rows.push(['Tank percentages', this._lang === 'pl'
         ? `dostępne (${levels}); nieużywane automatycznie, dopóki model nie potwierdzi, który zbiornik (czysta czy brudna woda) opisują`
-        : `available (${levels}); not used automatically until the model confirms which tank (clean or dirty water) they describe`]);
+        : this._lang === 'it' ? `disponibili (${levels}); non usate automaticamente finché il modello non conferma quale serbatoio (acqua pulita o sporca) descrivono` : `available (${levels}); not used automatically until the model confirms which tank (clean or dirty water) they describe`]);
     }
     return rows;
   }
@@ -4493,7 +6174,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const rows = this._diagnosticRows(data);
     if (!rows.length && !data.nominalTimeResolution && !data.physicalLearningResolution?.status) return '';
     const reportRows = this._inEnglish(() => this._diagnosticRows(data));
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const signalRoles = new Set(Object.keys(data.signals || {}));
     const humanRows = [];
     let signalCount = 0;
@@ -4502,8 +6183,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
       humanRows.push(this._humanDiagnosticRow(label, value, data));
     }
     if (signalCount) {
-      const where = humanRows.findIndex(([label]) => label === (pl ? 'Bilans wody' : 'Water accounting'));
-      const row = [pl ? 'Przypisane sygnały' : 'Assigned signals', `${this._formatUi().count(signalCount, pl ? {one:'sygnał', few:'sygnały', many:'sygnałów', other:'sygnału'} : {one:'signal', other:'signals'})}; ${pl ? 'encje w szczegółach zgłoszenia' : 'entities in reporting details'}`];
+      const where = humanRows.findIndex(([label]) => label === (pl ? 'Bilans wody' : it ? "Conteggio dell'acqua" : 'Water accounting'));
+      const row = [pl ? 'Przypisane sygnały' : it ? 'Segnali assegnati' : 'Assigned signals', `${this._formatUi().count(signalCount, pl ? {one:'sygnał', few:'sygnały', many:'sygnałów', other:'sygnału'} : it ? {one:'segnale', many:'segnali', other:'segnali'} : {one:'signal', other:'signals'})}; ${pl ? 'encje w szczegółach zgłoszenia' : it ? 'entità nei dettagli per la segnalazione' : 'entities in reporting details'}`];
       if (where >= 0) humanRows.splice(where, 0, row); else humanRows.push(row);
     }
     humanRows.push(...this._physicalLearningRows(data.physicalLearningResolution));
@@ -4511,19 +6192,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const nominal = data.nominalTimeResolution;
     if (nominal && typeof nominal === 'object') {
       const count = Number.isFinite(Number(nominal.sample_count)) ? Math.max(0, Number(nominal.sample_count)) : 0;
-      const stage = nominal.status === 'active' ? (pl ? 'Szacunek czasowy aktywny' : 'Time estimate active')
-        : nominal.status === 'provisional' ? (pl ? 'Wstępna nauka zużycia' : 'Provisional consumption learning')
-        : (pl ? 'Oczekiwanie na pełny cykl zbiornika' : 'Waiting for a complete tank cycle');
-      const cycles = this._formatUi().count(count, pl ? {one:'cykl', few:'cykle', many:'cykli', other:'cyklu'} : {one:'cycle', other:'cycles'});
-      humanRows.push([pl ? 'Nauka zużycia' : 'Consumption learning', `${stage} · ${cycles}. ${pl ? 'Podstawa: nominalny czas od pełnego do pustego zbiornika. Dokładność nie została ustalona.' : 'Basis: nominal full-to-empty time. Accuracy has not been established.'}`]);
+      const stage = nominal.status === 'active' ? (pl ? 'Szacunek czasowy aktywny' : it ? 'Stima a tempo attiva' : 'Time estimate active')
+        : nominal.status === 'provisional' ? (pl ? 'Wstępna nauka zużycia' : it ? 'Apprendimento provvisorio del consumo' : 'Provisional consumption learning')
+        : (pl ? 'Oczekiwanie na pełny cykl zbiornika' : it ? 'In attesa di un ciclo completo del serbatoio' : 'Waiting for a complete tank cycle');
+      const cycles = this._formatUi().count(count, pl ? {one:'cykl', few:'cykle', many:'cykli', other:'cyklu'} : it ? {one:'ciclo', many:'cicli', other:'cicli'} : {one:'cycle', other:'cycles'});
+      humanRows.push([pl ? 'Nauka zużycia' : it ? 'Apprendimento del consumo' : 'Consumption learning', `${stage} · ${cycles}. ${pl ? 'Podstawa: nominalny czas od pełnego do pustego zbiornika. Dokładność nie została ustalona.' : it ? 'Base: tempo nominale da pieno a vuoto. La precisione non è stabilita.' : 'Basis: nominal full-to-empty time. Accuracy has not been established.'}`]);
       const rate = Number(nominal.usage_ml_per_active_minute);
-      if (nominal.usage_ml_per_active_minute != null && Number.isFinite(rate) && rate > 0) humanRows.push([pl ? 'Nominalne zużycie w czasie' : 'Nominal time consumption', `${this._formatUi().number(rate, {maximumFractionDigits:3})} ml/min · ${pl ? 'szacunek, nie pomiar objętości' : 'estimate, not a volume measurement'}`]);
+      if (nominal.usage_ml_per_active_minute != null && Number.isFinite(rate) && rate > 0) humanRows.push([pl ? 'Nominalne zużycie w czasie' : it ? 'Consumo nominale nel tempo' : 'Nominal time consumption', `${this._formatUi().number(rate, {maximumFractionDigits:3})} ml/min · ${pl ? 'szacunek, nie pomiar objętości' : it ? 'stima, non una misura di volume' : 'estimate, not a volume measurement'}`]);
       const residual = Number(nominal.residual_assumed_percent);
-      if (nominal.residual_assumed_percent != null && Number.isFinite(residual)) humanRows.push([pl ? 'Założona pozostałość przy sygnale pustego zbiornika' : 'Assumed residual at empty-tank signal', `${this._formatUi().number(residual)}% · ${pl ? 'założenie, nie zmierzony poziom' : 'assumption, not a measured level'}`]);
+      if (nominal.residual_assumed_percent != null && Number.isFinite(residual)) humanRows.push([pl ? 'Założona pozostałość przy sygnale pustego zbiornika' : it ? 'Residuo presunto al segnale di vuoto' : 'Assumed residual at empty-tank signal', `${this._formatUi().number(residual)}% · ${pl ? 'założenie, nie zmierzony poziom' : it ? 'ipotesi, non un livello misurato' : 'assumption, not a measured level'}`]);
       reportRows.push(['nominal_time_resolution', JSON.stringify(nominal)]);
     }
     return `<details class="diagnostics"><summary>${this._setupText().diagnostics}</summary><div class="diagnostics-grid">${humanRows.map(([label, value]) => `<span class="diagnostics-label">${_esc(label)}</span><span class="diagnostics-value">${_esc(value)}</span>`).join('')}</div>
-      <details class="diagnostics-report"><summary>${pl ? 'Do zgłoszenia' : 'For reporting'}</summary><pre id="vwm-diagnostic-report" tabindex="0" aria-label="${pl ? 'Szczegóły do zgłoszenia' : 'Reporting details'}">${_esc(reportRows.map(([label,value]) => `${label}: ${value}`).join('\n'))}</pre><button type="button" id="vwm-copy-diagnostics">${pl ? 'Kopiuj' : 'Copy'}</button><span id="vwm-copy-status" role="status"></span></details></details>`;
+      <details class="diagnostics-report"><summary>${pl ? 'Do zgłoszenia' : it ? 'Per la segnalazione' : 'For reporting'}</summary><pre id="vwm-diagnostic-report" tabindex="0" aria-label="${pl ? 'Szczegóły do zgłoszenia' : it ? 'Dettagli per la segnalazione' : 'Reporting details'}">${_esc(reportRows.map(([label,value]) => `${label}: ${value}`).join('\n'))}</pre><button type="button" id="vwm-copy-diagnostics">${pl ? 'Kopiuj' : it ? 'Copia' : 'Copy'}</button><span id="vwm-copy-status" role="status"></span></details></details>`;
   }
 
   _formatUi() { return createFormatUi.forHass(this._hass); }
@@ -4540,11 +6221,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _interruptionWords(reasons) {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const words = [];
     for (const code of (Array.isArray(reasons) ? reasons.map(String) : [])) {
       const group = VWM_INTERRUPTION_GROUPS.find(([codes]) => codes.includes(code));
-      const phrase = group ? group[pl ? 2 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : 'part of the water use could not be counted');
+      const phrase = group ? group[pl ? 2 : it ? 3 : 1] : (pl ? 'części zużycia wody nie dało się policzyć' : it ? "una parte del consumo d'acqua non è stata conteggiata" : 'part of the water use could not be counted');
       if (!words.includes(phrase)) words.push(phrase);
     }
     return words.join('; ');
@@ -4558,34 +6239,34 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const sequential = report?.estimate_method === 'sequential_phase_estimate'
       || (report?.estimate_method == null && data.sequentialEstimate);
     if (!sequential) return '';
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const text = pl
       ? 'Tryb „najpierw odkurzanie, potem mop”: robot nie umył mopa między fazami, więc część powierzchni liczona jest szacunkowo jak mopowana — zakres jest szerszy.'
-      : 'Vacuum-then-mop mode: the robot did not wash its mop between the phases, so part of the floor is estimated as mopped — the range is wider.';
+      : it ? "Modalità «prima aspirazione, poi lavaggio»: il robot non ha lavato il panno tra le due fasi, quindi una parte del pavimento è stimata come lavata; l'intervallo è più ampio." : 'Vacuum-then-mop mode: the robot did not wash its mop between the phases, so part of the floor is estimated as mopped — the range is wider.';
     return `<p class="sequential-estimate" role="note" data-sequential-estimate>${_esc(text)}</p>`;
   }
 
   _humanDiagnosticCode(value) {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const labels = {
-      dock_clean:['Zbiornik czystej wody stacji','Station clean-water tank'], dock_dirty:['Zbiornik brudnej wody stacji','Station dirty-water tank'],
-      robot_clean:['Zbiornik czystej wody robota','Robot clean-water tank'], robot_dirty:['Zbiornik brudnej wody robota','Robot dirty-water tank'], detergent:['Zbiornik detergentu','Detergent tank'],
-      volume_sensor_unbound:['Czujnik objętości nieprzypisany','Volume sensor not assigned'], incomplete_context:['Brak pełnego kontekstu pomiaru','Measurement context incomplete'],
-      unknown:['Nieznany','Unknown'], high:['Wysoka pewność dopasowania','High matching confidence'], medium:['Średnia pewność dopasowania','Medium matching confidence'], low:['Niska pewność dopasowania','Low matching confidence'],
-      model_id:['Identyfikator modelu integracji','Integration model identifier'], locked_override:['Zweryfikowane dopasowanie modelu','Reviewed model mapping'],
-      verified_model:['Pomiar dla modelu','Model measurement'], device_calibration:['Kalibracja tego robota','This robot calibration'], real_sensor:['Czujnik objętości','Volume sensor'],
-      manufacturer_data:['Dane producenta','Manufacturer data'], active_time:['Czas aktywnego mopowania','Active mopping time'], area:['Powierzchnia mopowania','Mopped area'],
-      missing_area_rate:['Brak współczynnika zużycia dla powierzchni','Area consumption rate missing'], missing_time_rate:['Brak współczynnika zużycia dla czasu','Time consumption rate missing'],
-      missing_wash_rate:['Brak dawki mycia mopów','Mop wash dose missing'], accounting_incomplete:['Niepełny bilans wody','Water balance incomplete'],
-      stale_event_stream:['Nieaktualne zdarzenia pomiarowe','Measurement events are stale'], awaiting_refill:['Oczekiwanie na potwierdzenie pełnego zbiornika','Waiting for a full tank baseline'],
-      labeled_estimate:['Szacunek opisany jako przybliżony','Labelled estimate'], not_established:['Dokładność nieustalona','Accuracy not established'],
-      floor_only:['Tylko mopowanie podłogi','Floor mopping only'], rotating_pads:['Mopy obrotowe','Rotating mop pads'], pad:['Nakładka mopująca','Mop pad'], roller:['Wałek mopujący','Roller mop'],
+      dock_clean:['Zbiornik czystej wody stacji','Station clean-water tank',"Serbatoio dell'acqua pulita della base"], dock_dirty:['Zbiornik brudnej wody stacji','Station dirty-water tank',"Serbatoio dell'acqua sporca della base"],
+      robot_clean:['Zbiornik czystej wody robota','Robot clean-water tank',"Serbatoio dell'acqua pulita del robot"], robot_dirty:['Zbiornik brudnej wody robota','Robot dirty-water tank',"Serbatoio dell'acqua sporca del robot"], detergent:['Zbiornik detergentu','Detergent tank','Serbatoio del detergente'],
+      volume_sensor_unbound:['Czujnik objętości nieprzypisany','Volume sensor not assigned','Sensore di volume non assegnato'], incomplete_context:['Brak pełnego kontekstu pomiaru','Measurement context incomplete','Contesto della misura incompleto'],
+      unknown:['Nieznany','Unknown','Sconosciuto'], high:['Wysoka pewność dopasowania','High matching confidence','Riconoscimento molto affidabile'], medium:['Średnia pewność dopasowania','Medium matching confidence','Riconoscimento mediamente affidabile'], low:['Niska pewność dopasowania','Low matching confidence','Riconoscimento poco affidabile'],
+      model_id:['Identyfikator modelu integracji','Integration model identifier',"Identificativo del modello nell'integrazione"], locked_override:['Zweryfikowane dopasowanie modelu','Reviewed model mapping','Corrispondenza del modello verificata'],
+      verified_model:['Pomiar dla modelu','Model measurement','Misura per il modello'], device_calibration:['Kalibracja tego robota','This robot calibration','Calibrazione di questo robot'], real_sensor:['Czujnik objętości','Volume sensor','Sensore di volume'],
+      manufacturer_data:['Dane producenta','Manufacturer data','Dati del produttore'], active_time:['Czas aktywnego mopowania','Active mopping time','Tempo di lavaggio attivo'], area:['Powierzchnia mopowania','Mopped area','Superficie lavata'],
+      missing_area_rate:['Brak współczynnika zużycia dla powierzchni','Area consumption rate missing','Manca il consumo per superficie'], missing_time_rate:['Brak współczynnika zużycia dla czasu','Time consumption rate missing','Manca il consumo per tempo'],
+      missing_wash_rate:['Brak dawki mycia mopów','Mop wash dose missing','Manca il consumo per il lavaggio dei panni'], accounting_incomplete:['Niepełny bilans wody','Water balance incomplete',"Bilancio dell'acqua incompleto"],
+      stale_event_stream:['Nieaktualne zdarzenia pomiarowe','Measurement events are stale','Eventi di misura non aggiornati'], awaiting_refill:['Oczekiwanie na potwierdzenie pełnego zbiornika','Waiting for a full tank baseline','In attesa della conferma di serbatoio pieno'],
+      labeled_estimate:['Szacunek opisany jako przybliżony','Labelled estimate','Stima dichiarata'], not_established:['Dokładność nieustalona','Accuracy not established','Precisione non stabilita'],
+      floor_only:['Tylko mopowanie podłogi','Floor mopping only','Solo lavaggio del pavimento'], rotating_pads:['Mopy obrotowe','Rotating mop pads','Panni rotanti'], pad:['Nakładka mopująca','Mop pad','Panno'], roller:['Wałek mopujący','Roller mop','Rullo'],
     };
-    return labels[value]?.[pl ? 0 : 1] || (pl ? 'Szczegóły techniczne w bloku „Do zgłoszenia”' : 'Technical details in “For reporting”');
+    return labels[value]?.[pl ? 0 : it ? 2 : 1] || (pl ? 'Szczegóły techniczne w bloku „Do zgłoszenia”' : it ? 'Dettagli tecnici in «Per la segnalazione»' : 'Technical details in “For reporting”');
   }
 
   _humanDiagnosticRow(label, value, data) {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const code = value => this._humanDiagnosticCode(String(value));
     const text = value => this._waterText(value);
     // Several codes without a label read the same; show that text once.
@@ -4593,34 +6274,34 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // Original translated prefix must also be recognized in PL.
     for (const [name, level] of Object.entries(data.reservoirLevels || {})) {
       if (label === `${text('Physical')} ${name}`) {
-        const title = `${code(name)} · ${pl ? 'zmierzona objętość' : 'measured volume'}`;
+        const title = `${code(name)} · ${pl ? 'zmierzona objętość' : it ? 'volume misurato' : 'measured volume'}`;
         if (level?.volume_ml != null) return [title, this._formatMl(level.volume_ml)];
-        if (level?.reason === 'volume_sensor_unbound') return [title, pl ? 'Brak pomiaru objętości. Stan zbiornika nie podaje ml; dostępny szacunek poziomu jest pokazywany osobno.' : 'No volume measurement. Tank status does not report ml; an available estimated level is shown separately.'];
+        if (level?.reason === 'volume_sensor_unbound') return [title, pl ? 'Brak pomiaru objętości. Stan zbiornika nie podaje ml; dostępny szacunek poziomu jest pokazywany osobno.' : it ? "Nessuna misura di volume. Lo stato del serbatoio non indica i ml; se disponibile, il livello stimato è mostrato a parte." : 'No volume measurement. Tank status does not report ml; an available estimated level is shown separately.'];
         return [title, code(level?.reason || 'unknown')];
       }
     }
     if (label.startsWith(text('Balanced') + ' ')) return [code(label.slice((text('Balanced')+' ').length)), value];
     if (label in (data.reservoirsMl || {})) return [code(label), value];
     const specific = {
-      'Consumption method': [pl ? 'Metoda zużycia' : 'Consumption method', data.consumptionResolution && !(data.estimateBasis && data.consumptionResolution.source === 'unknown') ? [data.consumptionResolution.source,data.consumptionResolution.method,data.consumptionResolution.reason].filter(Boolean).map(code).join(' · ') : text(value)],
-      'Resolution': [pl ? 'Dopasowanie modelu' : 'Model matching', codes([data.profileSource,data.profileConfidence])],
-      'Profile': [pl ? 'Model' : 'Model', pl ? 'Profil dopasowany; identyfikator w szczegółach zgłoszenia' : 'Profile matched; identifier in reporting details'],
-      'Consumption profile': [pl ? 'Profil zużycia' : 'Consumption profile', pl ? 'Profil wybrany; identyfikator w szczegółach zgłoszenia' : 'Profile selected; identifier in reporting details'],
-      'Accounting': [pl ? 'Bilans wody' : 'Water accounting', codes([data.accountingSource,data.stateReason,data.accountingEvidence])],
-      'Tracked reservoir': [pl ? 'Śledzony zbiornik' : 'Tracked reservoir', `${data.trackedReservoir ? code(data.trackedReservoir) : text('Not specified')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
-      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : 'Interruption reason', this._interruptionWords(data.lastAccountingInterruption?.reasons) || (pl ? 'Przyczyna niedostępna' : 'Reason unavailable')],
-      'Physical transfer balance': [pl ? 'Bilans przepływu wody' : 'Physical transfer balance', data.accountingV2?.status === 'known' ? text('Measured event stream') : code(data.accountingV2?.reason || 'unknown')],
+      'Consumption method': [pl ? 'Metoda zużycia' : it ? 'Metodo di calcolo del consumo' : 'Consumption method', data.consumptionResolution && !(data.estimateBasis && data.consumptionResolution.source === 'unknown') ? [data.consumptionResolution.source,data.consumptionResolution.method,data.consumptionResolution.reason].filter(Boolean).map(code).join(' · ') : text(value)],
+      'Resolution': [pl ? 'Dopasowanie modelu' : it ? 'Riconoscimento del modello' : 'Model matching', codes([data.profileSource,data.profileConfidence])],
+      'Profile': [pl ? 'Model' : it ? 'Modello' : 'Model', pl ? 'Profil dopasowany; identyfikator w szczegółach zgłoszenia' : it ? 'Profilo riconosciuto; identificativo nei dettagli per la segnalazione' : 'Profile matched; identifier in reporting details'],
+      'Consumption profile': [pl ? 'Profil zużycia' : it ? 'Profilo di consumo' : 'Consumption profile', pl ? 'Profil wybrany; identyfikator w szczegółach zgłoszenia' : it ? 'Profilo scelto; identificativo nei dettagli per la segnalazione' : 'Profile selected; identifier in reporting details'],
+      'Accounting': [pl ? 'Bilans wody' : it ? "Conteggio dell'acqua" : 'Water accounting', codes([data.accountingSource,data.stateReason,data.accountingEvidence])],
+      'Tracked reservoir': [pl ? 'Śledzony zbiornik' : it ? 'Serbatoio monitorato' : 'Tracked reservoir', `${data.trackedReservoir ? code(data.trackedReservoir) : text('Not specified')}${data.totalMl ? ' · '+this._formatMl(data.totalMl) : ''}`],
+      'Interruption reason codes': [pl ? 'Przyczyna przerwania' : it ? "Motivo dell'interruzione" : 'Interruption reason', this._interruptionWords(data.lastAccountingInterruption?.reasons) || (pl ? 'Przyczyna niedostępna' : it ? 'Motivo non disponibile' : 'Reason unavailable')],
+      'Physical transfer balance': [pl ? 'Bilans przepływu wody' : it ? 'Bilancio fisico dei trasferimenti' : 'Physical transfer balance', data.accountingV2?.status === 'known' ? text('Measured event stream') : code(data.accountingV2?.reason || 'unknown')],
       'Estimate basis': [text('Estimate basis'), text(VWM_BASIS_LABEL[data.estimateBasis] || 'Unknown')],
       'Estimate label': [text('Estimate label'), text(value)],
-      'Water anchor': [pl ? 'Punkt odniesienia poziomu' : 'Water level baseline', codes([data.waterAnchorSource,data.waterAnchorKind,data.waterAnchorConfidence])],
-      'Consumption evidence': [pl ? 'Pewność dowodów zużycia' : 'Consumption evidence confidence', code(value)],
-      'Transfer source': [pl ? 'Źródło przepływu' : 'Transfer source', pl ? 'Źródło przypisane; identyfikator w zgłoszeniu' : 'Source assigned; identifier in report'],
-      'Integration adapter': [pl ? 'Połączenie z integracją' : 'Integration connection', pl ? 'Adapter rozpoznany; nazwa w zgłoszeniu' : 'Adapter recognized; name in report'],
-      'Mop system': [pl ? 'Rodzaj mopa' : 'Mop system', code(data.mopSystem)],
+      'Water anchor': [pl ? 'Punkt odniesienia poziomu' : it ? "Riferimento del livello dell'acqua" : 'Water level baseline', codes([data.waterAnchorSource,data.waterAnchorKind,data.waterAnchorConfidence])],
+      'Consumption evidence': [pl ? 'Pewność dowodów zużycia' : it ? 'Affidabilità dei dati di consumo' : 'Consumption evidence confidence', code(value)],
+      'Transfer source': [pl ? 'Źródło przepływu' : it ? 'Origine del trasferimento' : 'Transfer source', pl ? 'Źródło przypisane; identyfikator w zgłoszeniu' : it ? 'Origine assegnata; identificativo nella segnalazione' : 'Source assigned; identifier in report'],
+      'Integration adapter': [pl ? 'Połączenie z integracją' : it ? "Connessione dell'integrazione" : 'Integration connection', pl ? 'Adapter rozpoznany; nazwa w zgłoszeniu' : it ? 'Adattatore riconosciuto; nome nella segnalazione' : 'Adapter recognized; name in report'],
+      'Mop system': [pl ? 'Rodzaj mopa' : it ? 'Sistema di lavaggio' : 'Mop system', code(data.mopSystem)],
       // The engine counts nothing for an unmapped level; the balance is incomplete until the next refill.
-      ...(data.intensityUnmapped ? {'Water level': [pl ? 'Poziom wody' : 'Water level', pl
+      ...(data.intensityUnmapped ? {'Water level': [pl ? 'Poziom wody' : it ? "Livello dell'acqua" : 'Water level', pl
         ? `\u201E${data.intensityUnmapped}\u201D: ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.`
-        : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]} : {}),
+        : it ? `«${data.intensityUnmapped}»: per questo livello dell'acqua manca un fattore di conversione, quindi l'acqua rimasta non è nota fino al prossimo rabbocco. Scegli un livello fisso o inserisci il tuo consumo nelle Impostazioni.` : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]} : {}),
     };
     if (specific[label]) return specific[label];
     // Only code-shaped values are hidden. Numbers and bounded interruption evidence stay readable.
@@ -4673,7 +6354,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       .filter(([, value]) => value != null)
       .map(([name, value]) => `<span>${_esc(name)}: <b>${_esc(this._formatMl(value))}</b></span>`)
       .join(' · ');
-    const reservoirLabel = data.trackedReservoir ? (this._lang === 'pl' ? `${this._waterText('capacity')} ${_asText(data.trackedReservoir).replace(/_/g, ' ')}` : `${_asText(data.trackedReservoir).replace(/_/g, ' ')} capacity`) : this._waterText('Tracked reservoir capacity');
+    const reservoirLabel = data.trackedReservoir ? (this._lang === 'pl' ? `${this._waterText('capacity')} ${_asText(data.trackedReservoir).replace(/_/g, ' ')}` : this._lang === 'it' ? `${this._waterText('capacity')} ${_asText(data.trackedReservoir).replace(/_/g, ' ')}` : `${_asText(data.trackedReservoir).replace(/_/g, ' ')} capacity`) : this._waterText('Tracked reservoir capacity');
     const effectiveCalibration = `<div style="margin:0 0 12px;padding:10px 12px;background:var(--vwm-overlay-light,rgba(0,0,0,0.04));border-radius:8px;font-size:12px;line-height:1.5"><b>${this._waterText("Effective")} ${_esc(reservoirLabel)}:</b> ${data.totalMl ? _esc(this._formatMl(data.totalMl)) : this._waterText('unknown')}${data.trackedReservoir ? ` (${_esc(data.trackedReservoir)})` : ''}<br><b>${this._waterText("Effective calibration layers:")}</b> ${this._waterText("default → resolved profile → device")} (${_esc(effectiveCalibrationData.tracked_capacity_ml || this._waterText("no device capacity override"))})<br><b>${this._waterText("Estimate evidence:")}</b> ${_esc(data.accountingEvidence || data.evidence || this._waterText('not available'))}<br>${reservoirRows ? `<b>${this._waterText("Distinct reservoirs:")}</b> ${reservoirRows}` : ''}</div>`;
     const savedModeRows = Object.entries(customCalibration.usage_ml_per_m2 || customCalibration.water_per_m2 || {});
     const calibrationModeRows = [
@@ -4681,7 +6362,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       ...Array.from({ length: Math.max(0, 3 - savedModeRows.length) }, () => ['', '']),
     ].map(([name, value]) => `
       <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0">
-        <input type="text" value="${_esc(String(name))}" placeholder="e.g. standard" style="flex:1;min-width:80px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-name" aria-label="${_esc(this._waterText("Mopping mode name"))}">
+        <input type="text" value="${_esc(String(name))}" placeholder="${this._waterText('e.g.')} standard" style="flex:1;min-width:80px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-name" aria-label="${_esc(this._waterText("Mopping mode name"))}">
         <input type="number" min="0.1" step="0.1" value="${_esc(value === '' ? '' : String(value))}" placeholder="ml/m\u00B2" style="width:70px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-val" aria-label="${_esc(this._waterText("Measured ml per square metre"))}">
       </div>`).join('');
     return `        <div class="section-block">
@@ -4706,19 +6387,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
             <div id="vwm-custom-form" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
               <label style="font-size:12px;color:var(--bento-text-secondary)">
                 ${_esc(reservoirLabel)} (ml)
-                <input type="number" id="vwm-custom-tank" min="1" step="1" value="${_esc(String(customCalibration.tracked_capacity_ml || customCalibration.tank_ml || ''))}" placeholder="e.g. 3000" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
+                <input type="number" id="vwm-custom-tank" min="1" step="1" value="${_esc(String(customCalibration.tracked_capacity_ml || customCalibration.tank_ml || ''))}" placeholder="${this._waterText('e.g.')} 3000" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
               </label>
               <label style="font-size:12px;color:var(--bento-text-secondary)">
                 ${this._waterText("Robot tank (ml)")}
-                <input type="number" id="vwm-custom-robot-tank" min="1" step="1" value="${_esc(String(customCalibration.robot_tank_ml || ''))}" placeholder="e.g. 350" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
+                <input type="number" id="vwm-custom-robot-tank" min="1" step="1" value="${_esc(String(customCalibration.robot_tank_ml || ''))}" placeholder="${this._waterText('e.g.')} 350" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
               </label>
               <label style="font-size:12px;color:var(--bento-text-secondary)">
                 ${this._waterText("Mop washing (ml/cycle)")}
-                <input type="number" id="vwm-custom-wash" min="1" step="1" value="${_esc(String(customCalibration.wash_volume_ml || customCalibration.mop_wash_ml || ''))}" placeholder="e.g. 150" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
+                <input type="number" id="vwm-custom-wash" min="1" step="1" value="${_esc(String(customCalibration.wash_volume_ml || customCalibration.mop_wash_ml || ''))}" placeholder="${this._waterText('e.g.')} 150" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
               </label>
               <label style="font-size:12px;color:var(--bento-text-secondary)">
                 ${this._waterText("Coverage / charge (m²)")}
-                <input type="number" id="vwm-custom-area" min="1" step="1" value="${_esc(String(customCalibration.avg_area_per_charge || ''))}" placeholder="e.g. 250" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
+                <input type="number" id="vwm-custom-area" min="1" step="1" value="${_esc(String(customCalibration.avg_area_per_charge || ''))}" placeholder="${this._waterText('e.g.')} 250" style="width:100%;padding:6px 8px;border:1px solid var(--bento-border);border-radius:6px;background:var(--bento-bg);color:var(--bento-text);font-size:12px;margin-top:2px">
               </label>
               <label style="font-size:12px;color:var(--bento-text-secondary)">
                 ${this._waterText("Remaining water at low-water alert (%)")}
@@ -4830,11 +6511,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const cap = n => (Math.abs(n) > 36500 ? '36\u00A0500+' : String(n));
       let color = '#22c55e', statusText = 'OK';
       if (daysLeft !== null) {
-        if (daysLeft < 0) { color = '#ef4444'; statusText = this._lang === 'pl' ? `${cap(Math.abs(daysLeft))} dni po terminie` : `${cap(Math.abs(daysLeft))}d overdue`; }
-        else if (daysLeft < 7) { color = '#f59e0b'; statusText = this._lang === 'pl' ? `Pozostało dni: ${cap(daysLeft)}` : `${cap(daysLeft)}d left`; }
-        else { statusText = this._lang === 'pl' ? `Pozostało dni: ${cap(daysLeft)}` : `${cap(daysLeft)}d left`; }
+        if (daysLeft < 0) { color = '#ef4444'; statusText = this._lang === 'pl' ? `${cap(Math.abs(daysLeft))} dni po terminie` : this._lang === 'it' ? `in ritardo di ${cap(Math.abs(daysLeft))} g` : `${cap(Math.abs(daysLeft))}d overdue`; }
+        else if (daysLeft < 7) { color = '#f59e0b'; statusText = this._lang === 'pl' ? `Pozostało dni: ${cap(daysLeft)}` : this._lang === 'it' ? `tra ${cap(daysLeft)} g` : `${cap(daysLeft)}d left`; }
+        else { statusText = this._lang === 'pl' ? `Pozostało dni: ${cap(daysLeft)}` : this._lang === 'it' ? `tra ${cap(daysLeft)} g` : `${cap(daysLeft)}d left`; }
       } else if (daysSince !== null) {
-        statusText = this._lang === 'pl' ? `${cap(daysSince)} dni temu` : `${cap(daysSince)}d ago`;
+        statusText = this._lang === 'pl' ? `${cap(daysSince)} dni temu` : this._lang === 'it' ? `${cap(daysSince)} g fa` : `${cap(daysSince)}d ago`;
         color = '#6b7280';
       }
       return `<div class="custom-maint-row" data-idx="${idx}">
@@ -4945,8 +6626,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // Normalize only the presentation copy. Old manual strings remain intact
     // in Store and adding a new session must not rewrite historical records.
     sessions=sessions.map(session=>({...session,water:this._sessionWater(session.water)}));
-    const pl=this._lang==='pl', h=this._waterHistory?.vacuum===device?.vacuum_entity?this._waterHistory:null;
-    const label=(en,pol)=>pl?pol:en;
+    const pl=this._lang==='pl', it = this._lang==='it', h=this._waterHistory?.vacuum===device?.vacuum_entity?this._waterHistory:null;
+    const label=(en,pol,ita)=>pl?pol:it ? ita : en;
     const time=ts=>this._haDateTime(ts,true)||'';
     const points=h?.points || [], now=Date.now(), first=now-30*86400000;
     const forecast=this._supplyPresentation(device,data), days=forecast.report?.supply?.days_left;
@@ -4955,7 +6636,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const forecastEnd=showBand ? now+days*(1+forecast.band)*86400000 : null;
     const last=showBand?Math.max(now+1,forecastEnd):now;
     const x=ts=>Math.max(0,Math.min(100,(ts-first)/(last-first)*100)), y=v=>100-v;
-    const bandLabel=showBand ? label('Estimated empty interval','Szacowany przedział opróżnienia')+': '+time(forecastStart)+' – '+time(forecastEnd) : '';
+    const bandLabel=showBand ? label('Estimated empty interval','Szacowany przedział opróżnienia','Periodo stimato di svuotamento')+': '+time(forecastStart)+' – '+time(forecastEnd) : '';
     const band=showBand?(forecastStart===forecastEnd
       ? `<line data-r6-band-point data-chart-tip="${_esc(bandLabel)}" x1="${x(forecastStart)}" x2="${x(forecastStart)}" y1="0" y2="100" stroke="var(--primary-color,#0284c7)" stroke-dasharray="1 2" tabindex="0"><title>${_esc(bandLabel)}</title></line>`
       : `<rect data-chart-tip="${_esc(bandLabel)}" x="${x(forecastStart)}" y="0" width="${x(forecastEnd)-x(forecastStart)}" height="100" fill="var(--primary-color,#0284c7)" opacity=".12" tabindex="0"><title>${_esc(bandLabel)}</title></rect>`):'';
@@ -4963,15 +6644,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
     for(const p of points){if(p.value===null){previous=null;continue;} const px=x(p.ts),py=y(p.value); path+=previous?` H ${px} V ${py}`:` M ${px} ${py}`;previous=p;}
     const refills=(data.refillHistory||[]).filter(r=>Number.isFinite(r.ts)&&r.ts>=first&&r.ts<=last);
     const pct=v=>`${this._formatUi().number(v,{maximumFractionDigits:1})}%`;
-    const rows=points.map(p=>`<tr><td>${_esc(time(p.ts))}</td><td>${p.value===null?label('Unknown','Nieznany'):_esc(pct(p.value))}</td></tr>`).join('');
+    const rows=points.map(p=>`<tr><td>${_esc(time(p.ts))}</td><td>${p.value===null?label('Unknown','Nieznany','Sconosciuto'):_esc(pct(p.value))}</td></tr>`).join('');
     const dots=points.filter(p=>p.value!==null).map(p=>`<circle cx="${x(p.ts)}" cy="${y(p.value)}" r="1" fill="var(--primary-color,#0284c7)" tabindex="0" data-chart-tip="${_esc(time(p.ts)+' · '+pct(p.value))}"><title>${_esc(time(p.ts)+' · '+pct(p.value))}</title></circle>`).join('');
-    const refillRows=refills.map(r=>`<tr><td>${_esc(time(r.ts))}</td><td>${label('Refilled','Dolano')}</td></tr>`).join('');
-    const marks=refills.map(r=>`<line x1="${x(r.ts)}" x2="${x(r.ts)}" y1="0" y2="100" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" tabindex="0" data-chart-tip="${_esc(label('Refilled','Dolano')+' · '+time(r.ts))}"><title>${_esc(label('Refilled','Dolano')+' · '+time(r.ts))}</title></line>`).join('');
+    const refillRows=refills.map(r=>`<tr><td>${_esc(time(r.ts))}</td><td>${label('Refilled','Dolano','Riempito')}</td></tr>`).join('');
+    const marks=refills.map(r=>`<line x1="${x(r.ts)}" x2="${x(r.ts)}" y1="0" y2="100" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" tabindex="0" data-chart-tip="${_esc(label('Refilled','Dolano','Riempito')+' · '+time(r.ts))}"><title>${_esc(label('Refilled','Dolano','Riempito')+' · '+time(r.ts))}</title></line>`).join('');
     const valid=sessions.filter(s=>typeof s.water==='number'&&Number.isFinite(s.water)&&s.water>=0);
     const max=Math.max(1,...valid.map(s=>s.water));
-    const evidence=s=>s.water==null ? label('Unknown','Nieznany') : s.evidence==='labeled_estimate' ? label('Labelled estimate','Szacunek oznaczony') : s.type==='automatic' ? label('Recorded','Zapisano') : label('Manual entry','Wpis ręczny');
+    const evidence=s=>s.water==null ? label('Unknown','Nieznany','Sconosciuto') : s.evidence==='labeled_estimate' ? label('Labelled estimate','Szacunek oznaczony','Stima dichiarata') : s.type==='automatic' ? label('Recorded','Zapisano','Registrato') : label('Manual entry','Wpis ręczny','Voce manuale');
     const quantity=s=>typeof s.water==='number'&&Number.isFinite(s.water)&&s.water>=0
-      ? `${s.evidence==='labeled_estimate'?'~':''}${this._formatUi().number(s.water)} ml` : label('Unknown','Nieznany');
+      ? `${s.evidence==='labeled_estimate'?'~':''}${this._formatUi().number(s.water)} ml` : label('Unknown','Nieznany','Sconosciuto');
     const tip=s=>`${time(s.ts)} · ${quantity(s)} · ${evidence(s)}`;
     const bars=valid.map(s=>`<div class="r6-session-bar"><span>${_esc(time(s.ts))}</span><div tabindex="0" data-r6-session-evidence="${_esc(s.evidence||'recorded')}" data-chart-tip="${_esc(tip(s))}" aria-label="${_esc(tip(s))}" title="${_esc(tip(s))}"><i style="width:${s.water/max*100}%"></i></div><span>${_esc(quantity(s))} · ${_esc(evidence(s))}</span></div>`).join('');
     const sessionRows=sessions.map(s=>`<tr><td>${_esc(time(s.ts))}</td><td>${_esc(quantity(s))} · ${_esc(evidence(s))}</td></tr>`).join('');
@@ -4982,7 +6663,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const latest=complete[0], comparable=latest?complete.slice(1).filter(s=>JSON.stringify(s.context)===JSON.stringify(latest.context)&&s.method===latest.method&&s.evidence===latest.evidence&&Math.abs(s.area-latest.area)/latest.area<=0.1):[];
     const average=comparable.length ? comparable.reduce((a,s)=>a+s.water,0)/comparable.length : null;
     const percent=average!==null && comparable.length>=3 && valid.length===sessions.length && complete.length===sessions.length && comparable.length===complete.length-1 && average>0 ? (latest.water-average)/average*100 : null;
-    const compare=average!==null ? `${_esc(evidence(latest))} · ${label('Latest comparable session','Ostatnia porównywalna sesja')}: ${_esc(this._formatUi().number(latest.water))} ml · ${label('mean of','średnia z')} ${comparable.length} (${label('complete exposure, same context and method, area within 10%','pełne pokrycie sesji, ten sam kontekst i metoda, powierzchnia ±10%')}): ${_esc(this._formatUi().number(average,{maximumFractionDigits:1}))} ml · ${latest.water-average>=0?'+':''}${_esc(this._formatUi().number(latest.water-average,{maximumFractionDigits:1}))} ml ${percent===null ? label('No percentage: insufficient complete sessions.','Bez procentu: za mało pełnych sesji.') : `(${percent>=0?'+':''}${_esc(this._formatUi().number(percent,{maximumFractionDigits:1}))}%)`}` : label('No comparison — incomplete comparable data.','Brak porównania — niepełne porównywalne dane.');
+    const compare=average!==null ? `${_esc(evidence(latest))} · ${label('Latest comparable session','Ostatnia porównywalna sesja','Ultima sessione confrontabile')}: ${_esc(this._formatUi().number(latest.water))} ml · ${label('mean of','średnia z','media di')} ${comparable.length} (${label('complete exposure, same context and method, area within 10%','pełne pokrycie sesji, ten sam kontekst i metoda, powierzchnia ±10%','sessione completa, stesso contesto e metodo, superficie ±10%')}): ${_esc(this._formatUi().number(average,{maximumFractionDigits:1}))} ml · ${latest.water-average>=0?'+':''}${_esc(this._formatUi().number(latest.water-average,{maximumFractionDigits:1}))} ml ${percent===null ? label('No percentage: insufficient complete sessions.','Bez procentu: za mało pełnych sesji.','Nessuna percentuale: troppo poche sessioni complete.') : `(${percent>=0?'+':''}${_esc(this._formatUi().number(percent,{maximumFractionDigits:1}))}%)`}` : label('No comparison — incomplete comparable data.','Brak porównania — niepełne porównywalne dane.','Nessun confronto: dati confrontabili incompleti.');
     // Calendar-local days, including only the same elapsed part of the last
     // day in the previous period. DST changes do not assume 24-hour days.
     const local=new Intl.DateTimeFormat('en-CA',{timeZone:this._hass?.config?.time_zone||undefined,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
@@ -4997,23 +6678,23 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const curMean=cur.length?cur.reduce((sum,s)=>sum+s.water,0)/cur.length:null;
     const periodReady=curMean!==null&&prevMean!==null&&coverage(currentPeriod)>=0.9&&coverage(previousPeriod)>=0.9;
     const periodDelta=periodReady?curMean-prevMean:null, periodPercent=periodReady&&prevMean>0?periodDelta/prevMean*100:null;
-    const periodText=periodReady?`${_esc(evidence(reference))} · ${label('Comparable recorded sessions, current 7 local days vs previous 7 at the same local time','Porównywalne zapisane sesje, bieżące 7 dni lokalnych vs poprzednie 7 do tej samej godziny')}: ${_esc(this._formatUi().number(curMean,{maximumFractionDigits:1}))} / ${_esc(this._formatUi().number(prevMean,{maximumFractionDigits:1}))} ml · ${periodDelta>=0?'+':''}${_esc(this._formatUi().number(periodDelta,{maximumFractionDigits:1}))} ml${periodPercent===null?'':` (${periodPercent>=0?'+':''}${_esc(this._formatUi().number(periodPercent,{maximumFractionDigits:1}))}%)`} · ${Math.round(coverage(currentPeriod)*100)}% / ${Math.round(coverage(previousPeriod)*100)}% ${label('of recorded sessions complete','zapisanych sesji pełnych')}`:label('No period comparison — incomplete or incomparable recorded sessions.','Brak porównania okresów — niepełne lub nieporównywalne zapisane sesje.');
-    const status=h?.status==='loading'?label('Loading history…','Ładowanie historii…'):h?.status==='error'?label('Could not load history.','Nie udało się wczytać historii.'):label('No recorded water-level history.','Brak zapisanej historii poziomu wody.');
-    const tips=[...points.map(p=>`${time(p.ts)} · ${p.value===null?label('Unknown','Nieznany'):pct(p.value)}`),...refills.map(r=>`${label('Refilled','Dolano')} · ${time(r.ts)}`),...(showBand?[bandLabel]:[])];
+    const periodText=periodReady?`${_esc(evidence(reference))} · ${label('Comparable recorded sessions, current 7 local days vs previous 7 at the same local time','Porównywalne zapisane sesje, bieżące 7 dni lokalnych vs poprzednie 7 do tej samej godziny','Sessioni registrate confrontabili: ultimi 7 giorni locali rispetto ai 7 precedenti alla stessa ora')}: ${_esc(this._formatUi().number(curMean,{maximumFractionDigits:1}))} / ${_esc(this._formatUi().number(prevMean,{maximumFractionDigits:1}))} ml · ${periodDelta>=0?'+':''}${_esc(this._formatUi().number(periodDelta,{maximumFractionDigits:1}))} ml${periodPercent===null?'':` (${periodPercent>=0?'+':''}${_esc(this._formatUi().number(periodPercent,{maximumFractionDigits:1}))}%)`} · ${Math.round(coverage(currentPeriod)*100)}% / ${Math.round(coverage(previousPeriod)*100)}% ${label('of recorded sessions complete','zapisanych sesji pełnych','delle sessioni registrate complete')}`:label('No period comparison — incomplete or incomparable recorded sessions.','Brak porównania okresów — niepełne lub nieporównywalne zapisane sesje.','Nessun confronto tra periodi: sessioni registrate incomplete o non confrontabili.');
+    const status=h?.status==='loading'?label('Loading history…','Ładowanie historii…','Caricamento della cronologia…'):h?.status==='error'?label('Could not load history.','Nie udało się wczytać historii.','Impossibile caricare la cronologia.'):label('No recorded water-level history.','Brak zapisanej historii poziomu wody.',"Nessuna cronologia del livello dell'acqua.");
+    const tips=[...points.map(p=>`${time(p.ts)} · ${p.value===null?label('Unknown','Nieznany','Sconosciuto'):pct(p.value)}`),...refills.map(r=>`${label('Refilled','Dolano','Riempito')} · ${time(r.ts)}`),...(showBand?[bandLabel]:[])];
     const draw=Boolean(path || refills.length || showBand);
-    return `<section class="section-block r6-history"><h3>${label('Water history','Historia wody')}</h3><p>${label('Source: HA Recorder, last 30 days, local time. Gaps are unknown.','Źródło: HA Recorder, ostatnie 30 dni, czas lokalny. Luki są nieznane.')}</p>
-      ${!path?`<p role="status">${status}</p>${h?.status==='error'?`<button type="button" data-history-retry>${label('Retry','Spróbuj ponownie')}</button>`:''}`:''}
-      ${draw?`<div data-r6-chart><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${label('Water level (%)','Poziom wody (%)')}">${band}<path d="${path}" fill="none" stroke="var(--primary-color,#0284c7)" vector-effect="non-scaling-stroke"/>${marks}${dots}</svg>
-      <div class="r6-chart-axis"><span>${_esc(time(first))}</span><span>${_esc(time(last))}</span></div><p>${label('Level (%)','Poziom (%)')}${refills.length?' · '+label('Refill','Dolanie'):''}${showBand?' · '+_esc(bandLabel):''}</p>
-      <label>${label('Inspect chart point','Sprawdź punkt wykresu')} <select data-chart-selector><option value="">${label('Select…','Wybierz…')}</option>${tips.map(t=>`<option value="${_esc(t)}">${_esc(t)}</option>`).join('')}</select></label><p data-chart-tooltip role="status" aria-live="polite"></p></div>`:''}
-      ${points.length||refills.length||showBand?`<details><summary>${label('Data','Dane')}</summary><table><thead><tr><th>${label('Time','Czas')}</th><th>%</th></tr></thead><tbody>${rows}${refillRows}${showBand?`<tr><td>${_esc(time(forecastStart))} – ${_esc(time(forecastEnd))}</td><td>${_esc(bandLabel)}</td></tr>`:''}</tbody></table></details>`:''}
-      <h3>${label('Water per session','Woda na sesję')}</h3>${bars||`<p>${label('No measured session water.','Brak zapisanej ilości wody na sesję.')}</p>`}<details><summary>${label('Data','Dane')}</summary><table data-r6-session-data><tbody>${sessionRows}</tbody></table></details><p>${compare}</p><p>${periodText}</p><p>${label('Room-level water is unavailable unless the producer records measured room boundaries.','Woda na pokój jest niedostępna, dopóki producent nie zapisuje zmierzonych granic pokoi.')}</p></section>`;
+    return `<section class="section-block r6-history"><h3>${label('Water history','Historia wody',"Cronologia dell'acqua")}</h3><p>${label('Source: HA Recorder, last 30 days, local time. Gaps are unknown.','Źródło: HA Recorder, ostatnie 30 dni, czas lokalny. Luki są nieznane.','Origine: HA Recorder, ultimi 30 giorni, ora locale. Gli intervalli vuoti sono sconosciuti.')}</p>
+      ${!path?`<p role="status">${status}</p>${h?.status==='error'?`<button type="button" data-history-retry>${label('Retry','Spróbuj ponownie','Riprova')}</button>`:''}`:''}
+      ${draw?`<div data-r6-chart><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${label('Water level (%)','Poziom wody (%)',"Livello dell'acqua (%)")}">${band}<path d="${path}" fill="none" stroke="var(--primary-color,#0284c7)" vector-effect="non-scaling-stroke"/>${marks}${dots}</svg>
+      <div class="r6-chart-axis"><span>${_esc(time(first))}</span><span>${_esc(time(last))}</span></div><p>${label('Level (%)','Poziom (%)','Livello (%)')}${refills.length?' · '+label('Refill','Dolanie','Rabbocco'):''}${showBand?' · '+_esc(bandLabel):''}</p>
+      <label>${label('Inspect chart point','Sprawdź punkt wykresu','Controlla un punto del grafico')} <select data-chart-selector><option value="">${label('Select…','Wybierz…','Scegli…')}</option>${tips.map(t=>`<option value="${_esc(t)}">${_esc(t)}</option>`).join('')}</select></label><p data-chart-tooltip role="status" aria-live="polite"></p></div>`:''}
+      ${points.length||refills.length||showBand?`<details><summary>${label('Data','Dane','Dati')}</summary><table><thead><tr><th>${label('Time','Czas','Ora')}</th><th>%</th></tr></thead><tbody>${rows}${refillRows}${showBand?`<tr><td>${_esc(time(forecastStart))} – ${_esc(time(forecastEnd))}</td><td>${_esc(bandLabel)}</td></tr>`:''}</tbody></table></details>`:''}
+      <h3>${label('Water per session','Woda na sesję','Acqua per sessione')}</h3>${bars||`<p>${label('No measured session water.','Brak zapisanej ilości wody na sesję.',"Nessuna quantità d'acqua registrata per sessione.")}</p>`}<details><summary>${label('Data','Dane','Dati')}</summary><table data-r6-session-data><tbody>${sessionRows}</tbody></table></details><p>${compare}</p><p>${periodText}</p><p>${label('Room-level water is unavailable unless the producer records measured room boundaries.','Woda na pokój jest niedostępna, dopóki producent nie zapisuje zmierzonych granic pokoi.',"L'acqua per stanza non è disponibile, a meno che il produttore non registri i confini misurati delle stanze.")}</p></section>`;
   }
 
   // Never a negative age (5.17.0): a moment in the future shows as today, or as its date when it is more than a day ahead.
   _sessionAgeLabel(daysAgo, ts) {
     if (daysAgo < 0) return daysAgo < -1 ? (this._haDateTime(ts, true) || this._waterText('Today')) : this._waterText('Today');
-    return daysAgo === 0 ? this._waterText('Today') : daysAgo === 1 ? this._waterText('Yesterday') : (this._lang === 'pl' ? daysAgo + ' dni temu' : daysAgo + 'd ago');
+    return daysAgo === 0 ? this._waterText('Today') : daysAgo === 1 ? this._waterText('Yesterday') : (this._lang === 'pl' ? daysAgo + ' dni temu' : this._lang === 'it' ? daysAgo + ' g fa' : daysAgo + 'd ago');
   }
 
   _calendarDaysAgo(ts) {
@@ -5061,7 +6742,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         <div class="session-date">${label} <span class="session-time">${this._formatUi().clock(d.getTime())}</span></div>
         <div class="session-stats">
           ${area !== null ? `<span class="session-stat">${_vwmIcon('map-outline')} ${this._formatUi().number(area)}\u00A0m\u00B2</span>` : ''}
-          ${water !== null ? `<span class="session-stat" title="${s.evidence === 'labeled_estimate' ? this._waterText('Labelled estimate') : s.type === 'automatic' ? this._waterText('Recorded') : (this._lang==='pl'?'Wpis ręczny':'Manual entry')}">${_vwmIcon('water')} ${s.evidence === 'labeled_estimate' ? '~' : ''}${_esc(this._formatMl(water).replace(/ (?=ml$)/, '\u00A0'))}</span>` : ''}
+          ${water !== null ? `<span class="session-stat" title="${s.evidence === 'labeled_estimate' ? this._waterText('Labelled estimate') : s.type === 'automatic' ? this._waterText('Recorded') : (this._lang==='pl'?'Wpis ręczny':this._lang==='it' ? 'Voce manuale' : 'Manual entry')}">${_vwmIcon('water')} ${s.evidence === 'labeled_estimate' ? '~' : ''}${_esc(this._formatMl(water).replace(/ (?=ml$)/, '\u00A0'))}</span>` : ''}
           ${s.duration && !(Number.isFinite(Number(s.duration)) && (Number(s.duration) < 0 || Number(s.duration) > 10080)) ? `<span class="session-stat">${_vwmIcon('timer-outline')} ${_esc(Number.isFinite(Number(s.duration)) ? this._formatUi().number(Number(s.duration))+'\u00A0min' : s.duration)}</span>` : ''}
         </div>
       </div>`;
@@ -5091,9 +6772,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   // "1 sprzątanie / 2 sprzątania / 5 sprzątań", "1 session / 2 sessions" (5.16.1).
   _sessionsWord(value) {
-    const pl = this._lang === 'pl';
-    const form = new Intl.PluralRules(pl ? 'pl' : 'en').select(Number(value) || 0);
-    const forms = pl ? {one:'sprzątanie', few:'sprzątania', many:'sprzątań', other:'sprzątania'} : {one:'session', other:'sessions'};
+    const pl = this._lang === 'pl', it = this._lang === 'it';
+    const form = new Intl.PluralRules(pl ? 'pl' : it ? 'it' : 'en').select(Number(value) || 0);
+    const forms = pl ? {one:'sprzątanie', few:'sprzątania', many:'sprzątań', other:'sprzątania'} : it ? {one:'sessione', many:'sessioni', other:'sessioni'} : {one:'session', other:'sessions'};
     return forms[form] || forms.other;
   }
 
@@ -5384,7 +7065,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     sessions.unshift({ ...session, ts: Date.now() });
     all[key] = sessions.slice(0, 50);
     const result = await this._saveServerSettings({sessions: all}, {expected: {sessions: this._serverState.settings.sessions || {}}});
-    if (!result.ok) { this._toast(this._lang === 'pl' ? 'Nie zapisano. Odśwież kartę i spróbuj ponownie.' : 'Not saved. Refresh the card and retry.', true); await this._ensureServerState(true); }
+    if (!result.ok) { this._toast(this._lang === 'pl' ? 'Nie zapisano. Odśwież kartę i spróbuj ponownie.' : this._lang === 'it' ? 'Non salvato. Aggiorna la scheda e riprova.' : 'Not saved. Refresh the card and retry.', true); await this._ensureServerState(true); }
     return result.ok;
   }
 
@@ -5460,7 +7141,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       this._balanceLinks = result.balance_links;
       if (result.bindings_refreshed === false) this._bindingRefreshState = 'failed';
       this._reprofileStatus = {owner: device.vacuum_entity, text: result.bindings_refreshed === false ? this._bindingRefreshMessage() : (!(result.vacuums || []).find(v => v.entity_id === device.vacuum_entity)?.profile_key
-        ? (this._lang === 'pl' ? 'Odświeżono profil, ale model nadal jest nieznany. Kalibracja i historia zostały zachowane.' : 'Profile refreshed, but the model is still unknown. Calibration and history are preserved.')
+        ? (this._lang === 'pl' ? 'Odświeżono profil, ale model nadal jest nieznany. Kalibracja i historia zostały zachowane.' : this._lang === 'it' ? 'Profilo aggiornato, ma il modello è ancora sconosciuto. Calibrazione e cronologia sono conservate.' : 'Profile refreshed, but the model is still unknown. Calibration and history are preserved.')
         : this._waterText("Profile refreshed. Your calibration and history are preserved."))};
       this._render({preserveDraft:true});
       return true;
@@ -5489,13 +7170,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const addPositiveInteger = (raw, key, label) => {
       if (raw === '' || raw == null) return;
       const value = Number(raw);
-      if (!Number.isFinite(value) || value <= 0) throw new Error(`${label} must be greater than zero`);
+      if (!Number.isFinite(value) || value <= 0) throw new Error(`${this._waterText(label)} ${this._waterText('must be greater than zero')}`);
       custom[key] = Math.round(value);
     };
     try {
       if (minuteRate !== '' && minuteRate != null) {
         const rate = Number(minuteRate);
-        if (!Number.isFinite(rate) || rate <= 0) throw new Error('Measured ml/min must be positive');
+        if (!Number.isFinite(rate) || rate <= 0) throw new Error(`${this._waterText('Measured water use per minute')} ${this._waterText('must be greater than zero')}`);
         custom.usage_ml_per_active_minute = {default: rate};
       }
       addPositiveInteger(tank, 'tracked_capacity_ml', 'Tracked reservoir');
@@ -5505,14 +7186,14 @@ class HAVacuumWaterMonitor extends HTMLElement {
       if (lowWaterRemaining !== '' && lowWaterRemaining != null) {
         const value = Number(lowWaterRemaining);
         if (!Number.isFinite(value) || value < 0 || value > 50) {
-          throw new Error('Low-water remaining percentage must be between 0 and 50');
+          throw new Error(this._waterText('Low-water remaining percentage must be between 0 and 50'));
         }
         custom.low_water_anchor_remaining_percent = Math.round(value);
       }
       if (estimatedSpeed !== '' && estimatedSpeed != null) {
         const value = Number(estimatedSpeed);
         if (!Number.isFinite(value) || value <= 0 || value > 5) {
-          throw new Error('Estimated cleaning speed must be greater than zero and at most 5 m\u00B2/min');
+          throw new Error(this._waterText('Estimated cleaning speed must be greater than zero and at most 5 m²/min'));
         }
         custom.estimated_m2_per_active_minute = value;
       }
@@ -5522,12 +7203,12 @@ class HAVacuumWaterMonitor extends HTMLElement {
         if (!name && !raw) return;
         const value = Number(raw);
         if (!name || !Number.isFinite(value) || value <= 0) {
-          throw new Error('Each mopping mode needs a name and a value greater than zero');
+          throw new Error(this._waterText('Each mopping mode needs a name and a value greater than zero'));
         }
         modes[name] = value;
       });
     } catch (err) {
-      if (status) { status.textContent = `Could not save: ${err.message}`; status.style.color = '#ef4444'; }
+      if (status) { status.textContent = `${this._waterText('Could not save:')} ${err.message}`; status.style.color = '#ef4444'; }
       return false;
     }
     if (Object.keys(modes).length > 0) {
@@ -5544,7 +7225,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (custom.tracked_capacity_ml && activeDevice && activeDevice.tracked_reservoir) custom.tracked_reservoir = activeDevice.tracked_reservoir;
     const key = this._customCalibrationKey(activeDevice);
     if (!key) {
-      if (status) status.textContent = this._lang === 'pl' ? 'Wybierz dostępnego robota.' : 'Select an available robot.';
+      if (status) status.textContent = this._lang === 'pl' ? 'Wybierz dostępnego robota.' : this._lang === 'it' ? 'Scegli un robot disponibile.' : 'Select an available robot.';
       return false;
     }
     const all = { ...(((this._serverState.settings || {}).custom_calibration) || {}) };
@@ -5558,7 +7239,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         usage_ml_per_m2: { ...(existing.usage_ml_per_m2 || {}), ...custom.usage_ml_per_m2 },
       } : {}),
     };
-    if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Saving…'; }
+    if (saveButton) { saveButton.disabled = true; saveButton.textContent = this._waterText('Saving…'); }
     if (status) { status.textContent = this._waterText("Saving to Home Assistant…"); status.style.color = 'var(--bento-text-secondary)'; }
     const optionEntity = activeDevice && activeDevice.vacuum_entity;
     const patch = {custom_calibration: {[key]: custom}};
@@ -5566,13 +7247,13 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const result = await this._saveServerSettings(patch, {partial:true});
     const currentSaveButton = shadow.getElementById('vwm-custom-save');
     const currentStatus = shadow.getElementById('vwm-custom-status');
-    if (currentSaveButton) { currentSaveButton.disabled = false; currentSaveButton.textContent = 'Save'; }
+    if (currentSaveButton) { currentSaveButton.disabled = false; currentSaveButton.textContent = this._waterText('Save'); }
     if (!result.ok) {
-      if (currentStatus) { currentStatus.textContent = 'Could not save calibration. Please try again.'; currentStatus.style.color = '#ef4444'; }
+      if (currentStatus) { currentStatus.textContent = this._waterText('Could not save calibration. Please try again.'); currentStatus.style.color = '#ef4444'; }
       return false;
     }
     this._customCalib = custom;
-    if (currentStatus) { currentStatus.textContent = 'Saved in Home Assistant for this device.'; currentStatus.style.color = '#22c55e'; }
+    if (currentStatus) { currentStatus.textContent = this._waterText('Saved in Home Assistant for this device.'); currentStatus.style.color = '#22c55e'; }
     return true;
   }
 
@@ -5581,7 +7262,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const activeDevice = this._selectedDevice();
     const key = this._customCalibrationKey(activeDevice);
     if (!key) {
-      if (status) status.textContent = this._lang === 'pl' ? 'Wybierz dostępnego robota.' : 'Select an available robot.';
+      if (status) status.textContent = this._lang === 'pl' ? 'Wybierz dostępnego robota.' : this._lang === 'it' ? 'Scegli un robot disponibile.' : 'Select an available robot.';
       return false;
     }
     const all = { ...(((this._serverState.settings || {}).custom_calibration) || {}) };
@@ -5589,7 +7270,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const result = await this._saveServerSettings({ custom_calibration: {[key]:null} }, {partial:true});
     const currentStatus = this.shadowRoot.getElementById('vwm-custom-status') || status;
     if (!result.ok) {
-      if (currentStatus) { currentStatus.textContent = 'Could not clear calibration. Please try again.'; currentStatus.style.color = '#ef4444'; }
+      if (currentStatus) { currentStatus.textContent = this._waterText('Could not clear calibration. Please try again.'); currentStatus.style.color = '#ef4444'; }
       return false;
     }
     this._customCalib = null;
@@ -5598,7 +7279,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const refreshedBody = this.shadowRoot.getElementById('vwm-custom-calibration-body');
     const refreshedStatus = this.shadowRoot.getElementById('vwm-custom-status');
     if (refreshedBody) refreshedBody.style.display = 'block';
-    if (refreshedStatus) { refreshedStatus.textContent = 'Custom calibration cleared.'; refreshedStatus.style.color = '#22c55e'; }
+    if (refreshedStatus) { refreshedStatus.textContent = this._waterText('Custom calibration cleared.'); refreshedStatus.style.color = '#22c55e'; }
     return true;
   }
 
@@ -5611,15 +7292,15 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (!container) return;
     const div = document.createElement('div');
     div.style.cssText = 'display:flex;gap:4px;align-items:center';
-    div.innerHTML = '<input type="text" placeholder="tryb" style="flex:1;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-name" aria-label="Mopping mode name"><input type="number" placeholder="ml/m\u00B2" style="width:60px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-val" aria-label="Measured ml per square metre"><span onclick="this.parentElement.remove()" style="cursor:pointer;color:var(--bento-text-muted);font-size:14px">\u00D7</span>';
+    div.innerHTML = '<input type="text" placeholder="' + _esc(this._waterText('Mopping mode name')) + '" style="flex:1;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-name" aria-label="' + _esc(this._waterText('Mopping mode name')) + '"><input type="number" placeholder="ml/m\u00B2" style="width:60px;padding:4px 6px;border:1px solid var(--bento-border);border-radius:4px;background:var(--bento-bg);color:var(--bento-text);font-size:12px" class="vwm-mode-val" aria-label="' + _esc(this._waterText('Measured ml per square metre')) + '"><span onclick="this.parentElement.remove()" style="cursor:pointer;color:var(--bento-text-muted);font-size:14px">\u00D7</span>';
     container.appendChild(div);
   }
   // 5.16.0: the full model list is collapsed and searchable; it loads only when opened.
   _buildModelDatabaseDetails() {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const open = !!this._modelDbOpen;
-    return `<details id="vwm-model-db" class="vwm-model-db"${open ? ' open' : ''}><summary>${_vwmIcon('book-open-variant')} ${pl ? 'Lista modeli' : 'Model list'}</summary>
-      ${open ? `<label class="vwm-model-search">${pl ? 'Szukaj modelu' : 'Search models'} <input type="search" id="vwm-model-search" autocomplete="off" value="${_esc(this._modelSearch || '')}" placeholder="${pl ? 'np. Roborock S8' : 'e.g. Roborock S8'}"></label>${this._buildDatabaseTab()}` : ''}
+    return `<details id="vwm-model-db" class="vwm-model-db"${open ? ' open' : ''}><summary>${_vwmIcon('book-open-variant')} ${pl ? 'Lista modeli' : it ? 'Elenco dei modelli' : 'Model list'}</summary>
+      ${open ? `<label class="vwm-model-search">${pl ? 'Szukaj modelu' : it ? 'Cerca modelli' : 'Search models'} <input type="search" id="vwm-model-search" autocomplete="off" value="${_esc(this._modelSearch || '')}" placeholder="${pl ? 'np. Roborock S8' : it ? 'es. Roborock S8' : 'e.g. Roborock S8'}"></label>${this._buildDatabaseTab()}` : ''}
     </details>`;
   }
 
@@ -5631,7 +7312,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       row.hidden = !match; if (match) shown++;
     });
     const status = root.getElementById ? root.getElementById('vwm-model-count') : null;
-    if (status) status.textContent = this._lang === 'pl' ? `Pokazane modele: ${shown}` : `Models shown: ${shown}`;
+    if (status) status.textContent = this._lang === 'pl' ? `Pokazane modele: ${shown}` : this._lang === 'it' ? `Modelli mostrati: ${shown}` : `Models shown: ${shown}`;
   }
 
   _buildDatabaseTab() {
@@ -5735,7 +7416,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ${activeCard}
         <div class="section-block">
           <div class="section-title">${_vwmIcon('book-open-variant')} ${this._waterText("Robot configuration database")}</div>
-          ${VWM_CATALOG.complete ? '' : `<p class="vwm-hint" role="status">${VWM_CATALOG.failedAt && !VWM_CATALOG.loading ? (this._lang === 'pl' ? 'Nie uda\u0142o si\u0119 wczyta\u0107 listy modeli; spr\u00F3buj ponownie za chwil\u0119.' : 'The model list could not be loaded; try again in a minute.') : (this._lang === 'pl' ? 'Wczytywanie listy modeli\u2026' : 'Loading the model list\u2026')}</p>`}
+          ${VWM_CATALOG.complete ? '' : `<p class="vwm-hint" role="status">${VWM_CATALOG.failedAt && !VWM_CATALOG.loading ? (this._lang === 'pl' ? 'Nie uda\u0142o si\u0119 wczyta\u0107 listy modeli; spr\u00F3buj ponownie za chwil\u0119.' : this._lang === 'it' ? "Impossibile caricare l'elenco dei modelli; riprova tra un minuto." : 'The model list could not be loaded; try again in a minute.') : (this._lang === 'pl' ? 'Wczytywanie listy modeli\u2026' : this._lang === 'it' ? "Caricamento dell'elenco dei modelli\u2026" : 'Loading the model list\u2026')}</p>`}
           <p id="vwm-model-count" role="status" aria-live="polite" class="vwm-hint"></p>
           <div style="overflow-x:auto;margin-top:8px;border:1px solid var(--vwm-border,#e5e7eb);border-radius:10px">
             <table style="width:100%;border-collapse:collapse;font-size:12px">
@@ -5850,32 +7531,40 @@ class HAVacuumWaterMonitor extends HTMLElement {
   _notificationSettings() {
     const stored = this._serverState?.settings?.notifications || {};
     const events = { warning: true, critical: true, empty: true, unknown: false, ...(stored.events || {}) };
-    return { events, persistent: stored.persistent !== false, notify_services: Array.isArray(stored.notify_services) ? stored.notify_services : [] };
+    events.dirty_warning ??= events.warning;
+    events.dirty_full ??= events.empty;
+    const services = Array.isArray(stored.notify_services) ? stored.notify_services : [];
+    return { events, persistent: stored.persistent !== false, notify_services: services, phone_count: Number(stored.phone_count) || services.length };
   }
 
   _buildNotificationSettings(device) {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const config = this._notificationSettings();
     const allowed = this._featureAllowed('settings', 'execute', device);
     const off = allowed ? '' : ' disabled';
     const box = (id, checked, label) => `<label class="vwm-check"><input type="checkbox" ${id}${checked ? ' checked' : ''}${off}><span>${_esc(label)}</span></label>`;
     const events = [
-      ['warning', pl ? 'Niski poziom (próg ostrzeżenia)' : 'Low water (warning threshold)'],
-      ['critical', pl ? 'Bardzo niski poziom (próg krytyczny)' : 'Very low water (critical threshold)'],
-      ['empty', pl ? 'Zbiornik pusty' : 'Tank empty'],
-      ['unknown', pl ? 'Bilans wody nieznany' : 'Water balance unknown'],
+      ['warning', pl ? 'Niski poziom (próg ostrzeżenia)' : it ? 'Poca acqua (soglia di avviso)' : 'Low water (warning threshold)'],
+      ['critical', pl ? 'Bardzo niski poziom (próg krytyczny)' : it ? 'Pochissima acqua (soglia critica)' : 'Very low water (critical threshold)'],
+      ['empty', pl ? 'Zbiornik pusty' : it ? 'Serbatoio vuoto' : 'Tank empty'],
+      ['unknown', pl ? 'Bilans wody nieznany' : it ? "Bilancio dell'acqua sconosciuto" : 'Water balance unknown'],
+      // Only where a robot has a dirty-water tank to report on.
+      ...(Object.values(this._health || {}).some(report => report?.dirty_tank)
+        ? [['dirty_warning', this._setupText().dirty.eventWarning], ['dirty_full', this._setupText().dirty.eventFull]] : []),
     ].map(([key, label]) => box(`data-notify-event="${key}"`, config.events[key], label)).join('');
-    const services = Object.keys(this._hass?.services?.notify || {}).filter(name => name.startsWith('mobile_app_'));
-    for (const name of config.notify_services) if (!services.includes(name)) services.push(name);
-    const phones = services.length
+    // Phone names are for administrators only (5.18.0); others see how many are chosen.
+    const admin = this._hass?.user?.is_admin === true;
+    const services = admin ? Object.keys(this._hass?.services?.notify || {}).filter(name => name.startsWith('mobile_app_')) : [];
+    for (const name of admin ? config.notify_services : []) if (!services.includes(name)) services.push(name);
+    const phones = !admin ? `<p data-notify-phone-count>${_esc(pl ? `Telefony wybrane przez administratora: ${config.phone_count}` : it ? `Telefoni scelti da un amministratore: ${config.phone_count}` : `Phones chosen by an administrator: ${config.phone_count}`)}</p>` : services.length
       ? services.map(name => box(`data-notify-service="${_esc(name)}"`, config.notify_services.includes(name), name.replace(/^mobile_app_/, ''))).join('')
-      : `<p>${pl ? 'Brak telefonów z aplikacją Home Assistant (notify.mobile_app_…).' : 'No phones with the Home Assistant app (notify.mobile_app_…).'}</p>`;
+      : `<p>${pl ? 'Brak telefonów z aplikacją Home Assistant (notify.mobile_app_…).' : it ? "Nessun telefono con l'app Home Assistant (notify.mobile_app_…)." : 'No phones with the Home Assistant app (notify.mobile_app_…).'}</p>`;
     return `<div class="notification-form" data-notification-form>
-      <p>${pl ? 'Przypomnienie przychodzi raz na zbiornik, na poziomie ostrożnym. Po dolaniu wraca.' : 'Each reminder comes once per tank, on the cautious level. It comes back after a refill.'}</p>
-      <fieldset><legend>${pl ? 'Kiedy powiadamiać' : 'When to notify'}</legend>${events}</fieldset>
-      <fieldset><legend>${pl ? 'Gdzie' : 'Where'}</legend>${box('data-notify-persistent', config.persistent, pl ? 'Powiadomienie w Home Assistant' : 'Notification in Home Assistant')}${phones}</fieldset>
-      ${allowed ? `<div class="vwm-action-buttons"><button type="button" class="vwm-act" data-notify-save>${pl ? 'Zapisz powiadomienia' : 'Save notifications'}</button><button type="button" class="vwm-act" data-notify-test>${pl ? 'Wyślij test' : 'Send a test'}</button></div>`
-        : `<p>${pl ? 'Tylko osoba z uprawnieniem do ustawień może zmienić powiadomienia.' : 'Only someone allowed to change settings can change notifications.'}</p>`}
+      <p>${pl ? 'Przypomnienie przychodzi raz na zbiornik, na poziomie ostrożnym. Po dolaniu wraca.' : it ? 'Ogni promemoria arriva una volta per serbatoio, in base al livello prudente. Torna dopo un rabbocco.' : 'Each reminder comes once per tank, on the cautious level. It comes back after a refill.'}</p>
+      <fieldset><legend>${pl ? 'Kiedy powiadamiać' : it ? 'Quando avvisare' : 'When to notify'}</legend>${events}</fieldset>
+      <fieldset><legend>${pl ? 'Gdzie' : it ? 'Dove' : 'Where'}</legend>${box('data-notify-persistent', config.persistent, pl ? 'Powiadomienie w Home Assistant' : it ? 'Notifica in Home Assistant' : 'Notification in Home Assistant')}${phones}</fieldset>
+      ${allowed ? `<div class="vwm-action-buttons"><button type="button" class="vwm-act" data-notify-save>${pl ? 'Zapisz powiadomienia' : it ? 'Salva le notifiche' : 'Save notifications'}</button><button type="button" class="vwm-act" data-notify-test>${pl ? 'Wyślij test' : it ? 'Invia una prova' : 'Send a test'}</button></div>`
+        : `<p>${pl ? 'Tylko osoba z uprawnieniem do ustawień może zmienić powiadomienia.' : it ? 'Le notifiche possono essere modificate solo da chi è autorizzato a modificare le impostazioni.' : 'Only someone allowed to change settings can change notifications.'}</p>`}
       <p data-notify-status role="status" aria-live="polite">${_esc(this._notifyMessage?.text || '')}</p></div>`;
   }
 
@@ -5889,39 +7578,41 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (text) this._notifyMessageTimer = setTimeout(() => { this._notifyMessage = null; show(); }, 8000);
   }
 
-  _notifyTestMessage(delivered, selectedServices) {
-    const pl = this._lang === 'pl';
-    const label = key => key === 'persistent_notification' ? (pl ? 'powiadomienie w Home Assistant' : 'notification in Home Assistant')
+  _notifyTestMessage(delivered, selectedServices, phones = null) {
+    const pl = this._lang === 'pl', it = this._lang === 'it';
+    const label = key => key === 'persistent_notification' ? (pl ? 'powiadomienie w Home Assistant' : it ? 'notifica in Home Assistant' : 'notification in Home Assistant')
       : String(key).replace(/^notify\.(mobile_app_)?/, '');
     const sent = (delivered || []).map(label);
-    const missed = selectedServices.filter(name => !(delivered || []).includes(`notify.${name}`)).map(name => name.replace(/^mobile_app_/, ''));
-    if (!sent.length && !missed.length) return pl ? 'Nie wybrano żadnego miejsca powiadomień.' : 'No notification channel is selected.';
-    let text = sent.length ? (pl ? `Wysłano test: ${sent.join(', ')}.` : `Test sent: ${sent.join(', ')}.`) : (pl ? 'Test nie został wysłany.' : 'The test was not sent.');
-    if (missed.length) text += pl ? ` Nie dotarł do: ${missed.join(', ')}.` : ` Not delivered to: ${missed.join(', ')}.`;
+    // Someone who is not an administrator learns the number of phones, not their names.
+    if (phones !== null && phones > 0) sent.push(pl ? `telefony: ${phones}` : it ? `telefoni: ${phones}` : `phones: ${phones}`);
+    const missed = phones !== null ? [] : selectedServices.filter(name => !(delivered || []).includes(`notify.${name}`)).map(name => name.replace(/^mobile_app_/, ''));
+    if (!sent.length && !missed.length) return pl ? 'Nie wybrano żadnego miejsca powiadomień.' : it ? 'Nessun canale di notifica scelto.' : 'No notification channel is selected.';
+    let text = sent.length ? (pl ? `Wysłano test: ${sent.join(', ')}.` : it ? `Prova inviata: ${sent.join(', ')}.` : `Test sent: ${sent.join(', ')}.`) : (pl ? 'Test nie został wysłany.' : it ? 'La prova non è stata inviata.' : 'The test was not sent.');
+    if (missed.length) text += pl ? ` Nie dotarł do: ${missed.join(', ')}.` : it ? ` Non recapitata a: ${missed.join(', ')}.` : ` Not delivered to: ${missed.join(', ')}.`;
     return text;
   }
 
   async _saveNotificationSettings(root, test = false) {
-    const pl = this._lang === 'pl';
+    const pl = this._lang === 'pl', it = this._lang === 'it';
     const events = {};
     root.querySelectorAll('[data-notify-event]').forEach(input => { events[input.dataset.notifyEvent] = input.checked; });
     const notifications = { events, persistent: Boolean(root.querySelector('[data-notify-persistent]')?.checked),
-      notify_services: [...root.querySelectorAll('[data-notify-service]')].filter(input => input.checked).map(input => input.dataset.notifyService) };
+      ...(this._hass?.user?.is_admin === true ? { notify_services: [...root.querySelectorAll('[data-notify-service]')].filter(input => input.checked).map(input => input.dataset.notifyService) } : {}) };
     let saved = false;
     try {
       const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_notification_settings`, notifications });
       saved = true;
       if (this._serverState?.settings) this._serverState.settings.notifications = result?.notifications || notifications;
-      let message = pl ? 'Zapisano powiadomienia.' : 'Notifications saved.';
+      let message = pl ? 'Zapisano powiadomienia.' : it ? 'Notifiche salvate.' : 'Notifications saved.';
       if (test) {
         const sent = await this._hass.callWS({ type: `${VWM_DOMAIN}/send_test_notification` });
-        message = (pl ? 'Zapisano powiadomienia. ' : 'Notifications saved. ') + this._notifyTestMessage(sent?.delivered, notifications.notify_services);
+        message = (pl ? 'Zapisano powiadomienia. ' : it ? 'Notifiche salvate. ' : 'Notifications saved. ') + this._notifyTestMessage(sent?.delivered, notifications.notify_services || [], typeof sent?.phones_delivered === 'number' ? sent.phones_delivered : null);
       }
       this._setNotifyMessage(message);
     } catch (err) {
       console.error('[ha-vacuum-water-monitor] notification settings failed:', err);
-      this._setNotifyMessage(saved ? (pl ? 'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.' : 'Saved, but the test could not be sent. Try again.')
-        : (pl ? 'Nie udało się zapisać. Spróbuj ponownie.' : 'Could not save. Try again.'));
+      this._setNotifyMessage(saved ? (pl ? 'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.' : it ? 'Salvato, ma la prova non è partita. Riprova.' : 'Saved, but the test could not be sent. Try again.')
+        : (pl ? 'Nie udało się zapisać. Spróbuj ponownie.' : it ? 'Impossibile salvare. Riprova.' : 'Could not save. Try again.'));
     }
   }
 
@@ -5963,7 +7654,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
           <div style="font-size:12px;color:var(--bento-text-secondary)">${this._waterText("Device management, tank reset methods and automations.")}</div>
         </div>
 
-        ${canEdit ? '' : `<p class="vwm-readonly-note" role="note">${_vwmIcon('lock-outline')} ${this._lang === 'pl' ? 'Tylko administrator może zmieniać te ustawienia. Możesz je przeglądać.' : 'Only an administrator can change these settings. You can view them.'}</p>`}
+        ${canEdit ? '' : `<p class="vwm-readonly-note" role="note">${_vwmIcon('lock-outline')} ${this._lang === 'pl' ? 'Tylko administrator może zmieniać te ustawienia. Możesz je przeglądać.' : this._lang === 'it' ? 'Solo un amministratore può modificare queste impostazioni. Puoi vederle.' : 'Only an administrator can change these settings. You can view them.'}</p>`}
         <nav class="settings-toc" aria-label="${this._waterText('Settings sections')}">${[['robots','Robots'],['refill','Refilling'],['thresholds','Thresholds and reminders'],['notifications','Notifications'],['signals','Signals'],['calibration','Calibration and measurements'],['model','Model and capacity']].map(([id,label]) => `<a href="#vwm-settings-${id}" data-settings-anchor="${id}">${this._waterText(label)}</a>`).join('')}</nav>
         <section id="vwm-settings-robots" tabindex="-1"><details class="vwm-settings-group" data-settings-group="robots"${this._settingsGroupOpen('robots', devices) ? ' open' : ''}><summary><h3>${this._waterText('Robots')}</h3></summary>
         <!-- Device management -->
@@ -6007,7 +7698,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
           <p data-learning-status>${this._waterText('Learning status')}: ${this._waterText('Learned tanks')} <b>${Math.max(0, Number(data.calibrationSamples) || 0)}</b> · ${this._waterText('Correction factor')} <b>×${this._formatUi().number(Number(data.calibrationFactor || 1), {maximumFractionDigits:2})}</b></p>${this._userRateCorrectionText(data) ? `<p data-user-rate-correction>${_esc(this._userRateCorrectionText(data))}</p>` : ''}
           ${this._buildCalibrationInfo(device, data)}${this._buildCustomMeasurements(device, data)}${this._buildPrivateMeasurements(device)}${this._buildCalibrationSharingSection(device, data)}
         </details></section>` : ''}
-        <section id="vwm-settings-model" tabindex="-1"><details class="vwm-settings-group" data-settings-group="model"${this._settingsGroupOpen('model', devices) ? ' open' : ''}><summary><h3>${this._waterText('Model and capacity')}</h3></summary><button type="button" onclick="this.getRootNode().host._reprofileDevice()">${this._waterText("Refresh detected profile")}</button><div id="vwm-reprofile-status" role="status" aria-live="polite">${this._reprofileStatus && this._reprofileStatus.owner === device?.vacuum_entity ? _esc(this._reprofileStatus.text) : ''}</div><p>${this._waterText("Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.")}</p>${this._buildSetupPanel(device, this._healthFor(device))}${this._buildModelDatabaseDetails()}</details></section>
+        <section id="vwm-settings-model" tabindex="-1"><details class="vwm-settings-group" data-settings-group="model"${this._settingsGroupOpen('model', devices) ? ' open' : ''}><summary><h3>${this._waterText('Model and capacity')}</h3></summary><button type="button" onclick="this.getRootNode().host._reprofileDevice()">${this._waterText("Refresh detected profile")}</button><div id="vwm-reprofile-status" role="status" aria-live="polite">${this._reprofileStatus && this._reprofileStatus.owner === device?.vacuum_entity ? _esc(this._reprofileStatus.text) : ''}</div><p>${this._waterText("Refresh updates robot recognition from Home Assistant. Your tank sizes, calibration, signal assignments and history are kept.")}</p>${this._buildSetupPanel(device, this._healthFor(device))}${this._buildDirtyTankSettings(device)}${this._buildModelDatabaseDetails()}</details></section>
         ${this._buildFeatureAccessEditor()}
         <p>${this._waterText('Card appearance and sensor overrides remain in the dashboard YAML editor.')}</p>
       </div>`;
@@ -6015,18 +7706,18 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _buildFeatureAccessEditor() {
     if (this._hass?.user?.is_admin !== true || !this._featureAccess?.policy) return '';
-    const pl = this._lang === 'pl', policy = this._featureAccess.policy;
+    const pl = this._lang === 'pl', it = this._lang === 'it', policy = this._featureAccess.policy;
     const labels = pl ? {water:'Woda',settings:'Ustawienia',measurements:'Pomiary',visible:'Widoczność',read:'Odczyt',execute:'Akcje',inherit:'Domyślne',household:'Domownicy',admin:'Administrator',selected_users:'Wybrani użytkownicy'}
-      : {water:'Water',settings:'Settings',measurements:'Measurements',visible:'Visibility',read:'Read',execute:'Actions',inherit:'Default',household:'Household',admin:'Administrator',selected_users:'Selected users'};
+      : it ? {water:'Acqua',settings:'Impostazioni',measurements:'Misure',visible:'Visibilità',read:'Lettura',execute:'Azioni',inherit:'Predefinito',household:'Persone di casa',admin:'Amministratore',selected_users:'Utenti scelti'} : {water:'Water',settings:'Settings',measurements:'Measurements',visible:'Visibility',read:'Read',execute:'Actions',inherit:'Default',household:'Household',admin:'Administrator',selected_users:'Selected users'};
     const rows = ['water','settings','measurements'].flatMap(feature => ['visible','read','execute'].map(operation => {
       const rule = policy.features?.[feature]?.[operation] || {mode:'inherit'};
       return `<fieldset data-access-row data-feature="${feature}" data-operation="${operation}"><legend>${_esc(labels[feature])} · ${_esc(labels[operation])}</legend>
         <select data-access-mode aria-label="${_esc(labels[feature]+' '+labels[operation])}">${['inherit','household','admin','selected_users'].map(mode => `<option value="${mode}" ${rule.mode === mode ? 'selected' : ''}>${_esc(labels[mode])}</option>`).join('')}</select>
-        <label>${pl ? 'Identyfikatory użytkowników, po przecinku' : 'User IDs, comma separated'} <input data-access-users value="${_esc((rule.user_ids || []).join(', '))}"></label>
-        <label><input type="checkbox" data-access-limit ${Object.prototype.hasOwnProperty.call(rule, 'entity_ids') ? 'checked' : ''}> ${pl ? 'Ogranicz do wskazanych robotów (pusta lista: żaden)' : 'Limit to listed robots (empty list: none)'}</label>
-        <label>${pl ? 'Roboty: entity_id, po przecinku' : 'Robot entity IDs, comma separated'} <input data-access-entities value="${_esc((rule.entity_ids || []).join(', '))}"></label></fieldset>`;
+        <label>${pl ? 'Identyfikatory użytkowników, po przecinku' : it ? 'ID degli utenti, separati da virgole' : 'User IDs, comma separated'} <input data-access-users value="${_esc((rule.user_ids || []).join(', '))}"></label>
+        <label><input type="checkbox" data-access-limit ${Object.prototype.hasOwnProperty.call(rule, 'entity_ids') ? 'checked' : ''}> ${pl ? 'Ogranicz do wskazanych robotów (pusta lista: żaden)' : it ? 'Limita ai robot elencati (elenco vuoto: nessuno)' : 'Limit to listed robots (empty list: none)'}</label>
+        <label>${pl ? 'Roboty: entity_id, po przecinku' : it ? 'ID delle entità dei robot, separati da virgole' : 'Robot entity IDs, comma separated'} <input data-access-entities value="${_esc((rule.entity_ids || []).join(', '))}"></label></fieldset>`;
     })).join('');
-    return `<section id="vwm-settings-access"><details class="vwm-settings-group" data-settings-group="access"${this._settingsGroupOpen('access') ? ' open' : ''}><summary><h3>${pl ? 'Dostęp użytkowników' : 'User access'}</h3></summary><p>${pl ? 'Uprawnienia VWM kontrolują funkcje i dane udostępniane przez VWM. Stany natywnych encji pozostają dostępne zgodnie z uprawnieniami Home Assistanta; brak prawa do odkurzacza nie odbiera automatycznie prawa do jego sensora. Wywołania bez użytkownika działają tylko bez jawnych reguł.' : 'VWM permissions control features and data provided by VWM. Native entity states remain available according to Home Assistant permissions; denying the vacuum does not automatically deny its sensor. Calls without a user work only without explicit rules.'}</p><p>${pl ? 'Po zmianie tożsamości robota lub ponownym użyciu jego entity_id usuń ten identyfikator z danej reguły i zapisz, a następnie dodaj go ponownie i zapisz. Samo ponowne zapisanie starej reguły nie przyznaje dostępu nowemu robotowi.' : 'After a robot identity changes or an entity ID is reused, remove that ID from the affected rule and save, then add it again and save. Saving the old rule alone does not grant access to the new robot.'}</p>${rows}<button type="button" id="vwm-access-save">${pl ? 'Zapisz dostęp' : 'Save access'}</button><p id="vwm-access-status" role="status"></p></details></section>`;
+    return `<section id="vwm-settings-access"><details class="vwm-settings-group" data-settings-group="access"${this._settingsGroupOpen('access') ? ' open' : ''}><summary><h3>${pl ? 'Dostęp użytkowników' : it ? 'Accesso degli utenti' : 'User access'}</h3></summary><p>${pl ? 'Uprawnienia VWM kontrolują funkcje i dane udostępniane przez VWM. Stany natywnych encji pozostają dostępne zgodnie z uprawnieniami Home Assistanta; brak prawa do odkurzacza nie odbiera automatycznie prawa do jego sensora. Wywołania bez użytkownika działają tylko bez jawnych reguł.' : it ? "I permessi di VWM controllano le funzioni e i dati forniti da VWM. Gli stati delle altre entità restano disponibili secondo i permessi di Home Assistant; negare il robot non nega automaticamente il suo sensore. Le chiamate senza utente funzionano solo senza regole esplicite." : 'VWM permissions control features and data provided by VWM. Native entity states remain available according to Home Assistant permissions; denying the vacuum does not automatically deny its sensor. Calls without a user work only without explicit rules.'}</p><p>${pl ? 'Po zmianie tożsamości robota lub ponownym użyciu jego entity_id usuń ten identyfikator z danej reguły i zapisz, a następnie dodaj go ponownie i zapisz. Samo ponowne zapisanie starej reguły nie przyznaje dostępu nowemu robotowi.' : it ? "Se cambia l'identità di un robot o un ID entità viene riutilizzato, togli quell'ID dalla regola interessata e salva, poi aggiungilo di nuovo e salva. Salvare solo la vecchia regola non dà accesso al nuovo robot." : 'After a robot identity changes or an entity ID is reused, remove that ID from the affected rule and save, then add it again and save. Saving the old rule alone does not grant access to the new robot.'}</p>${rows}<button type="button" id="vwm-access-save">${pl ? 'Zapisz dostęp' : it ? "Salva l'accesso" : 'Save access'}</button><p id="vwm-access-status" role="status"></p></details></section>`;
   }
 
   _refillChoices(device) {
@@ -6041,11 +7732,11 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _refillEvidence(record) {
-    if (!record || typeof record.full_confirmed !== 'boolean') return this._lang === 'pl' ? 'Starszy wpis — brak informacji o potwierdzeniu' : 'Older entry — confirmation unavailable';
-    const status = record.full_confirmed ? (this._lang === 'pl' ? 'Pełne potwierdzone' : 'Full confirmed') : (this._lang === 'pl' ? 'Pełne niepotwierdzone' : 'Full unconfirmed');
+    if (!record || typeof record.full_confirmed !== 'boolean') return this._lang === 'pl' ? 'Starszy wpis — brak informacji o potwierdzeniu' : this._lang === 'it' ? 'Voce più vecchia: conferma non disponibile' : 'Older entry — confirmation unavailable';
+    const status = record.full_confirmed ? (this._lang === 'pl' ? 'Pełne potwierdzone' : this._lang === 'it' ? 'Pieno confermato' : 'Full confirmed') : (this._lang === 'pl' ? 'Pełne niepotwierdzone' : this._lang === 'it' ? 'Pieno non confermato' : 'Full unconfirmed');
     const names = this._lang === 'pl'
       ? {lid:'otwarcie pokrywy', clean_tank_removed:'wyjęcie czystego zbiornika', lid_and_clean_tank_removed:'pokrywa i czysty zbiornik', refill_after_empty:'dolanie po alarmie pustego zbiornika', declared_full_refill_practice:'zadeklarowane pełne dolanie', card:'potwierdzenie na karcie', button:'potwierdzenie przyciskiem', service:'potwierdzenie przez usługę'}
-      : {lid:'lid opened', clean_tank_removed:'clean tank removed', lid_and_clean_tank_removed:'lid and clean tank', refill_after_empty:'refill after empty alarm', declared_full_refill_practice:'declared full refill practice', card:'confirmed on card', button:'confirmed by button', service:'confirmed by service'};
+      : this._lang === 'it' ? {lid:'coperchio aperto', clean_tank_removed:"serbatoio dell'acqua pulita tolto", lid_and_clean_tank_removed:"coperchio e serbatoio dell'acqua pulita", refill_after_empty:"rabbocco dopo l'allarme di vuoto", declared_full_refill_practice:'abitudine dichiarata di riempire del tutto', card:'confermato sulla scheda', button:'confermato con il pulsante', service:"confermato con l'azione"} : {lid:'lid opened', clean_tank_removed:'clean tank removed', lid_and_clean_tank_removed:'lid and clean tank', refill_after_empty:'refill after empty alarm', declared_full_refill_practice:'declared full refill practice', card:'confirmed on card', button:'confirmed by button', service:'confirmed by service'};
     const label = value => names[value] || value;
     const evidence = Array.isArray(record.evidence) ? record.evidence.map(label).join(', ') : '';
     return [status, record.full_reason && label(record.full_reason), evidence].filter(Boolean).join(' · ');
@@ -6079,7 +7770,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const legacyIds = [legacy.buttonAutoId, legacy.sensorAutoId].filter(id => typeof id === 'string' && id);
     const legacyNotice = legacyIds.length ? `
       <div style="${cardSt};border-color:rgba(245,158,11,0.4)">
-        <div style="${descSt};margin-bottom:8px">An earlier version created ${legacyIds.map(id => `<code>automation.${_esc(id)}</code>`).join(' and ')}. The options above now reset the tank directly. That automation also sets <code>input_number.${_esc(vacuum.replace('vacuum.', ''))}_water_used_ml</code> to 0 if such a helper exists: keep it if that helper is your own counter.</div>
+        <div style="${descSt};margin-bottom:8px">${this._waterText('An earlier version created these automations:')} ${legacyIds.map(id => `<code>automation.${_esc(id)}</code>`).join(', ')}. ${this._waterText('The options above now reset the tank directly. If a helper with this name exists, the automation also sets it to 0; keep the automation if that helper is your own counter:')} <code>input_number.${_esc(vacuum.replace('vacuum.', ''))}_water_used_ml</code></div>
         <button id="vwm-refill-legacy-remove" style="${btnSt};background:rgba(239,68,68,0.08);color:#ef4444;border:1px solid rgba(239,68,68,0.2)">Remove old automation</button>
       </div>` : '';
     const refills = (data.refillHistory || []).slice(0, 5);
@@ -6184,7 +7875,7 @@ target:
       if (currentStatus) { currentStatus.textContent = result?.bindings_refreshed === false ? this._bindingRefreshMessage() : this._waterText("Saved. Refill options apply right away."); currentStatus.style.color = '#22c55e'; }
       return true;
     } catch (err) {
-      if (status) { status.textContent = saved ? (this._lang === 'pl' ? 'Opcje zapisano, ale usunięcie starych powiązań nie powiodło się. Spróbuj ponownie.' : 'Options saved, but old bindings could not be removed. Please retry.') : `Could not save: ${(err && err.message) || err}`; status.style.color = '#ef4444'; }
+      if (status) { status.textContent = saved ? (this._lang === 'pl' ? 'Opcje zapisano, ale usunięcie starych powiązań nie powiodło się. Spróbuj ponownie.' : this._lang === 'it' ? 'Opzioni salvate, ma non è stato possibile rimuovere i vecchi collegamenti. Riprova.' : 'Options saved, but old bindings could not be removed. Please retry.') : this._waterText('Could not save. Try again.'); status.style.color = '#ef4444'; }
       return false;
     }
   }
@@ -6205,7 +7896,7 @@ target:
     }
     this._refillConfig[shortId] = legacy;
     const cleared = await this._saveRefillConfig(shortId, {buttonAutoId:null, sensorAutoId:null});
-    if (!cleared.ok) this._toast(this._lang === 'pl' ? 'Nie zapisano zmian starych automatyzacji.' : 'Could not save old automation changes.', true);
+    if (!cleared.ok) this._toast(this._lang === 'pl' ? 'Nie zapisano zmian starych automatyzacji.' : this._lang === 'it' ? 'Impossibile salvare le modifiche alle vecchie automazioni.' : 'Could not save old automation changes.', true);
     this._render();
   }
 
@@ -6315,7 +8006,7 @@ target:
       if (current && !listed) {
         const gone = this._hass?.states && !this._hass.states[current];
         options.push(`<option value="${_esc(current)}" selected>${_esc(current)} (${gone
-          ? (this._lang === 'pl' ? 'encja nie istnieje — wybierz ponownie' : 'entity does not exist — choose again')
+          ? (this._lang === 'pl' ? 'encja nie istnieje — wybierz ponownie' : this._lang === 'it' ? "l'entità non esiste: sceglila di nuovo" : 'entity does not exist — choose again')
           : this._waterText("currently bound")})</option>`);
       }
       for (const entry of siblings) {
@@ -6349,8 +8040,8 @@ target:
         ${noSiblings}
         ${rows}
         <div style="${rowSt}">
-          <label for="vwm-former-volume-sensor" style="${labelSt}">${this._lang === 'pl' ? 'Dawny czujnik objętości dla wyuczonego modelu' : 'Former volume sensor for the learned model'}</label>
-          <p>${this._lang === 'pl' ? 'Podaj identyfikator wcześniej używanego czujnika, aby korzystać z jego modelu po odłączeniu i kolejnym potwierdzonym pełnym dolaniu.' : 'Enter the previously used sensor entity to use its learned model after disconnecting it and confirming a new full refill.'}</p>
+          <label for="vwm-former-volume-sensor" style="${labelSt}">${this._lang === 'pl' ? 'Dawny czujnik objętości dla wyuczonego modelu' : this._lang === 'it' ? 'Sensore di volume usato in passato per il modello appreso' : 'Former volume sensor for the learned model'}</label>
+          <p>${this._lang === 'pl' ? 'Podaj identyfikator wcześniej używanego czujnika, aby korzystać z jego modelu po odłączeniu i kolejnym potwierdzonym pełnym dolaniu.' : this._lang === 'it' ? "Inserisci l'entità del sensore usato in passato per usare il suo modello appreso dopo averlo scollegato e aver confermato un nuovo riempimento completo." : 'Enter the previously used sensor entity to use its learned model after disconnecting it and confirming a new full refill.'}</p>
           <input id="vwm-former-volume-sensor" type="text" placeholder="sensor.example" value="${_esc((this._serverState?.settings?.configured_devices || []).find(item => item.vacuum_entity === vacId)?.physical_learning_source_sensor ?? device?.physical_learning_source_sensor ?? '')}" style="${selectSt}">
           <button type="button" id="vwm-former-volume-save">${this._waterText('Save')}</button><span id="vwm-former-volume-status" role="status" aria-live="polite"></span>
         </div>
@@ -6365,15 +8056,15 @@ target:
 
   _buildDeviceTabs(devices) {
     if (devices.length <= 1) return '';
-    return `<div class="device-tabs${devices.length > 4 ? ' many' : ''}" role="group" aria-label="${this._lang === 'pl' ? 'Roboty' : 'Robots'}">
-      ${devices.map((d, i) => `<button class="dtab ${i === this._activeDeviceIdx ? 'dtab-active' : ''}" data-didx="${i}" title="${_esc(this._sanitize(d.name || 'Device ' + (i+1)))}">${_vwmEmojiIcon(this._deviceIcon(d.icon))} ${_esc(this._sanitize(d.name || 'Device ' + (i+1)))}</button>`).join('')}
+    return `<div class="device-tabs${devices.length > 4 ? ' many' : ''}" role="group" aria-label="${this._lang === 'pl' ? 'Roboty' : this._lang === 'it' ? 'Robot' : 'Robots'}">
+      ${devices.map((d, i) => `<button class="dtab ${i === this._activeDeviceIdx ? 'dtab-active' : ''}" data-didx="${i}" title="${_esc(this._sanitize(d.name || this._waterText('Device') + ' ' + (i+1)))}">${_vwmEmojiIcon(this._deviceIcon(d.icon))} ${_esc(this._sanitize(d.name || this._waterText('Device') + ' ' + (i+1)))}</button>`).join('')}
     </div>`;
   }
 
   // ── MAIN RENDER ───────────────────────────────────────────────────────────
 
   _bindingRefreshMessage() {
-    return this._lang === 'pl' ? 'Zapisano, ale nie udało się odświeżyć powiązań. Spróbuj odświeżyć ponownie.' : 'Saved, but bindings could not be refreshed. Retry the refresh.';
+    return this._lang === 'pl' ? 'Zapisano, ale nie udało się odświeżyć powiązań. Spróbuj odświeżyć ponownie.' : this._lang === 'it' ? "Salvato, ma non è stato possibile aggiornare i collegamenti. Ripeti l'aggiornamento." : 'Saved, but bindings could not be refreshed. Retry the refresh.';
   }
 
   async _retryBindingRefresh() {
@@ -6423,12 +8114,12 @@ target:
     const badgeTone = status.color === '#ef4444' ? 'crit' : status.color === '#f59e0b' ? 'warn' : status.color === '#22c55e' ? 'ok' : 'unknown';
     const deviceHeader = devices.length > 0 ? `
       <div class="device-header">
-        <div><div class="device-name">${_vwmEmojiIcon(this._deviceIcon(device.icon))} ${_esc(this._sanitize(device.name || 'Vacuum'))}</div>${data.profileKey && data.profileKey !== 'generic' && CALIBRATION_DATA[data.profileKey]?.label ? `<div>Model: ${_esc(CALIBRATION_DATA[data.profileKey].label)}</div>` : ''}</div>
+        <div><div class="device-name">${_vwmEmojiIcon(this._deviceIcon(device.icon))} ${_esc(this._sanitize(device.name || this._waterText('Vacuum')))}</div>${data.profileKey && data.profileKey !== 'generic' && CALIBRATION_DATA[data.profileKey]?.label ? `<div>${this._waterText('Model')}: ${_esc(CALIBRATION_DATA[data.profileKey].label)}</div>` : ''}</div>
         ${data.vacState !== undefined ? `<div class="status-badge" style="background:${status.color}20;color:var(--vwm-badge-${badgeTone},${status.color});border:1px solid ${status.color}40">${status.icon ? _vwmIcon(status.icon) : ''} ${status.label}</div>` : ''}
       </div>` : '';
 
     let tabContent = '';
-    if (cfg.compact && !this._compactExpanded) tabContent = devices.length ? this._buildWaterTab(device, data) : `<div class="empty-state">${this._t.noDevices}<br>${this._t.addVacuum}<button type="button" id="vwm-expand" data-r6-open>${this._lang==='pl'?'Otwórz pełną kartę':'Open full card'}</button></div>`;
+    if (cfg.compact && !this._compactExpanded) tabContent = devices.length ? this._buildWaterTab(device, data) : `<div class="empty-state">${this._t.noDevices}<br>${this._t.addVacuum}<button type="button" id="vwm-expand" data-r6-open>${this._lang==='pl'?'Otwórz pełną kartę':this._lang==='it' ? 'Apri la scheda completa' : 'Open full card'}</button></div>`;
     else if (this._activeTab === 'water') tabContent = devices.length
       ? this._buildWaterTab(device, data)
       : `<div class="empty-state">${this._t.noDevices}<br>${this._t.addVacuum}</div>`;
@@ -6441,18 +8132,18 @@ target:
     const blockedConfiguredRobot = configured.some(d => this._isAmbiguousConfiguredVacuum(d));
     const restrictedCandidates = this._featureAccess && this._getDeviceCandidates().some(candidate =>
       !this._featureAllowed('water', 'visible', candidate) || !this._featureAllowed('water', 'read', candidate));
-    if (!devices.length && restrictedCandidates) tabContent = `<div class="empty-state" role="status">${this._lang === 'pl' ? 'Brak dostępnych robotów.' : 'No available robots.'}</div>`;
-    if (!devices.length && blockedConfiguredRobot) tabContent = `<div class="empty-state">${this._lang === 'pl' ? 'Wybór robota wymaga aktualizacji.' : 'The robot selection needs updating.'}</div>`;
+    if (!devices.length && restrictedCandidates) tabContent = `<div class="empty-state" role="status">${this._lang === 'pl' ? 'Brak dostępnych robotów.' : this._lang === 'it' ? 'Nessun robot disponibile.' : 'No available robots.'}</div>`;
+    if (!devices.length && blockedConfiguredRobot) tabContent = `<div class="empty-state">${this._lang === 'pl' ? 'Wybór robota wymaga aktualizacji.' : this._lang === 'it' ? 'La scelta dei robot va aggiornata.' : 'The robot selection needs updating.'}</div>`;
 
     if (!this.preview && !this._serverReady && !this._accessDenied) tabContent = this._serverLoadError
-      ? `<div role="alert">${this._lang==='pl'?'Nie udało się wczytać danych.':'Could not load data.'} <button type="button" data-server-retry>${this._lang==='pl'?'Spróbuj ponownie':'Retry'}</button></div>`
+      ? `<div role="alert">${this._lang==='pl'?'Nie udało się wczytać danych.':this._lang==='it' ? 'Impossibile caricare i dati.' : 'Could not load data.'} <button type="button" data-server-retry>${this._lang==='pl'?'Spróbuj ponownie':this._lang==='it' ? 'Riprova' : 'Retry'}</button></div>`
       : cfg.compact && !this._compactExpanded
-        ? `<div class="vwm-compact vwm-skeleton ${this._variant()==='tile'?'vwm-tile':''}" role="status" aria-label="${this._lang==='pl'?'Ładowanie danych':'Loading data'}"><span class="vwm-icon" aria-hidden="true"></span><span class="vwm-skeleton-lines" aria-hidden="true"><i></i><i></i></span></div>`
-        : `<div role="status">${this._lang==='pl'?'Ładowanie danych…':'Loading data…'}</div>`;
+        ? `<div class="vwm-compact vwm-skeleton ${this._variant()==='tile'?'vwm-tile':''}" role="status" aria-label="${this._lang==='pl'?'Ładowanie danych':this._lang==='it' ? 'Caricamento dei dati' : 'Loading data'}"><span class="vwm-icon" aria-hidden="true"></span><span class="vwm-skeleton-lines" aria-hidden="true"><i></i><i></i></span></div>`
+        : `<div role="status">${this._lang==='pl'?'Ładowanie danych…':this._lang==='it' ? 'Caricamento dei dati…' : 'Loading data…'}</div>`;
     const cardOnly = !this.preview && !!this._backendMissing;
     if (cardOnly) tabContent = this._cardOnlyHtml(!(cfg.compact && !this._compactExpanded));
-    if (this._viewVacuum && this._serverReady) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Wybrany robot nie jest dostępny.':'The selected robot is unavailable.'}</div>`;
-    if (this._accessDenied) tabContent = `<div role="alert">${this._lang === 'pl' ? 'Brak dostępu. Skontaktuj się z administratorem.' : 'Access denied. Contact an administrator.'}</div>`;
+    if (this._viewVacuum && this._serverReady) tabContent = `<div class="empty-state" role="status">${this._lang==='pl'?'Wybrany robot nie jest dostępny.':this._lang==='it' ? 'Il robot scelto non è disponibile.' : 'The selected robot is unavailable.'}</div>`;
+    if (this._accessDenied) tabContent = `<div role="alert">${this._lang === 'pl' ? 'Brak dostępu. Skontaktuj się z administratorem.' : this._lang === 'it' ? 'Accesso negato. Rivolgiti a un amministratore.' : 'Access denied. Contact an administrator.'}</div>`;
     const deviceTabsHtml = this._buildDeviceTabs(devices);
 
     const _newHtml = `
@@ -6873,6 +8564,14 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-action-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .card .refill-confirm { border:1px solid var(--primary-color,#1d4ed8); border-radius:12px; padding:12px; margin:0 0 12px; overflow-wrap:break-word; }
 .card .refill-confirm p { margin:6px 0 10px; }
+.card .vwm-dirty { overflow-wrap:break-word; }
+.card .vwm-dirty.alert { border:1px solid var(--error-color,#b91c1c); }
+.card .vwm-dirty.warn { border:1px solid var(--warning-color,#b45309); }
+.card .vwm-dirty-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; }
+.card .vwm-dirty-value { font-weight:600; }
+.card .vwm-dirty p { margin:6px 0 0; }
+.card .vwm-dirty .vwm-dirty-note { font-size:13px; line-height:1.4; color:var(--bento-text-secondary,#475569); }
+.card .vwm-dirty .vwm-actions { margin-top:10px; }
 .card .vwm-capacity-field { display:flex; align-items:center; gap:8px; flex:0 1 auto; }
 .card .vwm-capacity-field input { min-height:44px; width:8rem; padding:6px 8px; font:inherit; }
 .notification-form fieldset { border:1px solid var(--bento-border,#cbd5e1); border-radius:10px; margin:10px 0; padding:8px 12px; }
@@ -6917,14 +8616,14 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 @media (prefers-reduced-motion:reduce){.card *{animation-duration:.001ms !important;transition-duration:.001ms !important}}
 </style>
       <ha-card><div class="card">
-        <div class="card-title">${_esc(this._config.title)}${cfg.compact && this._compactExpanded ? `<button type="button" id="vwm-collapse">${this._lang === 'pl' ? 'Zwiń kartę' : 'Collapse card'}</button>` : ''}</div>
-        ${this._bindingRefreshState ? `<div data-vwm-refresh-status role="status">${this._bindingRefreshState === 'failed' ? this._bindingRefreshMessage() : (this._lang === 'pl' ? 'Powiązania odświeżono.' : 'Bindings refreshed.')} ${this._bindingRefreshState === 'failed' ? `<button type="button" data-vwm-refresh-retry>${this._lang === 'pl' ? 'Odśwież ponownie' : 'Retry refresh'}</button>` : ''}</div>` : ''}
+        <div class="card-title">${_esc(this._config.title)}${cfg.compact && this._compactExpanded ? `<button type="button" id="vwm-collapse">${this._lang === 'pl' ? 'Zwiń kartę' : this._lang === 'it' ? 'Riduci la scheda' : 'Collapse card'}</button>` : ''}</div>
+        ${this._bindingRefreshState ? `<div data-vwm-refresh-status role="status">${this._bindingRefreshState === 'failed' ? this._bindingRefreshMessage() : (this._lang === 'pl' ? 'Powiązania odświeżono.' : this._lang === 'it' ? 'Collegamenti aggiornati.' : 'Bindings refreshed.')} ${this._bindingRefreshState === 'failed' ? `<button type="button" data-vwm-refresh-retry>${this._lang === 'pl' ? 'Odśwież ponownie' : this._lang === 'it' ? "Ripeti l'aggiornamento" : 'Retry refresh'}</button>` : ''}</div>` : ''}
         ${this._integrationInfoVisible(cfg) ? this._integrationInfoHtml() : ''}
         ${cardOnly || (cfg.compact && !this._compactExpanded && !blockedConfiguredRobot && !(this._serverState?.registry_identity_conflicts || []).length) ? '' : this._duplicateNoticeHtml()}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceTabsHtml}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : deviceHeader}
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : tabNav}
-        <div id="vwm-tab-panel" ${cfg.compact && !this._compactExpanded ? 'role="region" aria-label="'+(this._lang==='pl'?'Woda':'Water')+'"' : 'role="tabpanel" aria-labelledby="vwm-tab-'+this._activeTab+'"'}>${tabContent}</div>
+        <div id="vwm-tab-panel" ${cfg.compact && !this._compactExpanded ? 'role="region" aria-label="'+(this._lang==='pl'?'Woda':this._lang==='it' ? 'Acqua' : 'Water')+'"' : 'role="tabpanel" aria-labelledby="vwm-tab-'+this._activeTab+'"'}>${tabContent}</div>
         ${cfg.show_help !== false && !cardOnly && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
         ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
 
@@ -6971,8 +8670,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       <ha-card><div class="err-container" role="alert">
         <div class="err-card">
           <div class="err-icon">${_vwmIcon('alert-outline')}</div>
-          <div><strong>${this._lang==='pl'?'Nie udało się wyświetlić karty.':'Could not display the card.'}</strong></div>
-          <details><summary>${this._lang==='pl'?'Szczegóły':'Details'}</summary><code>${_esc(this._sanitize(err.message || 'Unknown error'))}</code></details>
+          <div><strong>${this._lang==='pl'?'Nie udało się wyświetlić karty.':this._lang==='it' ? 'Impossibile mostrare la scheda.' : 'Could not display the card.'}</strong></div>
+          <details><summary>${this._lang==='pl'?'Szczegóły':this._lang==='it' ? 'Dettagli' : 'Details'}</summary><code>${_esc(this._sanitize(err.message || 'Unknown error'))}</code></details>
         </div>
         <div class="tip-banner">
           ${this._tipHtml()}
@@ -7038,11 +8737,11 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       const status = sr.querySelector('#vwm-copy-status');
       try {
         await navigator.clipboard.writeText(report.textContent);
-        status.textContent = this._lang === 'pl' ? 'Skopiowano' : 'Copied';
+        status.textContent = this._lang === 'pl' ? 'Skopiowano' : this._lang === 'it' ? 'Copiato' : 'Copied';
       } catch (_) {
         const range = document.createRange(); range.selectNodeContents(report);
         const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-        status.textContent = this._lang === 'pl' ? 'Zaznaczono tekst do ręcznego skopiowania' : 'Text selected for manual copying';
+        status.textContent = this._lang === 'pl' ? 'Zaznaczono tekst do ręcznego skopiowania' : this._lang === 'it' ? 'Testo selezionato da copiare a mano' : 'Text selected for manual copying';
       }
     });
 
@@ -7062,13 +8761,13 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       try {
         await this._hass.callWS({type:`${VWM_DOMAIN}/set_feature_access`, policy:{schema:1,features}});
         await this._refreshFeatureAccess();
-        if (status) status.textContent = this._lang === 'pl' ? 'Dostęp zapisano.' : 'Access saved.';
-      } catch (err) { if (status) status.textContent = this._lang === 'pl' ? 'Nie zapisano dostępu. Sprawdź dane i uprawnienia.' : 'Access was not saved. Check the inputs and permissions.'; }
+        if (status) status.textContent = this._lang === 'pl' ? 'Dostęp zapisano.' : this._lang === 'it' ? 'Accesso salvato.' : 'Access saved.';
+      } catch (err) { if (status) status.textContent = this._lang === 'pl' ? 'Nie zapisano dostępu. Sprawdź dane i uprawnienia.' : this._lang === 'it' ? 'Accesso non salvato. Controlla i dati inseriti e i permessi.' : 'Access was not saved. Check the inputs and permissions.'; }
     });
     if (!this._featureAllowed('water', 'execute', device)) sr.querySelectorAll('[data-vwm-act], [data-setup="confirm-full"]').forEach(button => { button.disabled = true; });
-    const readOnlyReason = this._lang === 'pl' ? 'Tylko administrator może to zmienić.' : 'Only an administrator can change this.';
+    const readOnlyReason = this._lang === 'pl' ? 'Tylko administrator może to zmienić.' : this._lang === 'it' ? 'Può modificarlo solo un amministratore.' : 'Only an administrator can change this.';
     const lock = control => { control.disabled = true; if (!control.title) control.title = readOnlyReason; control.setAttribute('aria-description', readOnlyReason); };
-    if (!this._featureAllowed('settings', 'execute', device)) sr.querySelectorAll('.dup-btn, #hist-log-btn, .maint-done-btn, .maint-del-btn, #vwm-tab-panel .maint-add-btn:not(#cal-save), #vwm-settings-robots input, #vwm-settings-robots button, #vwm-settings-refill input, #vwm-settings-refill select, #vwm-settings-refill button, #vwm-settings-signals input, #vwm-settings-signals select, #vwm-settings-signals button, #vwm-settings-model button').forEach(lock);
+    if (!this._featureAllowed('settings', 'execute', device)) sr.querySelectorAll('.dup-btn, #hist-log-btn, .maint-done-btn, .maint-del-btn, #vwm-tab-panel .maint-add-btn:not(#cal-save), #vwm-settings-robots input, #vwm-settings-robots button, #vwm-settings-refill input, #vwm-settings-refill select, #vwm-settings-refill button, #vwm-settings-signals input, #vwm-settings-signals select, #vwm-settings-signals button, #vwm-settings-model button, #vwm-dirty-capacity').forEach(lock);
     if (!this._featureAllowed('measurements', 'execute', device)) sr.querySelectorAll('#vwm-settings-calibration input, #vwm-settings-calibration select, #vwm-settings-calibration button').forEach(lock);
     const chartTip=sr.querySelector('[data-chart-tooltip]');
     sr.querySelectorAll('[data-chart-tip]').forEach(point=>{const show=()=>{if(chartTip)chartTip.textContent=point.dataset.chartTip;};point.addEventListener('focus',show);point.addEventListener('pointerenter',show);point.addEventListener('click',show);});
@@ -7107,9 +8806,10 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         }
         if (action === 'open-signals') { this.setActiveTab('settings'); this._pendingSettingsAnchor = 'signals'; this._lastHtml = ''; this._render(); return; }
         let value;
-        if (action === 'save-capacity' || action === 'reset-capacity') {
+        const sizeKey = { 'save-capacity': 'capacity_ml', 'reset-capacity': 'capacity_ml', 'save-dirty-capacity': 'dirty_capacity_ml', 'reset-dirty-capacity': 'dirty_capacity_ml' }[action];
+        if (sizeKey) {
           const input = btn.closest('[data-capacity-form]')?.querySelector('input[type="number"]') || sr.getElementById('vwm-capacity-input');
-          value = action === 'reset-capacity' ? null : Number(input && input.value);
+          value = action.startsWith('reset-') ? null : Number(input && input.value);
           if (value !== null && !(Number.isFinite(value) && value >= 100 && value <= 10000)) {
             this._toast(L.invalidSize, true);
             return;
@@ -7119,8 +8819,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         try {
           if (action === 'confirm-full') {
             await this._resetWaterState({ vacuum_entity: vacuum });
-          } else if (action === 'save-capacity' || action === 'reset-capacity') {
-            const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_device_options`, vacuum_entity: vacuum, options: { capacity_ml: value } });
+          } else if (sizeKey) {
+            const result = await this._hass.callWS({ type: `${VWM_DOMAIN}/set_device_options`, vacuum_entity: vacuum, options: { [sizeKey]: value } });
             if (result && result.settings) { this._serverState.settings = result.settings; this._applyServerSettings(); }
             if (result?.bindings_refreshed === false) this._bindingRefreshState = 'failed';
             this._capacityEdit = null;
@@ -7327,20 +9027,20 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     const btnCreate = sr.querySelector('#refill-btn-create');
     if (btnCreate) {
       btnCreate.addEventListener('click', async () => {
-        btnCreate.textContent = 'Creating...';
+        btnCreate.textContent = this._waterText('Creating…');
         const newId = await this._createRefillButton(device);
         if (newId) {
-          btnCreate.textContent = 'Created';
+          btnCreate.textContent = this._waterText('Created');
           const select = sr.querySelector('#vwm-refill-button');
           if (select) {
             if (![...select.options].some(option => option.value === newId)) select.add(new Option(newId, newId));
             select.value = newId;
           }
           const status = sr.getElementById('vwm-refill-status');
-          if (status) { status.textContent = 'Helper created. Press Save refill options to use it.'; status.style.color = 'var(--bento-text-secondary)'; }
+          if (status) { status.textContent = this._waterText('Helper created. Press Save refill options to use it.'); status.style.color = 'var(--bento-text-secondary)'; }
         } else {
-          btnCreate.textContent = 'Error';
-          setTimeout(() => { btnCreate.textContent = '+ Create input_button'; }, 2000);
+          btnCreate.textContent = this._waterText('Error');
+          setTimeout(() => { btnCreate.textContent = this._waterText('+ Create input_button'); }, 2000);
         }
       });
     }
@@ -7352,14 +9052,14 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
       const status = sr.querySelector('#vwm-former-volume-status');
       const value = String(sr.querySelector('#vwm-former-volume-sensor')?.value || '').trim();
       if (value && !/^sensor\.[a-z0-9_]+$/.test(value)) {
-        if (status) status.textContent = this._lang === 'pl' ? 'Podaj identyfikator sensor.*.' : 'Enter a sensor.* entity ID.';
+        if (status) status.textContent = this._lang === 'pl' ? 'Podaj identyfikator sensor.*.' : this._lang === 'it' ? "Inserisci l'ID di un'entità sensor.*." : 'Enter a sensor.* entity ID.';
         return;
       }
       if (!device?.vacuum_entity) return;
       formerVolumeSave.disabled = true;
       const result = await this._saveServerSettings({configured_devices:[{vacuum_entity:device.vacuum_entity, physical_learning_source_sensor:value || null, config_provenance:{authored_fields:['physical_learning_source_sensor']}}]}, {partial:true});
       const current = sr.querySelector('#vwm-former-volume-status');
-      if (current) current.textContent = result.ok ? (this._lang === 'pl' ? 'Zapisano.' : 'Saved.') : (this._lang === 'pl' ? 'Nie zapisano. Spróbuj ponownie.' : 'Could not save. Try again.');
+      if (current) current.textContent = result.ok ? (this._lang === 'pl' ? 'Zapisano.' : this._lang === 'it' ? 'Salvato.' : 'Saved.') : (this._lang === 'pl' ? 'Nie zapisano. Spróbuj ponownie.' : this._lang === 'it' ? 'Impossibile salvare. Riprova.' : 'Could not save. Try again.');
       const button = sr.querySelector('#vwm-former-volume-save');
       if (button) button.disabled = false;
     });
@@ -7370,7 +9070,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         const status = sr.querySelector('#vwm-signal-status');
         const vacuumId = String(device?.vacuum_entity || '');
         if (!vacuumId) {
-          if (status) status.innerHTML = '<span style="color:#ef4444">No vacuum selected.</span>';
+          if (status) status.innerHTML = `<span style="color:#ef4444">${this._waterText('No vacuum selected.')}</span>`;
           return;
         }
         const all = { ...(this._serverState?.settings?.signal_overrides || {}) };
@@ -7405,8 +9105,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         if (Object.keys(entry).length) all[vacuumId] = entry;
         else delete all[vacuumId];
         signalSave.disabled = true;
-        signalSave.textContent = 'Saving...';
-        if (status) { status.textContent = 'Saving to Home Assistant\u2026'; status.style.color = 'var(--bento-text-secondary)'; }
+        signalSave.textContent = this._waterText('Saving…');
+        if (status) { status.textContent = this._waterText('Saving to Home Assistant…'); status.style.color = 'var(--bento-text-secondary)'; }
         const changes = {};
         for (const key of new Set([...Object.keys(previous), ...Object.keys(entry)])) {
           if (previous[key] !== entry[key]) changes[key] = Object.hasOwn(entry, key) ? entry[key] : null;
@@ -7414,12 +9114,12 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         const result = await this._saveServerSettings({ signal_overrides: {[vacuumId]: changes} }, {partial:true});
         const currentSave = sr.querySelector('#vwm-signal-save');
         const currentStatus = sr.querySelector('#vwm-signal-status');
-        if (currentSave) { currentSave.disabled = false; currentSave.textContent = 'Save signal mapping'; }
+        if (currentSave) { currentSave.disabled = false; currentSave.textContent = this._waterText('Save signal mapping'); }
         if (!result.ok) {
-          if (currentStatus) currentStatus.innerHTML = '<span style="color:#ef4444">Could not save signal mapping. Please try again.</span>';
+          if (currentStatus) currentStatus.innerHTML = `<span style="color:#ef4444">${this._waterText('Could not save signal mapping. Please try again.')}</span>`;
           return;
         }
-        if (currentStatus) currentStatus.innerHTML = '<span style="color:#22c55e">Saved \u2014 signal mapping applied.</span>';
+        if (currentStatus) currentStatus.innerHTML = `<span style="color:#22c55e">${this._waterText('Saved — signal mapping applied.')}</span>`;
         setTimeout(() => this._render(), 1500);
       });
     }
@@ -7432,18 +9132,18 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         const entityId = (input && input.value || '').trim();
         if (!entityId) return;
         if (!entityId.startsWith('vacuum.')) {
-          addManualBtn.textContent = 'Musi zaczynac sie od vacuum.';
+          addManualBtn.textContent = this._waterText('Must start with vacuum.');
           addManualBtn.style.color = '#ef4444';
-          setTimeout(() => { addManualBtn.textContent = '+ Dodaj'; addManualBtn.style.color = ''; }, 2000);
+          setTimeout(() => { addManualBtn.textContent = this._waterText('+ Add'); addManualBtn.style.color = ''; }, 2000);
           return;
         }
         if (await this._addUserDevice(entityId)) {
-          addManualBtn.textContent = 'Dodano!';
+          addManualBtn.textContent = this._waterText('Added');
           addManualBtn.style.color = '#22c55e';
-          setTimeout(() => { addManualBtn.textContent = '+ Dodaj'; addManualBtn.style.color = ''; this._render(); }, 800);
+          setTimeout(() => { addManualBtn.textContent = this._waterText('+ Add'); addManualBtn.style.color = ''; this._render(); }, 800);
         } else {
-          addManualBtn.textContent = 'Juz dodany';
-          setTimeout(() => { addManualBtn.textContent = '+ Dodaj'; addManualBtn.style.color = ''; }, 1500);
+          addManualBtn.textContent = this._waterText('Already added');
+          setTimeout(() => { addManualBtn.textContent = this._waterText('+ Add'); addManualBtn.style.color = ''; }, 1500);
         }
       });
     }
@@ -7454,7 +9154,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         e.stopPropagation();
         const entityId = btn.dataset.entity;
         if (await this._addUserDevice(entityId)) {
-          btn.textContent = 'Dodano!';
+          btn.textContent = this._waterText('Added');
           btn.style.color = '#22c55e';
           setTimeout(() => this._render(), 800);
         }
@@ -7540,16 +9240,12 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 
 }
 
-if (!customElements.get('ha-vacuum-water-monitor')) customElements.define('ha-vacuum-water-monitor', HAVacuumWaterMonitor);
-window.customCards = window.customCards || [];
-if (!window.customCards.find(c => c.type === 'ha-vacuum-water-monitor')) {
-  window.customCards.push({
-    type: 'ha-vacuum-water-monitor',
-    name: 'Vacuum Water Monitor',
-    description: 'Track water levels, maintenance schedule, cleaning history, and stats for robot vacuums. Multi-device, brand profiles, auto-discovery.',
-    preview: true,
-  });
-}
+VWM_LAYOUT_API.registerCardOnce(window, 'ha-vacuum-water-monitor', HAVacuumWaterMonitor, {
+  type: 'ha-vacuum-water-monitor',
+  name: 'Vacuum Water Monitor',
+  description: 'Track water levels, maintenance schedule, cleaning history, and stats for robot vacuums. Multi-device, brand profiles, auto-discovery.',
+  preview: true,
+});
 
 class HaVacuumWaterMonitorEditor extends HTMLElement {
   constructor() {
@@ -7581,10 +9277,10 @@ class HaVacuumWaterMonitorEditor extends HTMLElement {
     if (changed || !this.shadowRoot.firstChild) this._render();
   }
   _render() {
-    const pl = (this._hass?.locale?.language || this._hass?.language || 'en').startsWith('pl');
+    const pl = (this._hass?.locale?.language || this._hass?.language || 'en').startsWith('pl'), it = (this._hass?.locale?.language || this._hass?.language || 'en').startsWith('it');
     const labels = pl ? {title:'Tytuł', default_tab:'Zakładka początkowa', tabs:'Widoczne zakładki', show_help:'Pokaż pomoc', show_support:'Pokaż wsparcie', compact:'Dawny widok kompaktowy', variant:'Wariant karty', tap:'Dotknięcie karty'}
-      : {title:'Title', default_tab:'Default tab', tabs:'Visible tabs', show_help:'Show help', show_support:'Show support', compact:'Legacy compact view', variant:'Card variant', tap:'Card tap'};
-    const tabs = [['water',pl?'Woda':'Water'],['history',pl?'Historia':'History'],['maintenance',pl?'Konserwacja':'Maintenance'],['settings',pl?'Ustawienia':'Settings']];
+      : it ? {title:'Titolo', default_tab:'Scheda iniziale', tabs:'Schede visibili', show_help:'Mostra la guida', show_support:'Mostra il sostegno', compact:'Vecchia vista compatta', variant:'Variante della scheda', tap:'Tocco sulla scheda'} : {title:'Title', default_tab:'Default tab', tabs:'Visible tabs', show_help:'Show help', show_support:'Show support', compact:'Legacy compact view', variant:'Card variant', tap:'Card tap'};
+    const tabs = [['water',pl?'Woda':it ? 'Acqua' : 'Water'],['history',pl?'Historia':it ? 'Cronologia' : 'History'],['maintenance',pl?'Konserwacja':it ? 'Manutenzione' : 'Maintenance'],['settings',pl?'Ustawienia':it ? 'Impostazioni' : 'Settings']];
     const visibleTabs = tabs.filter(([id])=>!Array.isArray(this._config.tabs)||this._config.tabs.includes(id));
     if (!visibleTabs.length) visibleTabs.push(tabs[0]);
     this.shadowRoot.innerHTML = `<style>
@@ -7595,8 +9291,8 @@ class HaVacuumWaterMonitorEditor extends HTMLElement {
       </style><h3>Vacuum Water Monitor</h3>
       <label for="cf_title">${labels.title}</label><input id="cf_title" value="${_esc(this._config.title ?? 'Vacuum Water Monitor')}">
       <label for="cf_default_tab">${labels.default_tab}</label><select id="cf_default_tab">${visibleTabs.map(([id,label])=>`<option value="${id}" ${this._config.default_tab===id?'selected':''}>${label}</option>`).join('')}</select>
-      <label for="cf_variant">${labels.variant}</label><select id="cf_variant"><option value="" ${!this._config.variant?'selected':''}>${pl?'Zgodny ze starą konfiguracją':'Legacy configuration'}</option>${['tile','compact','full'].map(v=>`<option value="${v}" ${this._config.variant===v?'selected':''}>${v}</option>`).join('')}</select>
-      <label for="cf_tap_target">${labels.tap}</label><select id="cf_tap_target">${[['full',pl?'Pełna karta':'Full card'],['more-info',pl?'Więcej informacji HA':'HA more info'],['panel',pl?'Panel VWM':'VWM panel']].map(([id,label])=>`<option value="${id}" ${(this._config.tap_target||'full')===id?'selected':''}>${label}</option>`).join('')}</select>
+      <label for="cf_variant">${labels.variant}</label><select id="cf_variant"><option value="" ${!this._config.variant?'selected':''}>${pl?'Zgodny ze starą konfiguracją':it ? 'Configurazione precedente' : 'Legacy configuration'}</option>${['tile','compact','full'].map(v=>`<option value="${v}" ${this._config.variant===v?'selected':''}>${v}</option>`).join('')}</select>
+      <label for="cf_tap_target">${labels.tap}</label><select id="cf_tap_target">${[['full',pl?'Pełna karta':it ? 'Scheda completa' : 'Full card'],['more-info',pl?'Więcej informacji HA':it ? 'Altre informazioni di HA' : 'HA more info'],['panel',pl?'Panel VWM':it ? 'Pannello VWM' : 'VWM panel']].map(([id,label])=>`<option value="${id}" ${(this._config.tap_target||'full')===id?'selected':''}>${label}</option>`).join('')}</select>
       <fieldset><legend>${labels.tabs}</legend>${tabs.map(([id,label])=>`<label><input type="checkbox" data-tab-option="${id}" ${!Array.isArray(this._config.tabs)||this._config.tabs.includes(id)?'checked':''}>${label}</label>`).join('')}</fieldset>
       ${['show_help','show_support',...(!this._config.variant?['compact']:[])].map(key=>`<label><input id="cf_${key}" type="checkbox" ${key==='compact' ? this._config[key]===true?'checked':'' : this._config[key]!==false?'checked':''}>${labels[key]}</label>`).join('')}`;
     this.shadowRoot.querySelector('#cf_title').addEventListener('input', e => { this._config={...this._config,title:e.target.value};this._dispatch(); });

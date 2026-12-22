@@ -241,7 +241,7 @@ class PluralTests(unittest.TestCase):
         self.assertEqual(render("pl", sessions=1)["sessionsWord"], ["sprzątanie", "sprzątania", "sprzątań", "sprzątania"])
         self.assertEqual(render("en", sessions=1)["sessionsWord"], ["session", "sessions", "sessions", "sessions"])
         for lang, sessions, expected in (("pl", 1, "1 sprzątanie"), ("pl", 3, "3 sprzątania"), ("pl", 6, "6 sprzątań"),
-                                         ("en", 1, "1 session"), ("en", 6, "6 sessions"), ("it", 1, "1 session")):
+                                         ("en", 1, "1 session"), ("en", 6, "6 sessions"), ("it", 1, "1 sessione"), ("it", 6, "6 sessioni")):
             with self.subTest(lang=lang, sessions=sessions):
                 self.assertEqual(render(lang, sessions=sessions)["statBoxes"][0], expected)
 
