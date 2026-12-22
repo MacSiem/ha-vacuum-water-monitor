@@ -19,11 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned: without a version pip can fall back to a harness for Home Assistant 2023.
           - name: latest
-            harness: pytest-homeassistant-custom-component
+            python: '3.14'
+            harness: pytest-homeassistant-custom-component==0.13.371
             extra: ""
           # The oldest supported Home Assistant (hacs.json): 2025.1.
           - name: minimum-2025.1
+            python: '3.13'
             harness: pytest-homeassistant-custom-component==0.13.201
             # Newer pycares leaves a resolver thread the 2025.1 test harness rejects (4.8 verified).
             extra: "pycares<4.9"
@@ -32,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - name: Install Home Assistant test harness
         run: |
           pip install "${{ matrix.harness }}" "habluetooth<10" ${{ matrix.extra && format('"{0}"', matrix.extra) || '' }}
