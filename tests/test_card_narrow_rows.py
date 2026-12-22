@@ -25,9 +25,7 @@ class NarrowRows(unittest.TestCase):
         allowed = (".card :where(code,pre,.entity-id,.diagnostics-value) { overflow-wrap:anywhere; }",
                    ".diagnostics-value { min-width:0; overflow-wrap:anywhere;",
                    "white-space:pre-wrap;overflow-wrap:anywhere;user-select:all")
-        # Without the bundled shared layout module (its own notice style, not used by this card).
-        head, _, tail = self.source.partition("// HA_CARD_LAYOUT_START")
-        rest = head + tail.partition("// HA_CARD_LAYOUT_END")[2]
+        rest = self.source
         for rule in allowed:
             self.assertIn(rule, rest)
             rest = rest.replace(rule, "")

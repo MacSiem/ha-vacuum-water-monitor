@@ -16,6 +16,8 @@ Update through HACS and restart Home Assistant. Settings, calibration, entities 
 ### Fixed
 - If the integration could not start, it now cleans up after itself, so the next attempt starts fresh.
 - Downloaded diagnostics no longer contain phone names.
+- The list of dashboard backups shows a short local date and time; on a phone the raw time was cut off.
+- The open model list in Settings no longer makes the page wider than the screen on tablets; long labels wrap. Its tank sizes now use your language's number format (Polish "4000 ml" instead of "4,000 ml").
 
 ## 5.17.0 (2026-12-18)
 

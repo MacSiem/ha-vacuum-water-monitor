@@ -26,8 +26,7 @@ def px(rule, prop):
 
 class NarrowTileTests(unittest.TestCase):
     def setUp(self):
-        # The bundled shared layout module has container rules of its own (5.18.0).
-        self.css = CARD.read_text(encoding="utf-8").split("// HA_CARD_LAYOUT_END", 1)[1]
+        self.css = CARD.read_text(encoding="utf-8")
         start = self.css.index(NARROW)
         self.narrow = self.css[start:self.css.index("}}", start) + 2]
 

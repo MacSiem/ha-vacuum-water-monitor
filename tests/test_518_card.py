@@ -1,5 +1,4 @@
-"""5.18.0 card: dirty-water tank, Italian, phone names, shared layout module."""
-import hashlib
+"""5.18.0 card: dirty-water tank, Italian, phone names, model database width."""
 import json
 from pathlib import Path
 import re
@@ -9,7 +8,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WWW = ROOT / "custom_components/ha_vacuum_water_monitor/www"
 CARD = WWW / "ha-vacuum-water-monitor.js"
-LAYOUT_SHA = "d20f816edec8c73720bcc5c4726f1997be417d1387d1d00f165248f4156010bd"
 
 
 def node(script, payload=None):
@@ -201,7 +199,7 @@ console.log(JSON.stringify({n:used.length,pl:used.filter(k=>!(k in pl)),it:used.
         self.assertEqual((out["pl"], out["it"]), ([], []))
 
     def test_no_text_is_chosen_between_polish_and_english_only(self):
-        source = CARD.read_text(encoding="utf-8").split("// HA_CARD_LAYOUT_END", 1)[1]
+        source = CARD.read_text(encoding="utf-8")
         # `pl ? 'polski' : 'English'`; the README anchors are the same in both.
         two = [m.group(0) for m in re.finditer(r"\bpl \? (?:'[^'\n]*'|`[^`\n]*`|\"[^\"\n]*\") : (?!it\b)(?:'[^'\n]*'|`[^`\n]*`|\"[^\"\n]*\")", source)]
         self.assertEqual([t for t in two if "move-to-the-integration" not in t], [])
@@ -218,6 +216,16 @@ console.log(JSON.stringify({n:used.length,pl:used.filter(k=>!(k in pl)),it:used.
                 self.assertGreater(len(text), 5)
                 self.assertEqual([t for t in text if english.search(t.replace("Vacuum Water Monitor", "")) or polish.search(t)], [])
 
+    def test_backup_list_shows_a_short_local_time(self):
+        out = node(r"""
+const fs=require('fs');const s=fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/vwm-panel.js','utf8');
+const f=new Function(s.slice(s.indexOf('const vwmBackupTime'),s.indexOf('class VwmStandalonePanel'))+'return vwmBackupTime')();
+const hass=(language,time_format)=>({locale:{language,time_format},config:{time_zone:'Europe/Rome'}});
+console.log(JSON.stringify([f(hass('it'),'2026-12-22T10:05:00+00:00'),f(hass('en','24'),'2026-12-22T10:05:00+00:00'),f({},'odd')]))""")
+        self.assertRegex(out[0], r"^22 dic 2026,? .*11:05$")
+        self.assertRegex(out[1], r"^Dec 22, 2026, 11:05$")
+        self.assertEqual(out[2], "odd")
+
     def test_panel_texts_are_italian(self):
         source = (WWW / "vwm-panel.js").read_text(encoding="utf-8")
         table = source.split("const VWM_PANEL_TEXT_IT = {", 1)[1].split("\n};", 1)[0]
@@ -230,22 +238,35 @@ console.log(JSON.stringify({n:used.length,pl:used.filter(k=>!(k in pl)),it:used.
         self.assertNotIn("startsWith('pl') ?", body.split("};", 1)[1])
 
 
-class SharedLayoutTests(unittest.TestCase):
-    def test_layout_module_is_the_pinned_copy(self):
-        raw = (ROOT / "shared/ha-tools-card-layout.js").read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), LAYOUT_SHA)
-        inline = raw.decode("utf-8").split("// Node tests use the canonical factory;")[0].rstrip()
-        source = CARD.read_text(encoding="utf-8")
-        self.assertIn(f"// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.4 SHA256 {LAYOUT_SHA}\n"
-                      f"// HA_CARD_LAYOUT_START\n{inline}\n// HA_CARD_LAYOUT_END", source)
-        self.assertEqual(source.count("function createCardLayoutV1("), 1)
+class ModelDatabaseWidthTests(unittest.TestCase):
+    """The open model list must not widen the page (768 px: 807 px in Polish). Measured in
+    Chromium outside the repo at 360/390/768/1280 px; here the rules that make it hold."""
 
-    def test_card_registers_once_and_keeps_the_factory_private(self):
-        out = node(r"""
-const {JSDOM}=require('jsdom'),fs=require('fs');const dom=new JSDOM('',{runScripts:'dangerously',url:'http://localhost/'}),w=dom.window;
-const code=fs.readFileSync('custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js','utf8');w.eval(code);w.eval(code);
-console.log(JSON.stringify({cards:w.customCards.filter(c=>c.type==='ha-vacuum-water-monitor').length,leak:typeof w.createCardLayoutV1}));process.exit(0)""")
-        self.assertEqual(out, {"cards": 1, "leak": "undefined"})
+    BODY = r"""
+ card._settingsOpen=new Set(['model']);card._modelDbOpen=true;await draw('settings');
+ const db=root().getElementById('vwm-model-db');db.open=true;db.dispatchEvent(new w.Event('toggle'));await pause(60);
+ const table=root().querySelector('#vwm-model-db table');
+ const chips=[...root().querySelectorAll('#vwm-model-db span')].filter(x=>x.style.display==='inline-block');
+ const legend=[...root().querySelectorAll('#vwm-model-db .section-block')].pop();
+ return {scroll:table.parentElement.style.overflowX,chips:chips.length,rigid:chips.filter(x=>x.style.whiteSpace==='nowrap'||x.style.flexShrink==='0').length,
+  items:[...legend.querySelectorAll('div')].filter(x=>x.style.display==='flex').map(x=>[x.style.flexWrap,x.style.minWidth]),text:table.textContent};"""
+
+    def test_labels_wrap_and_only_the_table_scrolls(self):
+        for lang in ("pl", "en", "it"):
+            with self.subTest(lang=lang):
+                out = node(HARNESS % self.BODY, {"lang": lang})
+                self.assertEqual(out["scroll"], "auto")
+                self.assertGreater(out["chips"], 50)
+                self.assertEqual(out["rigid"], 0)
+                self.assertEqual([item[0] for item in out["items"]], ["wrap"] * 4)
+
+    def test_sizes_use_the_languages_number_format(self):
+        self.assertRegex(node(HARNESS % self.BODY, {"lang": "en"})["text"], r"\b4,000 ml")
+        for lang in ("pl", "it"):
+            text = node(HARNESS % self.BODY, {"lang": lang})["text"]
+            self.assertNotRegex(text, r"\d,000 ml")
+            # Modes and mop systems come from the catalog in English.
+            self.assertNotRegex(text, r"any mode|deep|Unknown model|rotating")
 
 
 class ReleaseFilesTests(unittest.TestCase):

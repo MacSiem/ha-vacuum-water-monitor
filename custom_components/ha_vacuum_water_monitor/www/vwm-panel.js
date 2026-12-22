@@ -645,6 +645,15 @@ ha-dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(10
 }
 
 
+// The raw ISO time was cut off in the backup list on a phone.
+const vwmBackupTime = (hass, value) => {
+  const time = new Date(value);
+  if (!Number.isFinite(time.getTime())) return String(value ?? '');
+  const locale = hass?.locale || {}, hour12 = {12: true, 24: false}[locale.time_format];
+  return time.toLocaleString(locale.language || hass?.language || 'en', {dateStyle: 'medium', timeStyle: 'short',
+    timeZone: locale.time_zone === 'local' ? undefined : hass?.config?.time_zone, ...(hour12 === undefined ? {} : {hour12})});
+};
+
 class VwmStandalonePanel extends HTMLElement {
   constructor(){super();this.attachShadow({mode:'open'});}
   set panel(value){this._panelConfig=value?.config||{};}
@@ -669,7 +678,7 @@ class VwmStandalonePanel extends HTMLElement {
   }
   _render(){
     const text=(en,pl)=>vwmPanelText(this._hass,en,pl);
-    this.shadowRoot.innerHTML=`<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;font-size:14px}main{box-sizing:border-box;max-width:900px;margin:auto;padding:16px}button{min-height:44px;padding:8px 16px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;font-size:14px}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}h1{font-size:20px;line-height:1.3;margin:0 0 12px}.vwm-panel-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}@media (max-width:600px){main{padding:8px}}</style><main><h1>Vacuum Water Monitor</h1><ha-vacuum-water-monitor></ha-vacuum-water-monitor>${this._hass?.user?.is_admin?`<div class="vwm-panel-tools"><button type="button" data-place>${text('Add to dashboard','Dodaj do dashboardu')}</button><button type="button" data-backups>${text('Dashboard backups','Kopie dashboardów')}</button></div><section data-backup-ui></section>`:''}</main>`;
+    this.shadowRoot.innerHTML=`<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);min-height:100%;font-size:14px}main{box-sizing:border-box;max-width:900px;margin:auto;padding:16px}button{min-height:44px;padding:8px 16px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;font-size:14px}[data-backup-ui] select{display:block;box-sizing:border-box;max-width:100%;min-height:44px;margin:0 0 8px;padding:8px 12px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;font:inherit}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}h1{font-size:20px;line-height:1.3;margin:0 0 12px}.vwm-panel-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}@media (max-width:600px){main{padding:8px}}</style><main><h1>Vacuum Water Monitor</h1><ha-vacuum-water-monitor></ha-vacuum-water-monitor>${this._hass?.user?.is_admin?`<div class="vwm-panel-tools"><button type="button" data-place>${text('Add to dashboard','Dodaj do dashboardu')}</button><button type="button" data-backups>${text('Dashboard backups','Kopie dashboardów')}</button></div><section data-backup-ui></section>`:''}</main>`;
     const card=this.shadowRoot.querySelector('ha-vacuum-water-monitor');const vacuum=new URLSearchParams(window.location.search).get('vacuum');card.setConfig({variant:'full'});if(vacuum?.startsWith('vacuum.'))card.selectVacuumForView(vacuum);card.hass=this._hass;
     this.shadowRoot.querySelector('[data-backups]')?.addEventListener('click',()=>this._showBackups());
     this.shadowRoot.querySelector('[data-place]')?.addEventListener('click',()=>{
@@ -693,7 +702,7 @@ class VwmStandalonePanel extends HTMLElement {
       const title=document.createElement('h2');title.textContent=t('Dashboard backups','Kopie dashboardów');host.append(title);
       if(!result?.backups?.length){const p=document.createElement('p');p.textContent=t('No backups yet.','Brak kopii.');host.append(p);return;}
       const select=document.createElement('select');select.setAttribute('aria-label',t('Backup','Kopia'));
-      for(const record of result.backups){const option=document.createElement('option');option.value=record.id;option.textContent=`${record.target||t('Default dashboard','Domyślny dashboard')} · ${record.created}`;select.append(option)}
+      for(const record of result.backups){const option=document.createElement('option');option.value=record.id;option.textContent=`${record.target||t('Default dashboard','Domyślny dashboard')} · ${vwmBackupTime(hass,record.created)}`;select.append(option)}
       const preview=document.createElement('button');preview.textContent=t('Review backup','Sprawdź kopię');
       const detail=document.createElement('div');host.append(select,preview,detail);let generation=0;
       select.onchange=()=>{generation++;detail.replaceChildren();};
