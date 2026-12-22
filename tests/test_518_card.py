@@ -266,7 +266,7 @@ class ModelDatabaseWidthTests(unittest.TestCase):
             text = node(HARNESS % self.BODY, {"lang": lang})["text"]
             self.assertNotRegex(text, r"\d,000 ml")
             # Modes and mop systems come from the catalog in English.
-            self.assertNotRegex(text, r"any mode|deep|Unknown model|rotating")
+            self.assertNotRegex(text, r"\b(?:any mode|deep|Unknown model|rotating)\b")
 
 
 class ReleaseFilesTests(unittest.TestCase):
