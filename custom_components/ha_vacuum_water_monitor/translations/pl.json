@@ -33,6 +33,10 @@
     "mark_refilled": {
       "name": "Oznacz zbiornik jako dolany",
       "description": "Oznacza śledzony zbiornik czystej wody wybranych odkurzaczy jako pełny, tak jak przycisk Dolano w karcie. Do użycia w automatyzacji, skrypcie lub przycisku na pulpicie."
+    },
+    "mark_dirty_tank_emptied": {
+      "name": "Oznacz zbiornik brudnej wody jako opróżniony",
+      "description": "Zaczyna od zera szacunek zbiornika brudnej wody wybranych odkurzaczy, tak jak przycisk Opróżniony w karcie. Tylko dla robotów, których zbiornik jest szacowany; do robota nic nie jest wysyłane."
     }
   },
   "entity": {
@@ -52,11 +56,24 @@
       },
       "tank_empty": {
         "name": "Zbiornik jest teraz pusty"
+      },
+      "dirty_tank_emptied": {
+        "name": "Zbiornik brudnej wody opróżniony"
       }
     },
     "sensor": {
       "cleanings_left": {
         "name": "Pozostało sprzątań"
+      },
+      "dirty_tank": {
+        "name": "Zbiornik brudnej wody",
+        "state": {
+          "ok": "OK",
+          "nearly_full": "Prawie pełny",
+          "full": "Pełny",
+          "full_or_missing": "Pełny albo niewłożony",
+          "missing": "Niewłożony"
+        }
       }
     }
   },
@@ -174,6 +191,23 @@
     "refill_entity_missing": {
       "title": "{name}: brak przypisanego czujnika lub przycisku dolania",
       "description": "Przypisany czujnik/przycisk dolania ({entity}) robota {name} nie istnieje — wybierz go ponownie w Ustawieniach → Dolewanie na karcie Vacuum Water Monitor. Do tego czasu dolania nie są wykrywane."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Vacuum Water Monitor nie jest załadowany. Sprawdź go w Ustawienia > Urządzenia i usługi."
+    },
+    "select_vacuum": {
+      "message": "Wybierz co najmniej jedną encję odkurzacza."
+    },
+    "capability_unavailable": {
+      "message": "Ten robot nie oferuje teraz tej funkcji."
+    },
+    "dirty_reported_by_robot": {
+      "message": "{entity_id} sam zgłasza stan zbiornika brudnej wody, więc nie ma czego potwierdzać."
+    },
+    "dirty_capacity_unknown": {
+      "message": "Nie można oszacować zbiornika brudnej wody dla {entity_id}. Podaj jego pojemność w ustawieniach karty wody. Roboty z własnym licznikiem wody albo dokiem podłączonym do instalacji nie są obsługiwane."
     }
   }
 }

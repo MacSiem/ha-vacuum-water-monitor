@@ -13,11 +13,12 @@ from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import CoreState, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 
+from . import dirty_tank
 from .const import (
     DATA_STORAGE,
     DATA_TICKER,
@@ -145,6 +146,41 @@ async def async_mark_empty_with_owner(hass: HomeAssistant, vacuum_entity: str) -
     return vacuum_entity, state
 
 
+def current_dirty_tank(hass: HomeAssistant, stored: dict[str, Any], vacuum_entity: str) -> dict[str, Any] | None:
+    """One robot's dirty-water tank as shown now (None: nothing to show)."""
+    from .tick import list_vacuums
+
+    settings, tanks = stored.get("settings") or {}, stored.get("tank_states") or {}
+    for device in build_vacuum_devices(settings, tanks, list_vacuums(hass)):
+        if device.get("vacuum_entity") == vacuum_entity:
+            return dirty_tank.report(hass, device, tanks.get(vacuum_entity), settings)
+    return None
+
+
+async def async_mark_dirty_emptied_with_owner(
+    hass: HomeAssistant, vacuum_entity: str, source: str,
+) -> tuple[str, dict[str, Any], bool]:
+    """The dirty-water tank was emptied: (owner, its state, whether this press was recorded).
+
+    Only for robots whose dirty tank is estimated; never sends anything to a robot.
+    """
+    stored = await storage(hass).async_get_state()
+    vacuum_entity = resolve_balance_owner(hass, stored, vacuum_entity)
+    reason = dirty_tank.why_not_markable(current_dirty_tank(hass, stored, vacuum_entity))
+    if reason is not None:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key=reason,
+                                     translation_placeholders={"entity_id": vacuum_entity})
+    before = dirty_tank.action_seq((stored.get("tank_states") or {}).get(vacuum_entity))
+    state = await storage(hass).async_mark_dirty_emptied(
+        vacuum_entity, int(datetime.now(timezone.utc).timestamp() * 1000), source)
+    async_notify(hass, {"tank_states": {vacuum_entity: state}})
+    return vacuum_entity, state, dirty_tank.action_seq(state) != before
+
+
+async def async_mark_dirty_emptied(hass: HomeAssistant, vacuum_entity: str, source: str) -> dict[str, Any]:
+    return (await async_mark_dirty_emptied_with_owner(hass, vacuum_entity, source))[1]
+
+
 async def async_not_a_refill_with_owner(hass: HomeAssistant, vacuum_entity: str) -> tuple[str, dict[str, Any]]:
     """"That was not a refill" for the balance owner: the balance before it plus the water used since."""
     stored = await storage(hass).async_get_state()
@@ -159,7 +195,7 @@ async def async_not_a_refill_with_owner(hass: HomeAssistant, vacuum_entity: str)
 
 
 async def async_undo_action(hass: HomeAssistant, vacuum_entity: str, token: str) -> tuple[str, dict[str, Any]]:
-    """Undo the card's last Refilled or Tank empty for this robot (30 s window)."""
+    """Undo the card's last Refilled, Tank empty or Emptied for this robot (30 s window)."""
     kind, state = await storage(hass).async_undo(vacuum_entity, token)
     ticker = hass.data.get(DOMAIN, {}).get(DATA_TICKER)
     if ticker is not None:
@@ -254,6 +290,8 @@ def build_reports(hass: HomeAssistant, stored: dict[str, Any], discovered: list[
                           auto_refill_supported=False, supply=None, last_tank=None, recent_errors_percent=[],
                           typical_error_percent=None, calibration_factor=None, calibration_samples=0)
             report["checks"] = [c for c in report["checks"] if c.get("id") not in ("manual_refill", "no_empty_signal")]
+        report["dirty_tank"] = dirty_tank.report(hass, device, tank_states.get(entity), settings)
+        report["dirty_tank_setup"] = dirty_tank.setup(hass, device, settings, report["dirty_tank"])
         report["available"] = state is not None and state.state != STATE_UNAVAILABLE
         reports.append(report)
     return reports

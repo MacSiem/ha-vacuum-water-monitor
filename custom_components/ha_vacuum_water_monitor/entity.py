@@ -12,6 +12,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
+from .lifecycle import async_on_unload
 from .const import DATA_STORAGE, DOMAIN, MANUFACTURER, MODEL, signal_vacuum_water_updated
 from .sensor_calculations import build_vacuum_devices, filter_active_devices, vacuum_slug
 
@@ -178,7 +179,7 @@ class RobotEntityManager:
         self._seen: set[str] = set()
 
     async def async_setup(self) -> None:
-        self.entry.async_on_unload(async_dispatcher_connect(
+        async_on_unload(self.hass, self.entry, async_dispatcher_connect(
             self.hass, signal_vacuum_water_updated(self.entry.entry_id), self._handle_update))
         await self.async_sync()
 
@@ -227,7 +228,8 @@ class RobotEntityManager:
             origin = device.get("_entity_origin") or device["vacuum_entity"]
             prefix = f"{self.entry.entry_id}_{vacuum_slug(origin)}_"
             for key, domain in (("tank_capacity", "number"), ("auto_refill", "switch"),
-                                ("refilled", "button"), ("tank_empty", "button")):
+                                ("refilled", "button"), ("tank_empty", "button"),
+                                ("dirty_tank_emptied", "button")):
                 uid = prefix + key
                 if uid in rows and rows[uid].domain == domain:
                     sync_entity_device(self.hass, self.entry, SimpleNamespace(unique_id=uid), device)
@@ -286,7 +288,7 @@ class RobotEntity(Entity):
     def _require_active(self) -> None:
         if not self.available:
             from homeassistant.exceptions import ServiceValidationError
-            raise ServiceValidationError("Robot capability is unavailable")
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="capability_unavailable")
 
     async def _authorized_action(self, feature: str, action, *args):
         """Preserve HA's caller context and fence authorization at Store write."""

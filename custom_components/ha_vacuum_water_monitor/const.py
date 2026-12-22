@@ -26,6 +26,7 @@ def event_tank_states(changed: dict) -> dict:
         for vacuum, state in (changed or {}).items()
     }
 SERVICE_MARK_REFILLED = "mark_refilled"
+SERVICE_MARK_DIRTY_TANK_EMPTIED = "mark_dirty_tank_emptied"
 
 CONF_WARNING_THRESHOLD = "warning_threshold"
 CONF_CRITICAL_THRESHOLD = "critical_threshold"
@@ -39,7 +40,6 @@ DATA_STORAGE = "storage"
 DATA_TICK_UNSUB = "tick_unsub"
 DATA_TICK_TASK = "tick_task"
 DATA_TICKER = "ticker"
-DATA_WS_REGISTERED = "_ws_registered"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1

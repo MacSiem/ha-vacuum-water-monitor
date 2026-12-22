@@ -2,3 +2,7 @@ mark_refilled:
   target:
     entity:
       domain: vacuum
+mark_dirty_tank_emptied:
+  target:
+    entity:
+      domain: vacuum

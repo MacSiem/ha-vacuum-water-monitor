@@ -503,7 +503,7 @@ async def test_entity_device_migration_preserves_user_registry_customizations(ha
     assert (await _tank(storage))["refill_history"] == [{"used_before_ml": 876}]
 
 
-async def test_five_sensor_contracts_have_accurate_classes_and_units(hass: HomeAssistant):
+async def test_sensor_contracts_have_accurate_classes_and_units(hass: HomeAssistant):
     """W28's historical count is not used to fabricate four extra sensors."""
     storage = await _setup(hass)
     from homeassistant.util import dt as dt_util
@@ -519,6 +519,7 @@ async def test_five_sensor_contracts_have_accurate_classes_and_units(hass: HomeA
         "last_refill": (None, "timestamp", None),
         "next_maintenance_due": ("d", "duration", "measurement"),
         "cleanings_left": (None, None, "measurement"),
+        "dirty_tank": (None, "enum", None),  # 5.18.0: this dock has a dirty-water tank
     }
     registry = er.async_get(hass)
     sensors = [entry for entry in registry.entities.values()

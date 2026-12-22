@@ -204,12 +204,15 @@ async def test_event_ticks_coalesce_writes_and_flush_on_shutdown(hass: HomeAssis
     assert hass_storage[DOMAIN]["data"]["tank_states"][VACUUM]["used_ml"] == pytest.approx(60.0)
 
 
-async def test_unload_removes_the_service_and_listeners(hass: HomeAssistant) -> None:
+async def test_unload_stops_the_listeners_and_the_action_says_not_loaded(hass: HomeAssistant) -> None:
     await _setup(hass)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    assert not hass.services.has_service(DOMAIN, "mark_refilled")
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError) as error:
+        await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VACUUM}, blocking=True)
+    assert error.value.translation_key == "not_loaded"
 
 
 async def test_state_changed_event_is_an_anonymous_marker_and_store_keeps_balance(hass: HomeAssistant) -> None:

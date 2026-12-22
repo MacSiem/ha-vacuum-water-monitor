@@ -32,7 +32,11 @@
   "services": {
     "mark_refilled": {
       "name": "Segna il serbatoio come riempito",
-      "description": "Segna come pieno il serbatoio dell'acqua pulita monitorato dei robot selezionati, come il pulsante Refilled nella scheda. Usalo in un'automazione, in uno script o in un pulsante della dashboard."
+      "description": "Segna come pieno il serbatoio dell'acqua pulita monitorato dei robot selezionati, come il pulsante Riempito nella scheda. Usalo in un'automazione, in uno script o in un pulsante della dashboard."
+    },
+    "mark_dirty_tank_emptied": {
+      "name": "Segna il serbatoio dell'acqua sporca come svuotato",
+      "description": "Fa ripartire da zero la stima del serbatoio dell'acqua sporca dei robot selezionati, come il pulsante Svuotato nella scheda. Solo per i robot il cui serbatoio è stimato; al robot non viene inviato nulla."
     }
   },
   "entity": {
@@ -52,11 +56,24 @@
       },
       "tank_empty": {
         "name": "Il serbatoio ora è vuoto"
+      },
+      "dirty_tank_emptied": {
+        "name": "Serbatoio dell'acqua sporca svuotato"
       }
     },
     "sensor": {
       "cleanings_left": {
         "name": "Pulizie rimanenti"
+      },
+      "dirty_tank": {
+        "name": "Serbatoio dell'acqua sporca",
+        "state": {
+          "ok": "In ordine",
+          "nearly_full": "Quasi pieno",
+          "full": "Pieno",
+          "full_or_missing": "Pieno o non inserito",
+          "missing": "Non inserito"
+        }
       }
     }
   },
@@ -67,7 +84,7 @@
         "step": {
           "confirm": {
             "title": "Il serbatoio dell'acqua pulita di {name} è pieno adesso?",
-            "description": "Il conteggio dell'acqua parte da un serbatoio pieno. Se l'hai appena riempito (o non è stato usato dall'ultimo riempimento), seleziona Invia. Se non è pieno, riempilo prima. Dopo un rabbocco nella base, confermalo una volta nella scheda oppure attiva \"I always refill to full\" nella scheda: i rabbocchi successivi nella base verranno poi conteggiati automaticamente."
+            "description": "Il conteggio dell'acqua parte da un serbatoio pieno. Se l'hai appena riempito (o non è stato usato dall'ultimo riempimento), seleziona Invia. Se non è pieno, riempilo prima. Dopo un rabbocco nella base, confermalo una volta nella scheda oppure attiva \"Riempio sempre fino in fondo\" nella scheda: i rabbocchi successivi nella base verranno poi conteggiati automaticamente."
           }
         },
         "abort": {
@@ -81,7 +98,7 @@
         "step": {
           "confirm": {
             "title": "Il serbatoio dell'acqua pulita di {name} è pieno adesso?",
-            "description": "Il bilancio del serbatoio è diventato incompleto mentre l'acqua poteva essere in uso. Motivo: {reason}. Può dipendere da un segnale mancante o da una modifica alle impostazioni del conteggio; non significa che un'altra app abbia controllato il robot. Riempi il serbatoio e seleziona Invia solo quando è pieno. La calibrazione appresa resta invariata e l'interruzione registrata rimane visibile nella sezione Diagnostics della scheda anche dopo questa riparazione. {recorded}"
+            "description": "Il bilancio del serbatoio è diventato incompleto mentre l'acqua poteva essere in uso. Motivo: {reason}. Può dipendere da un segnale mancante o da una modifica alle impostazioni del conteggio; non significa che un'altra app abbia controllato il robot. Riempi il serbatoio e seleziona Invia solo quando è pieno. La calibrazione appresa resta invariata e l'interruzione registrata rimane visibile nella sezione Diagnostica della scheda anche dopo questa riparazione. {recorded}"
           }
         },
         "abort": {
@@ -95,7 +112,7 @@
         "step": {
           "confirm": {
             "title": "Rabbocco rilevato — il serbatoio dell'acqua pulita di {name} è pieno?",
-            "description": "La base ha segnalato un rabbocco, ma un rabbocco può essere parziale, quindi il livello resta sconosciuto finché non lo confermi. Seleziona Invia solo se ora il serbatoio è pieno. Per conteggiare automaticamente come pieni i rabbocchi successivi nella base, attiva \"I always refill to full\" nella scheda dell'acqua o in Settings → Refilling."
+            "description": "La base ha segnalato un rabbocco, ma un rabbocco può essere parziale, quindi il livello resta sconosciuto finché non lo confermi. Seleziona Invia solo se ora il serbatoio è pieno. Per conteggiare automaticamente come pieni i rabbocchi successivi nella base, attiva \"Riempio sempre fino in fondo\" nella scheda dell'acqua o in Impostazioni → Rabbocco."
           }
         },
         "abort": {
@@ -161,7 +178,7 @@
     },
     "mop_signal_unbound": {
       "title": "{name}: nessun segnale indica quando lava",
-      "description": "L'integrazione di {name} non indica quando il robot lava (mop montato, modalità mop o livello dell'acqua), quindi il consumo d'acqua non può ancora essere stimato. Apri la scheda Vacuum Water Monitor, vai in Settings > Signal mapping e scegli l'entità che indica il lavaggio."
+      "description": "L'integrazione di {name} non indica quando il robot lava (mop montato, modalità mop o livello dell'acqua), quindi il consumo d'acqua non può ancora essere stimato. Apri la scheda Vacuum Water Monitor, vai in Impostazioni > Mappatura dei segnali e scegli l'entità che indica il lavaggio."
     },
     "panel_path_taken": {
       "title": "Il pannello di Vacuum Water Monitor non è stato aggiunto alla barra laterale",
@@ -173,7 +190,24 @@
     },
     "refill_entity_missing": {
       "title": "{name}: manca il sensore o il pulsante di rabbocco",
-      "description": "Il sensore o il pulsante di rabbocco scelto per {name} ({entity}) non esiste, quindi i rabbocchi non vengono rilevati. Sceglilo di nuovo nella scheda Vacuum Water Monitor: Settings → Refilling."
+      "description": "Il sensore o il pulsante di rabbocco scelto per {name} ({entity}) non esiste, quindi i rabbocchi non vengono rilevati. Sceglilo di nuovo nella scheda Vacuum Water Monitor: Impostazioni → Rabbocco."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Vacuum Water Monitor non è caricato. Controllalo in Impostazioni > Dispositivi e servizi."
+    },
+    "select_vacuum": {
+      "message": "Seleziona almeno un'entità aspirapolvere."
+    },
+    "capability_unavailable": {
+      "message": "Al momento questo robot non offre questa funzione."
+    },
+    "dirty_reported_by_robot": {
+      "message": "{entity_id} segnala da solo lo stato del serbatoio dell'acqua sporca, quindi non c'è nulla da confermare."
+    },
+    "dirty_capacity_unknown": {
+      "message": "Impossibile stimare il serbatoio dell'acqua sporca di {entity_id}. Inserisci la sua capacità nelle impostazioni della scheda dell'acqua. I robot con un proprio contatore dell'acqua o con la base collegata all'impianto idrico non sono supportati."
     }
   }
 }

@@ -33,6 +33,10 @@
     "mark_refilled": {
       "name": "Mark tank refilled",
       "description": "Marks the tracked clean-water tank of the selected vacuums as full, the same as the Refilled button in the card. Use it from an automation, a script or a dashboard button."
+    },
+    "mark_dirty_tank_emptied": {
+      "name": "Mark dirty-water tank emptied",
+      "description": "Starts the dirty-water tank estimate of the selected vacuums from zero, the same as the Emptied button in the card. Only for robots whose dirty tank is estimated; nothing is sent to the robot."
     }
   },
   "entity": {
@@ -52,11 +56,24 @@
       },
       "tank_empty": {
         "name": "The tank is empty now"
+      },
+      "dirty_tank_emptied": {
+        "name": "Dirty-water tank emptied"
       }
     },
     "sensor": {
       "cleanings_left": {
         "name": "Cleanings left"
+      },
+      "dirty_tank": {
+        "name": "Dirty-water tank",
+        "state": {
+          "ok": "OK",
+          "nearly_full": "Almost full",
+          "full": "Full",
+          "full_or_missing": "Full or not in place",
+          "missing": "Not in place"
+        }
       }
     }
   },
@@ -174,6 +191,23 @@
     "refill_entity_missing": {
       "title": "{name}: the refill sensor or button is missing",
       "description": "The refill sensor or button chosen for {name} ({entity}) does not exist, so refills are not detected. Choose it again in the Vacuum Water Monitor card: Settings → Refilling."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Vacuum Water Monitor is not loaded. Check it in Settings > Devices & services."
+    },
+    "select_vacuum": {
+      "message": "Select at least one vacuum entity."
+    },
+    "capability_unavailable": {
+      "message": "This robot does not offer this function at the moment."
+    },
+    "dirty_reported_by_robot": {
+      "message": "{entity_id} reports its dirty-water tank itself, so there is nothing to confirm."
+    },
+    "dirty_capacity_unknown": {
+      "message": "The dirty-water tank of {entity_id} cannot be estimated. Enter its size in the water card settings. Robots with their own water counter or a plumbed dock are not supported."
     }
   }
 }

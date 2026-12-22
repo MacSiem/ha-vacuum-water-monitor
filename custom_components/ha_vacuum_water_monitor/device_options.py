@@ -15,7 +15,7 @@ CAPACITY_MIN_ML = 100
 CAPACITY_MAX_ML = 10000
 CAPACITY_STEP_ML = 50
 
-OPTION_KEYS = frozenset({"capacity_ml"})
+OPTION_KEYS = frozenset({"capacity_ml", "dirty_capacity_ml"})
 
 
 def device_options(settings: dict[str, Any] | None, vacuum_entity: str | None) -> dict[str, Any]:
@@ -49,6 +49,14 @@ def capacity_override(settings: dict[str, Any] | None, vacuum_entity: str | None
         return None
 
 
+def dirty_capacity_override(settings: dict[str, Any] | None, vacuum_entity: str | None) -> float | None:
+    """The dirty-water tank size the user entered for this robot, if any (5.18.0)."""
+    try:
+        return validate_capacity(device_options(settings, vacuum_entity).get("dirty_capacity_ml"))
+    except ValueError:
+        return None
+
+
 def apply_device_options(device: dict[str, Any], settings: dict[str, Any] | None) -> None:
     """Apply a robot's options to its effective device, as authored configuration."""
     capacity = capacity_override(settings, device.get("vacuum_entity"))
@@ -70,10 +78,10 @@ def merge_options(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, A
     if unknown:
         raise ValueError(f"Unknown robot option: {', '.join(sorted(unknown))}")
     merged = dict(current)
-    if "capacity_ml" in patch:
-        capacity = validate_capacity(patch["capacity_ml"])
+    for key in sorted(OPTION_KEYS & set(patch)):
+        capacity = validate_capacity(patch[key])
         if capacity is None:
-            merged.pop("capacity_ml", None)
+            merged.pop(key, None)
         else:
-            merged["capacity_ml"] = capacity
+            merged[key] = capacity
     return merged

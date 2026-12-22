@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 from typing import Any
 
@@ -33,6 +34,8 @@ from .sensor_calculations import (
     vacuum_slug,
     water_level_alert,
 )
+from . import dirty_tank
+from .lifecycle import async_on_unload
 from .entity import robot_device_info, sync_entity_device, vacuum_display_name
 from .storage import VacuumWaterStorage
 from .tick import list_vacuums
@@ -65,8 +68,8 @@ class VacuumSensorManager:
 
     async def async_setup(self) -> None:
         """Subscribe to Store updates and add initial entities."""
-        self.entry.async_on_unload(
-            async_dispatcher_connect(
+        async_on_unload(
+            self.hass, self.entry, async_dispatcher_connect(
                 self.hass,
                 signal_vacuum_water_updated(self.entry.entry_id),
                 self._handle_store_update,
@@ -122,14 +125,13 @@ class VacuumSensorManager:
                 continue
             origin = str(origins.get(vacuum_entity, vacuum_entity))
             device["_entity_origin"] = origin
-            for sensor_cls in (
-                WaterRemainingSensor,
-                WaterUsedSensor,
-                LastRefillSensor,
-                NextMaintenanceDueSensor,
-                CleaningsLeftSensor,
-            ):
+            # Only a robot with a known dirty-water tank gets its sensor (5.18.0).
+            has_dirty_tank = dirty_tank.report(
+                self.hass, device, tank_states.get(vacuum_entity), settings) is not None
+            for sensor_cls in _SENSOR_CLASSES:
                 sensor_id = (origin, sensor_cls.sensor_key)
+                if sensor_cls is DirtyTankSensor and not has_dirty_tank and sensor_id not in self._known:
+                    continue
                 if sensor_id in self._known:
                     existing = self._instances.get(sensor_id)
                     if existing is not None:
@@ -187,8 +189,7 @@ class VacuumSensorManager:
                    or getattr(item, "labels", None) for item in members):
                 continue
             registry.async_remove_device(device_entry.id)
-            for sensor_cls in (WaterRemainingSensor, WaterUsedSensor, LastRefillSensor, NextMaintenanceDueSensor,
-                               CleaningsLeftSensor):
+            for sensor_cls in _SENSOR_CLASSES:
                 key = (origins.get(match, match), sensor_cls.sensor_key)
                 self._known.discard(key)
                 self._instances.pop(key, None)
@@ -439,6 +440,35 @@ class NextMaintenanceDueSensor(VacuumStoreSensor):
         }
 
 
+class DirtyTankSensor(VacuumStoreSensor):
+    """The dock's dirty-water tank, for automations: as reported, else a labelled estimate."""
+
+    sensor_key = "dirty_tank"
+    sensor_name = ""
+    _attr_translation_key = "dirty_tank"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(dirty_tank.STATUSES)
+    _attr_icon = "mdi:cup-off-outline"
+
+    async def async_update(self) -> None:
+        stored = await self._storage.async_get_state()
+        settings, _tank = await self._store_context()
+        report = dirty_tank.report(
+            self.hass, self._device, (stored.get("tank_states") or {}).get(self.vacuum_entity), settings) or {}
+        self._attr_native_value = report.get("status")
+        emptied = report.get("emptied_ts")
+        self._attr_extra_state_attributes = {
+            "vacuum_entity": self.vacuum_entity,
+            "source": report.get("source"),
+            "estimated_percent": report.get("percent"),
+            "estimated_ml": report.get("used_ml"),
+            "capacity_ml": report.get("capacity_ml"),
+            "last_emptied": datetime.fromtimestamp(emptied / 1000, timezone.utc).isoformat() if emptied else None,
+            "incomplete": report.get("incomplete", False),
+            "reason": report.get("reason") if report else "not_reported",
+        }
+
+
 class CleaningsLeftSensor(VacuumStoreSensor):
     """Cleanings the water left lasts at this robot's usual use (days as an attribute)."""
 
@@ -449,8 +479,6 @@ class CleaningsLeftSensor(VacuumStoreSensor):
     _attr_icon = "mdi:calendar-clock"
 
     async def async_update(self) -> None:
-        from datetime import datetime, timezone
-
         from .forecast import supply_forecast
 
         settings, tank_state = await self._store_context()
@@ -467,6 +495,10 @@ class CleaningsLeftSensor(VacuumStoreSensor):
             "reason": forecast["reason"],
             "context_changed": bool(forecast.get("context_changed")),
         }
+
+
+_SENSOR_CLASSES = (WaterRemainingSensor, WaterUsedSensor, LastRefillSensor, NextMaintenanceDueSensor,
+                   CleaningsLeftSensor, DirtyTankSensor)
 
 
 def _storage(hass: HomeAssistant) -> VacuumWaterStorage:

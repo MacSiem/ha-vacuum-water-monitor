@@ -15,6 +15,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .dirty_tank import (ACTION_SEQ_KEY as DIRTY_ACTION_SEQ_KEY, STATE_KEY as DIRTY_TANK_KEY, action_seq,
+                         add_water, new_count, sanitize as sanitize_dirty_tank)
 from .refill import (REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_by_declared_practice,
                      confirm_same_refill, revert_unconfirmed_refill)
 from .const import (
@@ -154,9 +156,12 @@ class _ReportingStore(Store):
 
 THRESHOLD_KEYS = ("warning_threshold", "critical_threshold")
 NOTIFICATION_STATE_KEY = "notification_state"
-NOTIFICATION_EVENTS = ("warning", "critical", "empty", "unknown")
+NOTIFICATION_EVENTS = ("warning", "critical", "empty", "unknown", "dirty_warning", "dirty_full")
 DEFAULT_NOTIFICATIONS = {"events": {"warning": True, "critical": True, "empty": True, "unknown": False},
                          "persistent": True, "notify_services": []}
+# 5.18.0: until chosen, the dirty tank follows the choice made for the clean tank,
+# so nobody who switched the reminders off gets a new kind of reminder.
+_DIRTY_EVENT_FOLLOWS = {"dirty_warning": "warning", "dirty_full": "empty"}
 
 
 def notification_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
@@ -165,7 +170,9 @@ def notification_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
     stored = stored if isinstance(stored, dict) else {}
     events = {**DEFAULT_NOTIFICATIONS["events"]}
     if isinstance(stored.get("events"), dict):
-        events.update({k: v for k, v in stored["events"].items() if k in events and isinstance(v, bool)})
+        events.update({k: v for k, v in stored["events"].items() if k in NOTIFICATION_EVENTS and isinstance(v, bool)})
+    for event, follows in _DIRTY_EVENT_FOLLOWS.items():
+        events.setdefault(event, events[follows])
     persistent = stored.get("persistent")
     services = stored.get("notify_services")
     return {"events": events, "persistent": persistent if isinstance(persistent, bool) else True,
@@ -179,7 +186,7 @@ def validate_notification_settings(value: Any) -> dict[str, Any]:
     events = value.get("events", {})
     if not isinstance(events, dict) or set(events) - set(NOTIFICATION_EVENTS) or any(
             not isinstance(v, bool) for v in events.values()):
-        raise ValueError("events must map warning/critical/empty/unknown to true or false")
+        raise ValueError(f"events must map {'/'.join(NOTIFICATION_EVENTS)} to true or false")
     if "persistent" in value and not isinstance(value["persistent"], bool):
         raise ValueError("persistent must be true or false")
     services = value.get("notify_services", [])
@@ -399,6 +406,9 @@ def _is_number(value: Any) -> bool:
 def _sanitize_tank_state(state: dict[str, Any]) -> int:
     """Repair wrong types in one stored tank state in place; return the repair count."""
     repaired = 0
+    if DIRTY_TANK_KEY in state and sanitize_dirty_tank(state[DIRTY_TANK_KEY]) is None:
+        del state[DIRTY_TANK_KEY]
+        repaired += 1
     defaults = VacuumWaterStorage.default_tank_state()
     for key, value in list(state.items()):
         default = defaults.get(key)
@@ -481,6 +491,7 @@ class VacuumWaterStorage:
         self._identity_unavailable_ids: set[str] = set()
         # Process-local: an undo never survives a restart.
         self._undo: dict[str, dict[str, Any]] = {}
+        self._dirty_undo: dict[str, dict[str, Any]] = {}
         self.undo_issued = 0
 
     async def async_rename_vacuum(self, old: str, new: str) -> bool:
@@ -888,9 +899,10 @@ class VacuumWaterStorage:
                     if int(current.get("last_reset_ts") or 0) != int(expected_reset_ts[vacuum_entity] or 0):
                         continue
                 # Tank empty, or an undo, recorded while this pass computed.
+                # The same for Emptied (the dirty-water tank).
                 if expected_action_seq is not None and vacuum_entity in expected_action_seq:
                     current = data["tank_states"].get(vacuum_entity) or {}
-                    if int(current.get("manual_action_seq") or 0) != int(expected_action_seq[vacuum_entity] or 0):
+                    if action_seq(current) != int(expected_action_seq[vacuum_entity] or 0):
                         continue
                 data["tank_states"][vacuum_entity] = deepcopy(tank_state)
                 written[vacuum_entity] = deepcopy(tank_state)
@@ -1015,6 +1027,9 @@ class VacuumWaterStorage:
         manual action happened since, or when the offer expired.
         """
         async with self._lock:
+            dirty = self._dirty_undo.get(vacuum_entity)
+            if dirty and isinstance(token, str) and secrets.compare_digest(dirty["token"], token):
+                return await self._undo_dirty_locked(vacuum_entity, dirty)
             entry = self._undo.get(vacuum_entity)
             if not entry or not isinstance(token, str) or not secrets.compare_digest(entry["token"], token):
                 raise ValueError("undo_unavailable")
@@ -1034,11 +1049,71 @@ class VacuumWaterStorage:
                 raise ValueError("undo_changed")
             restored = deepcopy(entry["before"])
             restored["manual_action_seq"] = entry["seq"] + 1
+            # The dirty tank has its own action and its own undo.
+            for key in (DIRTY_TANK_KEY, DIRTY_ACTION_SEQ_KEY):
+                restored.pop(key, None)
+                if key in current:
+                    restored[key] = deepcopy(current[key])
             data["tank_states"][vacuum_entity] = restored
             await self._store.async_save(data)
             self._data = data
             self._undo.pop(vacuum_entity, None)
             return entry["kind"], deepcopy(restored)
+
+    async def async_mark_dirty_emptied(self, vacuum_entity: str, when_ts: int, source: str) -> dict[str, Any]:
+        """The user emptied the dirty-water tank: count from zero. Undo for 30 s."""
+        if not isinstance(vacuum_entity, str) or not vacuum_entity.startswith("vacuum.") or len(vacuum_entity) <= 7:
+            raise ValueError("Select a vacuum entity")
+        async with self._lock:
+            data = deepcopy(await self._ensure_loaded_locked())
+            state = self.default_tank_state()
+            state.update(data["tank_states"].get(vacuum_entity) or {})
+            before = deepcopy(state.get(DIRTY_TANK_KEY))
+            if (before and not before.get("used_ml") and not before.get("incomplete")
+                    and 0 <= when_ts - before["emptied_ts"] <= USER_REFILL_DEDUPE_SECONDS * 1000):
+                return deepcopy(state)  # a second press for the same emptied tank
+            seq = int(state.get(DIRTY_ACTION_SEQ_KEY) or 0) + 1
+            state[DIRTY_TANK_KEY] = new_count(when_ts, source)
+            state[DIRTY_ACTION_SEQ_KEY] = seq
+            data["tank_states"][vacuum_entity] = state
+            await self._store.async_save(data)
+            self._data = data
+            self._dirty_undo[vacuum_entity] = {
+                "token": secrets.token_hex(8), "seq": seq, "before": before,
+                "expires": time.monotonic() + UNDO_WINDOW_SECONDS + _UNDO_GRACE_SECONDS}
+            return deepcopy(state)
+
+    def dirty_undo_offer(self, vacuum_entity: str) -> dict[str, Any] | None:
+        """The undo the card may show for the last Emptied."""
+        entry = self._dirty_undo.get(vacuum_entity)
+        if not entry or entry["expires"] <= time.monotonic():
+            return None
+        return {"token": entry["token"], "kind": "dirty_emptied", "seconds": UNDO_WINDOW_SECONDS}
+
+    async def _undo_dirty_locked(self, vacuum_entity: str, entry: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Take Emptied back; water counted since then is added to the earlier count."""
+        self._dirty_undo.pop(vacuum_entity, None)
+        if entry["expires"] <= time.monotonic():
+            raise ValueError("undo_expired")
+        data = deepcopy(await self._ensure_loaded_locked())
+        state = data["tank_states"].get(vacuum_entity) or {}
+        if int(state.get(DIRTY_ACTION_SEQ_KEY) or 0) != entry["seq"]:
+            raise ValueError("undo_changed")
+        since = state.pop(DIRTY_TANK_KEY, None) or {}
+        if entry["before"] is not None:
+            state[DIRTY_TANK_KEY] = deepcopy(entry["before"])
+            add_water(state, float(since.get("used_ml") or 0))
+            if since.get("incomplete") is True:
+                state[DIRTY_TANK_KEY]["incomplete"] = True
+        state[DIRTY_ACTION_SEQ_KEY] = entry["seq"] + 1
+        data["tank_states"][vacuum_entity] = state
+        try:
+            await self._store.async_save(data)
+        except BaseException:
+            self._dirty_undo[vacuum_entity] = entry  # nothing was changed: it can be tried again
+            raise
+        self._data = data
+        return "dirty_emptied", deepcopy(state)
 
     async def async_set_refill_settings(
         self,

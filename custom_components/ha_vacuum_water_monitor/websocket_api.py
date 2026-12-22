@@ -9,9 +9,10 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import DATA_TICKER, DOMAIN, EVENT_STATE_CHANGED, signal_vacuum_water_updated
+from .const import DATA_STORAGE, DATA_TICKER, DOMAIN, EVENT_STATE_CHANGED, signal_vacuum_water_updated
 from .storage import THRESHOLD_KEYS, VacuumWaterStorage
 from .tick import list_vacuums
 from .sensor_calculations import build_vacuum_devices, resolve_linked_programs
@@ -248,7 +249,7 @@ async def _filtered_result(hass, user_id, value):
                 for key in ("water_per_cleaning_ml", "water_per_day_ml", "basis_runs"):
                     report["supply"].pop(key, None)
         if report.get("vacuum_entity") not in settings_allowed:
-            for key in ("capacity_source", "model_capacity_ml", "profile_key", "integration"):
+            for key in ("capacity_source", "model_capacity_ml", "profile_key", "integration", "dirty_tank_setup"):
                 report.pop(key, None)
     if isinstance(value.get("registry_identity_conflicts"), list):
         value["registry_identity_conflicts"] = [{k: v for k, v in item.items() if k != "entity_origin"}
@@ -322,6 +323,42 @@ def _response_entity_ids(result: Any) -> set[str]:
     return {entity for entity in found if isinstance(entity, str) and entity.startswith("vacuum.")}
 
 
+def _hide_phone_names(result: Any) -> Any:
+    """notify.mobile_app_* names are phone names: only administrators see them (5.18.0).
+
+    Everyone else learns how many phones are chosen, never which ones.
+    """
+    if not isinstance(result, dict):
+        return result
+    result = dict(result)
+    settings = result.get("settings")
+    if isinstance(settings, dict) and isinstance(settings.get("notifications"), dict):
+        result["settings"] = {**settings, "notifications": _without_phones(settings["notifications"])}
+    if isinstance(result.get("notifications"), dict):
+        result["notifications"] = _without_phones(result["notifications"])
+    if isinstance(result.get("delivered"), list):
+        phones = [item for item in result["delivered"] if str(item).startswith("notify.")]
+        result["delivered"] = [item for item in result["delivered"] if item not in phones]
+        result["phones_delivered"] = len(phones)
+    return result
+
+
+def _without_phones(notifications: dict[str, Any]) -> dict[str, Any]:
+    chosen = notifications.get("notify_services")
+    return {**{key: value for key, value in notifications.items() if key != "notify_services"},
+            "phone_count": len(chosen) if isinstance(chosen, list) else 0}
+
+
+def _keep_phones(hass: HomeAssistant, connection: Any, notifications: Any) -> Any:
+    """Someone who cannot see the chosen phones cannot change them either."""
+    if connection.user.is_admin or not isinstance(notifications, dict):
+        return notifications
+    stored = ((_storage(hass)._data or {}).get("settings") or {}).get("notifications") or {}
+    chosen = stored.get("notify_services") if isinstance(stored, dict) else None
+    clean = {key: value for key, value in notifications.items() if key != "phone_count"}
+    return {**clean, "notify_services": list(chosen) if isinstance(chosen, list) else []}
+
+
 def _authorize(feature: str, operation: str):
     """Recheck the real caller before read, before Store IO, and before reply."""
     from functools import wraps
@@ -390,7 +427,7 @@ def _authorize(feature: str, operation: str):
             buffered = Buffered(connection)
             route_sources = ((msg["vacuum_entity"],) if msg.get("type") in
                              (f"{DOMAIN}/reset_tank", f"{DOMAIN}/mark_empty", f"{DOMAIN}/undo_action",
-                              f"{DOMAIN}/not_a_refill")
+                              f"{DOMAIN}/not_a_refill", f"{DOMAIN}/mark_dirty_emptied")
                              and msg.get("vacuum_entity") else ())
             token = set_write_guard(user_id, tuple(features), entities, read_entities=source_entities,
                                     route_sources=route_sources, fence_policy=True,
@@ -463,7 +500,12 @@ def _authorize(feature: str, operation: str):
                     from .external_counter import source_entities
                     stored_now = _storage(hass)._data or {}
                     devices_now = build_vacuum_devices(stored_now.get("settings") or {}, stored_now.get("tank_states") or {}, list_vacuums(hass))
+                    from .dirty_tank import signal_entities
                     for device in devices_now:
+                        hidden = any(not user.permissions.check_entity(e, POLICY_READ) for e in signal_entities(device))
+                        for report in (result.get("robots") or []) if hidden else []:
+                            if report.get("vacuum_entity") == device.get("vacuum_entity"):
+                                report["dirty_tank"] = None
                         sources = source_entities(device)
                         if not sources or all(user.permissions.check_entity(e, POLICY_READ) for e in sources):
                             continue
@@ -504,7 +546,7 @@ def _authorize(feature: str, operation: str):
                                 for field in ("water_per_cleaning_ml", "water_per_day_ml", "basis_runs"):
                                     item["supply"].pop(field, None)
                         if key == "robots" and not can_read("settings", entity):
-                            for field in ("capacity_source", "model_capacity_ml", "profile_key", "integration"):
+                            for field in ("capacity_source", "model_capacity_ml", "profile_key", "integration", "dirty_tank_setup"):
                                 item.pop(field, None)
                 tanks = result.get("tank_states")
                 if isinstance(tanks, dict):
@@ -550,13 +592,17 @@ def _authorize(feature: str, operation: str):
                 entity = _observed_source_locator(hass, observation)
                 return entity if entity and user.permissions.check_entity(entity, POLICY_READ) else None
             result = _redact_observed_sources(result, permitted_locator)
-            connection.send_result(buffered.response[1], result)
+            connection.send_result(buffered.response[1], result if user.is_admin else _hide_phone_names(result))
+        wrapped._vwm_access = (feature, operation)
         return wrapped
     return decorate
 
 
 def _storage(hass: HomeAssistant) -> VacuumWaterStorage:
-    return hass.data[DOMAIN]["storage"]
+    storage = hass.data.get(DOMAIN, {}).get(DATA_STORAGE)
+    if storage is None:  # unloaded while a request was running
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_loaded")
+    return storage
 
 
 def _entry_id(hass: HomeAssistant) -> str:
@@ -618,7 +664,7 @@ async def _ws_subscribe(hass, connection, msg):
     tasks = set()
     async def deliver(data):
         nonlocal active
-        if not active:
+        if not active or DATA_STORAGE not in hass.data.get(DOMAIN, {}):
             return
         before = ((await _storage(hass).async_get_state()).get("settings") or {}).get("feature_access")
         if not await check_access(hass, user_id, "water", "read"):
@@ -865,6 +911,10 @@ async def _ws_set_settings(
     """Patch persisted settings and keep the HA threshold options in sync."""
     if "feature_access" in msg["patch"]:
         connection.send_error(msg["id"], "unauthorized", "Use administrator access settings")
+        return
+    if "notifications" in msg["patch"] or "notifications" in (msg.get("expected") or {}):
+        # They have their own command: it validates them and keeps phone names private.
+        connection.send_error(msg["id"], "invalid_payload", "Use set_notification_settings")
         return
     threshold_patch = any(key in msg["patch"] for key in THRESHOLD_KEYS)
     entry = None
@@ -1203,7 +1253,8 @@ async def _ws_set_notification_settings(
 ) -> None:
     """Water notifications: events, HA notification and phones (notify.<service>)."""
     try:
-        settings = await _storage(hass).async_set_notification_settings(msg["notifications"])
+        settings = await _storage(hass).async_set_notification_settings(
+            _keep_phones(hass, connection, msg["notifications"]))
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_payload", str(err))
         return
@@ -1279,6 +1330,28 @@ async def _ws_mark_empty(hass, connection, msg):
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/mark_dirty_emptied",
+    vol.Required("vacuum_entity"): str,
+})
+@websocket_api.async_response
+@_authorize("water", "execute")
+async def _ws_mark_dirty_emptied(hass, connection, msg):
+    """The dock's dirty-water tank was emptied (robots that do not report it)."""
+    from .robots import async_mark_dirty_emptied_with_owner
+
+    if not msg["vacuum_entity"].startswith("vacuum.") or hass.states.get(msg["vacuum_entity"]) is None:
+        connection.send_error(msg["id"], "invalid_payload", "Select an existing vacuum entity")
+        return
+    try:
+        owner, state, recorded = await async_mark_dirty_emptied_with_owner(hass, msg["vacuum_entity"], "card")
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], err.translation_key or "invalid_payload", str(err))
+        return
+    connection.send_result(msg["id"], {"state": state, "vacuum_entity": owner,
+                                       "undo": _storage(hass).dirty_undo_offer(owner) if recorded else None})
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/not_a_refill",
     vol.Required("vacuum_entity"): str,
 })
@@ -1308,7 +1381,7 @@ async def _ws_not_a_refill(hass, connection, msg):
 @websocket_api.async_response
 @_authorize("water", "execute")
 async def _ws_undo_action(hass, connection, msg):
-    """Undo Refilled or The tank is empty now within 30 seconds."""
+    """Undo Refilled, The tank is empty now or Emptied within 30 seconds."""
     from .robots import async_undo_action
 
     if not msg["vacuum_entity"].startswith("vacuum."):
@@ -1391,8 +1464,41 @@ async def _ws_dashboard_backup_get(hass, connection, msg):
         connection.send_result(msg["id"], result)
 
 
+def _when_loaded(handler):
+    """Answer "not_loaded" while no config entry is loaded; permissions are checked first.
+
+    The stored access rules are not available then, so the default ones decide.
+    """
+    from functools import wraps
+    from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
+    from .feature_access import default_feature_access, feature_access_allowed
+
+    feature, operation = getattr(handler, "_vwm_access", ("water", "read"))
+    admin_only = handler is _ws_set_feature_access
+
+    @callback
+    @wraps(handler)
+    def guarded(hass, connection, msg):
+        if DATA_STORAGE in hass.data.get(DOMAIN, {}):
+            handler(hass, connection, msg)
+            return
+        user = connection.user
+        required = POLICY_CONTROL if operation == "execute" else POLICY_READ
+        if (not feature_access_allowed(default_feature_access(), feature, operation, user_id=user.id,
+                                       is_active=user.is_active, is_admin=user.is_admin)
+                or (admin_only and not user.is_admin)
+                or not all(user.permissions.check_entity(entity, required) for entity in _request_entities(msg))):
+            connection.send_error(msg["id"], "unauthorized", "Access denied")
+            return
+        connection.send_error(msg["id"], "not_loaded", "Vacuum Water Monitor is not loaded",
+                              translation_domain=DOMAIN, translation_key="not_loaded")
+
+    return guarded
+
+
 def async_register_commands(hass: HomeAssistant) -> None:
     """Register all websocket commands."""
+    # Dashboard backups have their own store and administrator check.
     for handler in (
         _ws_subscribe,
         _ws_get_feature_access,
@@ -1419,7 +1525,11 @@ def async_register_commands(hass: HomeAssistant) -> None:
         _ws_set_robot_link,
         _ws_mark_empty,
         _ws_not_a_refill,
+        _ws_mark_dirty_emptied,
         _ws_undo_action,
+    ):
+        websocket_api.async_register_command(hass, _when_loaded(handler))
+    for handler in (
         _ws_dashboard_backup_prepare,
         _ws_dashboard_backup_list,
         _ws_dashboard_backup_get,

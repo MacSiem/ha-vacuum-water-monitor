@@ -14,7 +14,7 @@ from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import CoreState, Event, HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_extract_entity_ids
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -25,6 +25,8 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 
+from homeassistant.helpers.typing import ConfigType
+
 from .const import (
     CONF_CRITICAL_THRESHOLD,
     CONF_WARNING_THRESHOLD,
@@ -32,14 +34,15 @@ from .const import (
     DATA_STORAGE,
     DATA_TICK_UNSUB,
     DATA_TICKER,
-    DATA_WS_REGISTERED,
     DEFAULT_TICK_INTERVAL_SECONDS,
+    SERVICE_MARK_DIRTY_TANK_EMPTIED,
     SERVICE_MARK_REFILLED,
     DOMAIN,
     EVENT_STATE_CHANGED,
     VERSION,
     signal_vacuum_water_updated,
 )
+from .lifecycle import async_on_unload, async_run_cleanups
 from .scheduler import EVENT_SAVE_DELAY_SECONDS, EventTicker
 from .frontend_resource import (
     async_hand_back_card,
@@ -69,11 +72,39 @@ _ISSUE_DUPLICATE_PANEL = "duplicate_panel"
 _CARD_FILENAME = "ha-vacuum-water-monitor.js"
 _CARD_PACKAGE_DIR = "www"
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.BUTTON]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions and commands; without a loaded entry they answer "not loaded"."""
+    hass.data.setdefault(DOMAIN, {})
+    _async_register_services(hass)
+    async_register_commands(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Vacuum Water Monitor from a config entry."""
+    try:
+        return await _async_setup_entry(hass, entry)
+    except BaseException:
+        # Undo what this attempt created: a retry starts clean and nothing keeps listening.
+        for platform in PLATFORMS:
+            try:
+                await hass.config_entries.async_unload_platforms(entry, [platform])
+            except ValueError:  # "Config entry was never loaded"
+                _LOGGER.debug("Platform %s was not loaded", platform)
+            except Exception:  # noqa: BLE001 - the setup error is the one to report
+                _LOGGER.warning("Vacuum Water Monitor cleanup was incomplete", exc_info=True)
+        try:
+            await _async_teardown(hass)
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Vacuum Water Monitor cleanup was incomplete", exc_info=True)
+        raise
+
+
+async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     bucket = hass.data.setdefault(DOMAIN, {})
     storage = VacuumWaterStorage(hass)
     await storage.async_load()
@@ -89,32 +120,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await storage.async_reconcile_registry(_vacuum_registry_identities(hass))
     stop_registry, registry_tasks = _listen_vacuum_registry(hass, storage)
     bucket["_registry_listener"] = (stop_registry, registry_tasks)
-    entry.async_on_unload(stop_registry)
+    async_on_unload(hass, entry, stop_registry)
 
     await _async_prune_ghost_devices(hass, storage)
-
-    if not bucket.get(DATA_WS_REGISTERED):
-        async_register_commands(hass)
-        bucket[DATA_WS_REGISTERED] = True
 
     await _async_register_frontend(hass)
     await _async_register_standalone_panel(hass)
     await _async_notify_first_setup(hass, storage)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_start_tick(hass, storage, entry.entry_id)
-    _async_register_services(hass)
     # 5.16.0: water notifications out of the box (no blueprint, no YAML).
     from .notifications import async_setup_notifications
     notifier = await async_setup_notifications(hass, entry.entry_id, storage)
     bucket["notifier"] = notifier
-    entry.async_on_unload(notifier.unsub)
+    async_on_unload(hass, entry, notifier.unsub)
     # Repairs wait for Home Assistant to finish starting (robots load late).
     async_schedule_issue_sync(hass)
 
     # Apply option changes immediately. Without this listener the OptionsFlow
     # wrote the new thresholds to the entry but nothing re-read them, so they
     # only took effect after a Home Assistant restart.
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    async_on_unload(hass, entry, entry.add_update_listener(_async_options_updated))
 
     _LOGGER.debug("Vacuum Water Monitor set up (entry_id=%s)", entry.entry_id)
     return True
@@ -253,11 +279,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not unload_ok:
         return False
 
-    bucket = hass.data.get(DOMAIN, {})
-    await async_unregister_card(hass)
+    await _async_teardown(hass)
     if entry.disabled_by is not None:
         # Disabled: hand the card back to the Dashboard download (if any), as on removal.
         await _async_hand_back_card(hass)
+    _LOGGER.debug("Vacuum Water Monitor unloaded (entry_id=%s)", entry.entry_id)
+    return True
+
+
+async def _async_teardown(hass: HomeAssistant) -> None:
+    """Stop everything a (possibly partial) setup started. Actions and commands stay."""
+    bucket = hass.data.get(DOMAIN, {})
+    async_run_cleanups(hass)
+    await async_unregister_card(hass)
     if bucket.pop("_standalone_panel_registered", False):
         from homeassistant.components import frontend
         frontend.async_remove_panel(hass, _PANEL_URL_PATH)
@@ -269,16 +303,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         stop, tasks = listener
         stop()
         if tasks:
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
     if unsub := bucket.pop(DATA_TICK_UNSUB, None):
         unsub()
     async_clear_issues(hass)
     bucket.pop(DATA_STORAGE, None)
+    bucket.pop(DATA_TICKER, None)
     bucket.pop("notifier", None)
-    if hass.services.has_service(DOMAIN, SERVICE_MARK_REFILLED):
-        hass.services.async_remove(DOMAIN, SERVICE_MARK_REFILLED)
-    _LOGGER.debug("Vacuum Water Monitor unloaded (entry_id=%s)", entry.entry_id)
-    return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -541,9 +572,12 @@ def _async_start_tick(
         ticker.handle_change(entity, data.get("old_state"), data.get("new_state"))
 
     def _rebind(devices: list[dict[str, Any]]) -> None:
+        from .dirty_tank import signal_entities
         from .external_counter import source_entities
         external_entities.clear()
         external_entities.update(entity for device in devices for entity in source_entities(device))
+        # The dirty tank's own signals: cards and automations see a change at once.
+        external_entities.update(entity for device in devices for entity in signal_entities(device))
         if not ticker.update_bindings(devices) and subscription["unsub"] is not None:
             return
         if subscription["unsub"] is not None:
@@ -612,42 +646,41 @@ def _async_start_tick(
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
-    """Register ``mark_refilled`` for automations, scripts and dashboards."""
-    if hass.services.has_service(DOMAIN, SERVICE_MARK_REFILLED):
-        return
+    """Register the actions for automations, scripts and dashboards."""
 
-    async def _mark_refilled(call: ServiceCall) -> None:
-        bucket = hass.data.get(DOMAIN, {})
-        storage: VacuumWaterStorage | None = bucket.get(DATA_STORAGE)
-        if storage is None:
-            raise HomeAssistantError("Vacuum Water Monitor is not loaded")
+    async def _handle(call: ServiceCall) -> None:
+        from homeassistant.exceptions import Unauthorized
+        from .feature_access import check_access, default_feature_access, reset_write_guard, set_write_guard
+        from .robots import async_mark_dirty_emptied, resolve_balance_owner
+
         try:  # Home Assistant 2025.10+: (call); 2025.1-2025.9: (hass, call)
             extracted = await async_extract_entity_ids(call)
         except TypeError:
             extracted = await async_extract_entity_ids(hass, call)
         entity_ids = sorted(entity_id for entity_id in extracted if entity_id.startswith("vacuum."))
         if not entity_ids:
-            raise ServiceValidationError("Select at least one vacuum entity")
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="select_vacuum")
+        user_id = call.context.user_id
+        storage: VacuumWaterStorage | None = hass.data.get(DOMAIN, {}).get(DATA_STORAGE)
+        if storage is None:
+            # Permissions first: only a caller who could use the action learns why it failed.
+            if not await check_access(hass, user_id, "water", "execute", entity_ids,
+                                      policy=default_feature_access()):
+                raise Unauthorized()
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
         # Check both requested copies and resolved owners before any side effect.
-        from homeassistant.exceptions import Unauthorized
-        from .feature_access import check_access, reset_write_guard, set_write_guard
-        from .robots import resolve_balance_owner
         stored = await storage.async_get_state()
         owners = {resolve_balance_owner(hass, stored, entity_id) for entity_id in entity_ids}
         resources = set(entity_ids) | owners
-        user_id = call.context.user_id
         if not await check_access(hass, user_id, "water", "execute", resources):
             raise Unauthorized()
+        mark = async_mark_refilled if call.service == SERVICE_MARK_REFILLED else async_mark_dirty_emptied
         token = set_write_guard(user_id, "water", resources, route_sources=entity_ids)
         try:
             for entity_id in sorted(owners):
-                await async_mark_refilled(hass, entity_id, "service")
+                await mark(hass, entity_id, "service")
         finally:
             reset_write_guard(token)
 
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_MARK_REFILLED,
-        _mark_refilled,
-        schema=cv.make_entity_service_schema({}),
-    )
+    for service in (SERVICE_MARK_REFILLED, SERVICE_MARK_DIRTY_TANK_EMPTIED):
+        hass.services.async_register(DOMAIN, service, _handle, schema=cv.make_entity_service_schema({}))

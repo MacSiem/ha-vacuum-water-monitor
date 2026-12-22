@@ -25,6 +25,7 @@ WATER_WRITES = [
     {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/mark_empty", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/not_a_refill", "vacuum_entity": VACUUM},
+    {"type": f"{DOMAIN}/mark_dirty_emptied", "vacuum_entity": VACUUM},
     {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VACUUM, "token": "x"},
 ]
 READS = [

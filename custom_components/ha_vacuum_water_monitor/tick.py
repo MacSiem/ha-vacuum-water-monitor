@@ -21,6 +21,7 @@ from .storage import VacuumWaterStorage
 from .profiles import resolve_consumption_profile, CONSUMPTION_SETTINGS, _compatible_context, _valid_consumption_record
 from . import profiles as consumption_profiles
 from . import accounting_v2
+from . import dirty_tank
 from . import estimation
 from . import nominal_time_learning, phase_detection, physical_learning, split_observation
 from .const import VERSION
@@ -58,6 +59,7 @@ WASH_SEQUENCE_GAP_SECONDS = 240
 # Area change across an observation gap below this is counter noise, not a session.
 GAP_AREA_TOLERANCE_M2 = 0.5
 _PASS_REASONS_KEY = "_pass_reasons"
+_PASS_EXPOSURE_LOST_KEY = "_pass_exposure_lost"
 _EVIDENCE_CLEAN_TANK_REMOVED = "clean_tank_removed"
 # Dock tank boxes are polled (about every 30 s) while lid sensors push: a box
 # change can be reported shortly before the lid opens or after it closes.
@@ -282,7 +284,7 @@ async def async_tick_water_state(
         state = VacuumWaterStorage.default_tank_state()
         state.update(previous.get(vacuum_entity) or {})
         expected_reset_ts[vacuum_entity] = state.get("last_reset_ts")
-        expected_action_seq[vacuum_entity] = state.get("manual_action_seq")
+        expected_action_seq[vacuum_entity] = dirty_tank.action_seq(state)
         before = deepcopy(state)
         new_state, dirty = tick_device(hass, device, state)
         if dirty:
@@ -356,6 +358,7 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
         return
     amount = round(amount, 2)
     state["used_ml"] = round(_number(state.get("used_ml"), 0) + amount, 2)
+    dirty_tank.add_water(state, amount)
     _record_setting_water(state, amount, False if source == "real_sensor" or evidence == "measured_volume"
                           else scaled)
     mode = state.get(_PASS_RUN_MODE_KEY)
@@ -614,6 +617,14 @@ def _physical_profile_identity(record):
     return identity
 
 
+def _dirty_session_ml(state):
+    """This run's provisional water counted into the dirty tank since it was emptied."""
+    emptied = _number((state.get(dirty_tank.STATE_KEY) or {}).get("emptied_ts"), 0)
+    return sum(_number(event.get("amount_ml"), 0) for event in state.get("consumption_events") or []
+               if event.get("session_started_ts") == state.get("session_start_ts")
+               and _number(event.get("ts"), 0) >= emptied)
+
+
 def _replace_session_consumption(state, amount, now_ts, area):
     """Atomically replace this run's provisional doses, preserving their audit."""
     provisional = state.get("session_action_totals") or {}
@@ -622,6 +633,7 @@ def _replace_session_consumption(state, amount, now_ts, area):
         totals[action] = round(max(0, _number(totals.get(action), 0) - value), 2)
     state["cycle_action_totals"] = {k:v for k,v in totals.items() if v}
     state["used_ml"] = round(max(0, _number(state.get("used_ml"), 0) - sum(provisional.values())), 2)
+    dirty_tank.add_water(state, -min(sum(provisional.values()), _dirty_session_ml(state)))
     events = deepcopy(state.get("consumption_events") or [])
     for event in events:
         if event.get("session_started_ts") == state.get("session_start_ts"):
@@ -683,6 +695,12 @@ def tick_device(
         if isinstance(observation, dict):
             new_state["last_accounting_interruption"]["area_observation"] = observation
         dirty = True
+    interrupted = bool(new_state.pop(_PASS_EXPOSURE_LOST_KEY, None)) or (
+        not state.get("accounting_incomplete") and bool(new_state.get("accounting_incomplete")))
+    dirty |= dirty_tank.after_pass(
+        new_state, state.get(dirty_tank.STATE_KEY), interrupted=interrupted,
+        no_draw=bool(tank_empty and new_state.get("water_empty_active")
+                     and new_state.get("last_reset_ts") == reset_before))
     new_state.pop(_PASS_REASONS_KEY, None)
     new_state.pop(_PASS_FIRST_SOURCE_KEY, None)
     new_state.pop(_PASS_AREA_OBSERVATION_KEY, None)
@@ -3161,6 +3179,7 @@ def _tick_device_pass(
     if (unobserved_exposure or pass_reasons & _MISSING_RATE_REASONS
             or (exposure_possible and pass_reasons & _GAP_REASONS)):
         state["accounting_incomplete"] = True
+        state[_PASS_EXPOSURE_LOST_KEY] = True
     if completed_wash_resolution is not None:
         state["consumption_resolution"] = deepcopy(completed_wash_resolution)
         _record_accounting(state, "wash", completed_wash_resolution["coefficient"],
