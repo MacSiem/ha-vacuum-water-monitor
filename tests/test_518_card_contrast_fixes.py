@@ -141,7 +141,7 @@ class LayoutAndTextTests(unittest.TestCase):
                             ("it", ["Riquadro", "Compatta", "Completa"])):
             self.assertEqual(out[lang]["options"], [list(pair) for pair in zip(["tile", "compact", "full"], names)])
             self.assertTrue(out[lang]["boxes"])
-        self.assertIn("label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:44px}", out["en"]["css"])
+        self.assertIn("label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:50px}", out["en"]["css"])
         self.assertIn("input[type=checkbox]{min-height:0;width:20px;height:20px;padding:0;", out["en"]["css"])
 
 

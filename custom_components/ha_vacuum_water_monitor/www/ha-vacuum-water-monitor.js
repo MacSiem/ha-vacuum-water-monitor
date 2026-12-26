@@ -8511,7 +8511,7 @@ class HaVacuumWaterMonitorEditor extends HTMLElement {
       :host {display:block;padding:16px;color:var(--primary-text-color);color-scheme:light;font-size:14px}
       :host(.bento-dark){color-scheme:dark}
       label {display:block;margin-block:12px} input,select {min-height:44px;max-width:100%;box-sizing:border-box;font-size:14px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:8px} fieldset{min-width:0} legend{font-size:14px}
-      label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:44px} input[type=checkbox]{min-height:0;width:20px;height:20px;padding:0;margin:0;flex:0 0 auto}
+      label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:50px} input[type=checkbox]{min-height:0;width:20px;height:20px;padding:0;margin:0;flex:0 0 auto}
       :focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
       </style><h3>Vacuum Water Monitor</h3>
       <label for="cf_title">${labels.title}</label><input id="cf_title" value="${_esc(this._config.title ?? 'Vacuum Water Monitor')}">
