@@ -22,7 +22,7 @@ Update through HACS and restart Home Assistant. Settings, calibration, entities 
 - On a narrow phone the percentage in the compact card stays on one line.
 - Card editor: each checkbox is on the same line as its label, and the card variants have names (Tile, Compact, Full) in English, Polish and Italian instead of `tile`, `compact`, `full`. Your configuration is unchanged.
 - Polish: the Repair that asks you to confirm a full tank says that it is about a refill at the dock.
-- Italian: the title of the small tile is "Acqua robot", so it is no longer cut off in the Home Assistant font.
+- Italian: the title of the small tile is the shorter "Acqua robot", so more of it fits; a very narrow tile still shortens it.
 - Screen readers get a named region for the diagnostic report.
 
 ## 5.17.0 (2026-12-18)
