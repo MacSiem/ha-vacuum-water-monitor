@@ -1,6 +1,7 @@
 """5.16.1 P-HOME round 3: every number in the card uses the UI language's
 format (no "68.2%" in Polish) and every date has a month name (no "12/6/26").
 The sweep renders all tabs with decimal data and reads the visible text."""
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 import os
@@ -10,6 +11,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD = ROOT / "custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js"
+# "Now" for the card: the date checks below name the month, so the sample data
+# must not follow the real date.
+NOW = int(datetime(2026, 12, 17, 14, 12, tzinfo=timezone.utc).timestamp() * 1000)
 
 HARNESS = r"""
 const {JSDOM}=require('jsdom'),fs=require('fs');
@@ -17,8 +21,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const lang=process.env.LANG_UI;
 (async()=>{
  const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/',pretendToBeVisual:true}),w=dom.window;
+ // The card reads the clock itself: start it at NOW and let it keep running.
+ const RealDate=w.Date,shift=Number(process.env.NOW_MS)-RealDate.now();
+ w.Date=class extends RealDate{constructor(...a){if(a.length)super(...a);else super(RealDate.now()+shift);}static now(){return RealDate.now()+shift;}};
  w.eval(fs.readFileSync(process.env.CARD_JS,'utf8'));
- const id='vacuum.t90',yes={visible:true,read:true,execute:true},now=Date.now();
+ const id='vacuum.t90',yes={visible:true,read:true,execute:true},now=Number(process.env.NOW_MS);
  const sessions=[...Array(6)].map((_,i)=>({ts:now-i*86400000-3600000,type:'automatic',water:123.45+i*0.5,area:22.5+i*0.1,duration_s:1830,accounting_valid:true,exposure_complete:true,context:{m:1},segments:1,method:'area',evidence:'estimate',mopped_m2:21.7}));
  const tank={initialized:true,used_ml:1234.5,last_reset_ts:now-5*86400000,cycle_full_confirmed:true,automatic_sessions:sessions,
   calibration_factor:1.364,calibration_samples:5,calibration_history:[{ts:now-86400000,error_percent:-11.8,accepted:true,predicted_ml:3456.7,target_ml:3800}],
@@ -59,7 +66,7 @@ NUMERIC_DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{1,2}\.\d{1,2}\.\d{2
 
 
 def render(lang, clock="language"):
-    env = {**os.environ, "CARD_JS": str(CARD), "LANG_UI": lang, "CLOCK": clock}
+    env = {**os.environ, "CARD_JS": str(CARD), "LANG_UI": lang, "CLOCK": clock, "NOW_MS": str(NOW)}
     result = subprocess.run(["node", "-e", HARNESS], cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)

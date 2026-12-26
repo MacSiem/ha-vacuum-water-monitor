@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CARD = ROOT / "custom_components/ha_vacuum_water_monitor/www/ha-vacuum-water-monitor.js"
 # 2026-12-17 07:12 in Europe/Rome (the HA server zone of the harness).
 MORNING = int(datetime(2026, 12, 17, 6, 12, tzinfo=timezone.utc).timestamp() * 1000)
+# "Now" for the card: eight hours after MORNING. The weekly count looks seven
+# days back from the clock, so the harness must not follow the real date.
+NOW = MORNING + 8 * 3600000
 
 HARNESS = r"""
 const {JSDOM}=require('jsdom'),fs=require('fs');
@@ -24,8 +27,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const opt=JSON.parse(process.env.OPT);
 (async()=>{
  const dom=new JSDOM('<!doctype html><body></body>',{runScripts:'dangerously',url:'http://localhost/',pretendToBeVisual:true}),w=dom.window;
+ // The card reads the clock itself: start it at opt.now and let it keep running.
+ const RealDate=w.Date,shift=opt.now-RealDate.now();
+ w.Date=class extends RealDate{constructor(...a){if(a.length)super(...a);else super(RealDate.now()+shift);}static now(){return RealDate.now()+shift;}};
  w.eval(fs.readFileSync(process.env.CARD_JS,'utf8'));
- const id='vacuum.t90',yes={visible:true,read:true,execute:true},now=opt.now||Date.now(),morning=opt.morning;
+ const id='vacuum.t90',yes={visible:true,read:true,execute:true},now=opt.now,morning=opt.morning;
  const sessions=[...Array(opt.sessions)].map((_,i)=>({ts:i?now-i*3600000:morning,type:'automatic',water:120,area:22,duration_s:1800,accounting_valid:true,exposure_complete:true,context:{m:1},segments:1,method:'area',evidence:'estimate'}));
  const tank={initialized:true,used_ml:280,last_reset_ts:now-86400000,cycle_full_confirmed:true,automatic_sessions:sessions,
   calibration_factor:1.364,calibration_samples:5,calibration_history:[{ts:now-86400000,error_percent:-11.8,accepted:true}],refill_history:[{ts:now-86400000,source:'card'}]};
@@ -70,10 +76,10 @@ const opt=JSON.parse(process.env.OPT);
 
 
 def render(lang="en", clock="language", uncertainty=50, method="area", sessions=6,
-           source="prior", refills=0, mode="simultaneous", cs=None, now=None):
+           source="prior", refills=0, mode="simultaneous", cs=None):
     opt = {"lang": lang, "clock": clock, "uncertainty": uncertainty, "method": method,
            "sessions": sessions, "morning": MORNING, "source": source, "refills": refills, "mode": mode, "cs": cs,
-           "now": now}
+           "now": NOW}
     env = {**os.environ, "CARD_JS": str(CARD), "OPT": json.dumps(opt), "TZ": "America/Los_Angeles"}
     result = subprocess.run(["node", "-e", HARNESS], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     if result.returncode:
@@ -224,15 +230,14 @@ class UncertaintySourceTests(unittest.TestCase):
 
 class SupportReportLanguageTests(unittest.TestCase):
     def test_report_is_english_in_every_ui_language(self):
-        # One timestamp for every render: the report names times ("8:13 PM"),
-        # so renders a minute apart must not differ by the clock alone.
-        now = int(datetime.now(timezone.utc).timestamp() * 1000)
-        english = render("en", now=now)["report"]
+        # Every render shares NOW: the report names times ("8:13 PM"), so
+        # renders a minute apart must not differ by the clock alone.
+        english = render("en")["report"]
         for lang in ("pl", "it"):
-            report = render(lang, now=now)["report"]
+            report = render(lang)["report"]
             self.assertEqual(report, english)
         for word in ("Nieznane", "Niepewność", "zbiornik", "nieużyty", "gru", ",3"):
-            self.assertNotIn(word, render("pl", now=now)["report"])
+            self.assertNotIn(word, render("pl")["report"])
         self.assertIn("Estimate uncertainty: ±50%", english)
 
 
