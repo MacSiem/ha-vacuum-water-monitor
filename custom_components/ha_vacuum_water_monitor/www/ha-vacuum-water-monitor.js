@@ -4964,7 +4964,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     if (cfg.show_filter !== false && data.filterDays != null && !isNaN(data.filterDays)) {
       const filterColor = data.filterDays < 7 ? '#ef4444' : data.filterDays < 30 ? '#f59e0b' : '#22c55e';
-      extraRows += `<div class="row"><span class="row-label">${_vwmIcon('magnify')} ${this._waterText('Filter life')}</span><span class="row-val" style="color:${filterColor}">${this._formatUi().number(data.filterDays || 0, {maximumFractionDigits:0})} ${this._waterText('days')}</span></div>`;
+      // The state is carried by the icon (shape and colour); the number stays in the text colour.
+      const filterIcon = data.filterDays < 7 ? 'alarm-light-outline' : data.filterDays < 30 ? 'alert-outline' : 'check-circle-outline';
+      extraRows += `<div class="row"><span class="row-label">${_vwmIcon('magnify')} ${this._waterText('Filter life')}</span><span class="row-val"><span style="color:${filterColor}">${_vwmIcon(filterIcon)}</span> ${this._formatUi().number(data.filterDays || 0, {maximumFractionDigits:0})} ${this._waterText('days')}</span></div>`;
     }
     if (data.lastReset) {
       const automaticEvent = ['lid', 'dock_cleared', 'tank_reinserted'].includes(data.lastResetSource);
@@ -5062,7 +5064,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const critical = data.waterEmpty || (authoredPercent && percent!==null && warnPercent<=Number(cfg.critical_threshold||10)) || (!authoredPercent && forecast && runs<1);
       const tone = critical ? 'crit' : warning ? 'warn' : 'normal';
       const meter = percent == null ? '' : `<div class="vwm-meter ${tone}" role="progressbar" aria-label="${_esc(L.remaining)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
-      const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):this._lang==='it' ? 'Acqua del robot' : 'Robot water');
+      const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):this._lang==='it' ? (tile?'Acqua robot':'Acqua del robot') : 'Robot water');
       const shortValue = data.remainingL == null ? unknown : `${_vwmLitres(data.remainingL, this._litreLocale())} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
       if (tile) return `<div class="tab-content vwm-compact vwm-tile"><button type="button" class="vwm-tile-surface" id="vwm-expand" data-r6-open>
         <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null ? shortTankAdvisory || unknown : shortValue) + (dirtyShort ? ' · ' + dirtyShort : ''))}"><strong>${_esc(displayTitle)}</strong>
@@ -5419,7 +5421,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       reportRows.push(['nominal_time_resolution', JSON.stringify(nominal)]);
     }
     return `<details class="diagnostics"><summary>${this._setupText().diagnostics}</summary><div class="diagnostics-grid">${humanRows.map(([label, value]) => `<span class="diagnostics-label">${_esc(label)}</span><span class="diagnostics-value">${_esc(value)}</span>`).join('')}</div>
-      <details class="diagnostics-report"><summary>${pl ? 'Do zgłoszenia' : it ? 'Per la segnalazione' : 'For reporting'}</summary><pre id="vwm-diagnostic-report" tabindex="0" aria-label="${pl ? 'Szczegóły do zgłoszenia' : it ? 'Dettagli per la segnalazione' : 'Reporting details'}">${_esc(reportRows.map(([label,value]) => `${label}: ${value}`).join('\n'))}</pre><button type="button" id="vwm-copy-diagnostics">${pl ? 'Kopiuj' : it ? 'Copia' : 'Copy'}</button><span id="vwm-copy-status" role="status"></span></details></details>`;
+      <details class="diagnostics-report"><summary>${pl ? 'Do zgłoszenia' : it ? 'Per la segnalazione' : 'For reporting'}</summary><pre id="vwm-diagnostic-report" role="region" tabindex="0" aria-label="${pl ? 'Szczegóły do zgłoszenia' : it ? 'Dettagli per la segnalazione' : 'Reporting details'}">${_esc(reportRows.map(([label,value]) => `${label}: ${value}`).join('\n'))}</pre><button type="button" id="vwm-copy-diagnostics">${pl ? 'Kopiuj' : it ? 'Copia' : 'Copy'}</button><span id="vwm-copy-status" role="status"></span></details></details>`;
   }
 
   _formatUi() { return createFormatUi.forHass(this._hass); }
@@ -5556,7 +5558,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (items.length === 0) return '';
     const problem = data.waterEmpty || data.waterLow || data.waterShortage || data.dockCleanWaterProblem || data.dockDirtyWaterProblem;
     return `<details class="section-block dock-status" ${problem ? 'open' : ''}><summary class="section-title">${_vwmIcon('home-outline')} ${this._waterText('Dock Status')} · ${this._waterText(problem ? 'Station needs attention' : 'No station alert')}</summary>
-      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val" style="color:${item.color}">${item.icon ? _vwmIcon(item.icon) : ''} ${this._waterText(item.value)}</span></div>`).join('')}
+      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val">${item.icon ? `<span style="color:${item.color}">${_vwmIcon(item.icon)}</span>` : ''} ${this._waterText(item.value)}</span></div>`).join('')}
     </details>`;
   }
 
@@ -6542,10 +6544,10 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const tagSt = 'display:inline-block;max-width:100%;box-sizing:border-box;white-space:normal;padding:2px 7px;border-radius:6px;font-size:12px;font-weight:600;margin:1px 2px';
 
     const levelColor = (val) => {
-      if (val <= 6) return 'background:rgba(34,197,94,0.15);color:#16a34a';
-      if (val <= 12) return 'background:rgba(59,130,246,0.12);color:#3b82f6';
-      if (val <= 18) return 'background:rgba(245,158,11,0.12);color:#d97706';
-      return 'background:rgba(239,68,68,0.12);color:#ef4444';
+      if (val <= 6) return 'background:rgba(34,197,94,0.15);color:var(--bento-text)';
+      if (val <= 12) return 'background:rgba(59,130,246,0.12);color:var(--bento-text)';
+      if (val <= 18) return 'background:rgba(245,158,11,0.12);color:var(--bento-text)';
+      return 'background:rgba(239,68,68,0.12);color:var(--bento-text)';
     };
 
     const rows = models.map(([key, m]) => {
@@ -7522,7 +7524,7 @@ target:
         .refill-btn { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); border-radius: 8px; padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-family: var(--ha-font-family-body,var(--paper-font-body1_-_font-family,system-ui)); }
         .refill-btn:hover { background: rgba(59,130,246,0.25); }
         .alert-banner { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: #fca5a5; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 500; margin-bottom: 10px; }
-        .alert-warn { background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.3); color: #fcd34d; }
+        .alert-warn { background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.3); color: var(--bento-text); }
         .no-water-note { color: var(--bento-text-muted); font-size: 12px; text-align: center; padding: 12px 0; }
         /* Sections */
         .section-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bento-border); }
@@ -7727,7 +7729,7 @@ ha-card{display:block;container-type:inline-size}ha-card > .card{background:tran
 @supports (background:color-mix(in srgb, red 18%, white)){.vwm-icon{background:color-mix(in srgb,var(--primary-color,#2563eb) 18%,var(--card-background-color,#fff))}.vwm-icon.warn{background:color-mix(in srgb,var(--hat-warn,#fab219) 18%,var(--card-background-color,#fff))}.vwm-icon.crit{background:color-mix(in srgb,var(--hat-crit,#d03b3b) 18%,var(--card-background-color,#fff))}}
 .vwm-heading-copy{display:grid;min-width:0;flex:1}.vwm-heading-copy strong{font-size:16px;font-weight:600}.vwm-state-chip{font-size:12px!important;border:1px solid currentColor;border-radius:999px;padding:3px 8px}.vwm-state-chip.warn{color:var(--vwm-warn-text-computed,#9a5b05)}.vwm-state-chip.crit{color:var(--vwm-crit-text-computed,#b91c1c)}
 .vwm-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.vwm-value-row small{max-width:46%;white-space:normal;text-align:right}.card .vwm-main-value{font-size:28px!important;font-weight:600;line-height:1}.vwm-main-unit{font-size:14px!important;color:var(--secondary-text-color,#666)}
-.vwm-confidence{display:flex;justify-content:space-between;gap:8px;color:var(--secondary-text-color,#666)}.card .vwm-confidence span{font-size:12px!important}
+.vwm-confidence{display:flex;justify-content:space-between;gap:8px;color:var(--secondary-text-color,#666)}.card .vwm-confidence span{font-size:12px!important}.vwm-confidence span:first-child{white-space:nowrap;flex:0 0 auto}
 .r6-chart-axis{display:flex;justify-content:space-between;gap:8px;font-size:12px}.r6-history svg{display:block;width:100%;height:160px;border-bottom:1px solid var(--divider-color);overflow:visible}
 .r6-history table{width:100%;border-collapse:collapse;text-align:left}.r6-history th,.r6-history td{padding:6px}
 .r6-session-bar{display:grid;grid-template-columns:minmax(80px,auto) 1fr auto;gap:8px;align-items:center;font-size:14px}.r6-session-bar div{background:var(--divider-color,#ddd);height:12px}.r6-session-bar i{display:block;height:100%;background:var(--primary-color,#0284c7)}
@@ -7800,7 +7802,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-act.vwm-undo { flex:0 1 auto; background:transparent; }
 .card .vwm-action-status { margin:0; font-size:13px; line-height:1.4; color:var(--bento-text-secondary,#475569); }
 .card .vwm-action-status:empty { display:none; }
-.card .vwm-action-status.error { color:var(--error-color,#b91c1c); }
+.card .vwm-action-status.error { color:var(--bento-text); border-left:3px solid var(--error-color,#b91c1c); padding-left:8px; }
 .card .vwm-actions.compact { flex:1 1 100%; }
 .card .vwm-compact-actions .vwm-actions .vwm-act, .card .vwm-tile-action .vwm-act { border-radius:999px; }
 .card .vwm-compact-actions { align-items:flex-start; }
@@ -8501,6 +8503,7 @@ class HaVacuumWaterMonitorEditor extends HTMLElement {
     const pl = (this._hass?.locale?.language || this._hass?.language || 'en').startsWith('pl'), it = (this._hass?.locale?.language || this._hass?.language || 'en').startsWith('it');
     const labels = pl ? {title:'Tytuł', default_tab:'Zakładka początkowa', tabs:'Widoczne zakładki', show_help:'Pokaż pomoc', show_support:'Pokaż wsparcie', compact:'Dawny widok kompaktowy', variant:'Wariant karty', tap:'Dotknięcie karty'}
       : it ? {title:'Titolo', default_tab:'Scheda iniziale', tabs:'Schede visibili', show_help:'Mostra la guida', show_support:'Mostra il sostegno', compact:'Vecchia vista compatta', variant:'Variante della scheda', tap:'Tocco sulla scheda'} : {title:'Title', default_tab:'Default tab', tabs:'Visible tabs', show_help:'Show help', show_support:'Show support', compact:'Legacy compact view', variant:'Card variant', tap:'Card tap'};
+    const variantNames = pl ? {tile:'Kafelek',compact:'Kompaktowa',full:'Pełna'} : it ? {tile:'Riquadro',compact:'Compatta',full:'Completa'} : {tile:'Tile',compact:'Compact',full:'Full'};
     const tabs = [['water',pl?'Woda':it ? 'Acqua' : 'Water'],['history',pl?'Historia':it ? 'Cronologia' : 'History'],['maintenance',pl?'Konserwacja':it ? 'Manutenzione' : 'Maintenance'],['settings',pl?'Ustawienia':it ? 'Impostazioni' : 'Settings']];
     const visibleTabs = tabs.filter(([id])=>!Array.isArray(this._config.tabs)||this._config.tabs.includes(id));
     if (!visibleTabs.length) visibleTabs.push(tabs[0]);
@@ -8508,11 +8511,12 @@ class HaVacuumWaterMonitorEditor extends HTMLElement {
       :host {display:block;padding:16px;color:var(--primary-text-color);color-scheme:light;font-size:14px}
       :host(.bento-dark){color-scheme:dark}
       label {display:block;margin-block:12px} input,select {min-height:44px;max-width:100%;box-sizing:border-box;font-size:14px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:8px} fieldset{min-width:0} legend{font-size:14px}
+      label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:44px} input[type=checkbox]{min-height:0;width:20px;height:20px;padding:0;margin:0;flex:0 0 auto}
       :focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
       </style><h3>Vacuum Water Monitor</h3>
       <label for="cf_title">${labels.title}</label><input id="cf_title" value="${_esc(this._config.title ?? 'Vacuum Water Monitor')}">
       <label for="cf_default_tab">${labels.default_tab}</label><select id="cf_default_tab">${visibleTabs.map(([id,label])=>`<option value="${id}" ${this._config.default_tab===id?'selected':''}>${label}</option>`).join('')}</select>
-      <label for="cf_variant">${labels.variant}</label><select id="cf_variant"><option value="" ${!this._config.variant?'selected':''}>${pl?'Zgodny ze starą konfiguracją':it ? 'Configurazione precedente' : 'Legacy configuration'}</option>${['tile','compact','full'].map(v=>`<option value="${v}" ${this._config.variant===v?'selected':''}>${v}</option>`).join('')}</select>
+      <label for="cf_variant">${labels.variant}</label><select id="cf_variant"><option value="" ${!this._config.variant?'selected':''}>${pl?'Zgodny ze starą konfiguracją':it ? 'Configurazione precedente' : 'Legacy configuration'}</option>${['tile','compact','full'].map(v=>`<option value="${v}" ${this._config.variant===v?'selected':''}>${variantNames[v]}</option>`).join('')}</select>
       <label for="cf_tap_target">${labels.tap}</label><select id="cf_tap_target">${[['full',pl?'Pełna karta':it ? 'Scheda completa' : 'Full card'],['more-info',pl?'Więcej informacji HA':it ? 'Altre informazioni di HA' : 'HA more info'],['panel',pl?'Panel VWM':it ? 'Pannello VWM' : 'VWM panel']].map(([id,label])=>`<option value="${id}" ${(this._config.tap_target||'full')===id?'selected':''}>${label}</option>`).join('')}</select>
       <fieldset><legend>${labels.tabs}</legend>${tabs.map(([id,label])=>`<label><input type="checkbox" data-tab-option="${id}" ${!Array.isArray(this._config.tabs)||this._config.tabs.includes(id)?'checked':''}>${label}</label>`).join('')}</fieldset>
       ${['show_help','show_support',...(!this._config.variant?['compact']:[])].map(key=>`<label><input id="cf_${key}" type="checkbox" ${key==='compact' ? this._config[key]===true?'checked':'' : this._config[key]!==false?'checked':''}>${labels[key]}</label>`).join('')}`;

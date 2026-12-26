@@ -18,6 +18,12 @@ Update through HACS and restart Home Assistant. Settings, calibration, entities 
 - Downloaded diagnostics no longer contain phone names.
 - The list of dashboard backups shows a short local date and time; on a phone the raw time was cut off.
 - The open model list in Settings no longer makes the page wider than the screen on tablets; long labels wrap. Its tank sizes now use your language's number format (Polish "4000 ml" instead of "4,000 ml").
+- **Warnings and states are readable in the light theme.** The card's warning banner (card paused, history held, duplicate robot), the station states, filter life, the water-level labels in the model database and the message after a failed action now use the theme's text colour; the colour stays on the background, border or icon. Filter life also shows an icon that tells whether it is running out.
+- On a narrow phone the percentage in the compact card stays on one line.
+- Card editor: each checkbox is on the same line as its label, and the card variants have names (Tile, Compact, Full) in English, Polish and Italian instead of `tile`, `compact`, `full`. Your configuration is unchanged.
+- Polish: the Repair that asks you to confirm a full tank says that it is about a refill at the dock.
+- Italian: the title of the small tile is "Acqua robot", so it is no longer cut off in the Home Assistant font.
+- Screen readers get a named region for the diagnostic report.
 
 ## 5.17.0 (2026-12-18)
 

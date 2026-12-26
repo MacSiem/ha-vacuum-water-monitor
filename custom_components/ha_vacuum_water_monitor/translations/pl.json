@@ -84,7 +84,7 @@
         "step": {
           "confirm": {
             "title": "Czy zbiornik czystej wody robota {name} jest teraz pełny?",
-            "description": "Liczenie wody zaczyna się od pełnego zbiornika. Jeśli właśnie go napełniono (albo nie był używany od ostatniego napełnienia), wybierz Zatwierdź. Jeśli nie jest pełny, najpierw go napełnij. Po dolaniu potwierdź je raz na karcie albo włącz „Zawsze dolewam do pełna”, a kolejne dolania ze stacji będą liczone automatycznie."
+            "description": "Liczenie wody zaczyna się od pełnego zbiornika. Jeśli właśnie go napełniono (albo nie był używany od ostatniego napełnienia), wybierz Zatwierdź. Jeśli nie jest pełny, najpierw go napełnij. Po dolaniu w stacji potwierdź je raz na karcie albo włącz „Zawsze dolewam do pełna”, a kolejne dolania ze stacji będą liczone automatycznie."
           }
         },
         "abort": {
