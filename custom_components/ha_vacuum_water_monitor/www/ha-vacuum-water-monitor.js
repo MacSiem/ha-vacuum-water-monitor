@@ -7744,7 +7744,8 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 @container (max-width:279px){.vwm-tile-long{display:none}.vwm-tile-short{display:block}}
 /* Narrow tile: Refilled only, so the level text stays readable; the empty-tank action is one tap away in the open card. */
 @container (max-width:299px){.card .vwm-tile-action [data-vwm-act="empty"]{display:none}}
-@container (max-width:360px){.card .tab-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:480px){.card .tab-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:240px){.card .tab-nav{grid-template-columns:minmax(0,1fr)}}
 @container (max-width:180px){
   .card:has(.vwm-compact:not(.vwm-tile)){padding:8px}
   .vwm-compact:not(.vwm-tile){gap:8px}
