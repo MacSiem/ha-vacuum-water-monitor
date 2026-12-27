@@ -12,6 +12,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
+from . import dirty_tank
+
 REFILL_HISTORY_LIMIT = 20
 # Two refill reports this close together describe one physical refill (a lid
 # closed after the dock already cleared, a button pressed twice or as confirmation).
@@ -193,6 +195,7 @@ def apply_refill(
         # Water a vacuum-then-mop run still holds was drawn from the tank that
         # was just refilled; the phase detection itself goes on.
         state["sequential_phase"] = {**state["sequential_phase"], "pending_ml": 0.0, "candidate_ml": 0.0}
+        dirty_tank.phase_settled(state, 0.0)
     state["nominal_time_start_pending"] = state["cycle_full_confirmed"]
     state.pop("nominal_time_waiting_for_settings", None)
     record = {

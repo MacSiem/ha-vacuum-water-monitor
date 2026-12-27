@@ -14,6 +14,7 @@ Update through HACS and restart Home Assistant. Settings, calibration, entities 
 - An action or card used while the integration is not loaded gets a clear message in your language instead of "unknown action".
 
 ### Fixed
+- Water held while the robot phase is unknown stays in the dirty-water cycle in which it was used, even if it is settled after the tank was emptied.
 - The Repair for an unknown tank capacity opens correctly and lets you save its size.
 - Station status icons have stronger contrast in the light theme, and narrow card labels have more room.
 - If the integration could not start, it now cleans up after itself, so the next attempt starts fresh.

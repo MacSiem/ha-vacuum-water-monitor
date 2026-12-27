@@ -210,6 +210,57 @@ def add_water(state: dict[str, Any], amount_ml: float) -> None:
         state[STATE_KEY] = {**counted, "used_ml": round(max(0.0, used + amount_ml), 2)}
 
 
+def phase_snapshot(tracker: Any) -> dict[str, float]:
+    """Held amounts already present at an emptying, by phase bucket."""
+    tracker = tracker if isinstance(tracker, dict) else {}
+    return {key: max(0.0, _number(tracker.get(key + "_ml")) or 0.0)
+            for key in ("pending", "candidate")}
+
+
+def phase_transition(state: dict[str, Any], before: dict[str, Any], after: dict[str, Any],
+                     released: float) -> None:
+    """Carry emptying boundaries through candidate timeout or confirmation."""
+    counted = state.get(STATE_KEY)
+    if not isinstance(counted, dict):
+        return
+    counted = dict(counted)
+    for key in ("phase_excluded", "undo_phase_excluded"):
+        boundary = counted.get(key)
+        if not isinstance(boundary, dict):
+            continue
+        boundary = dict(boundary)
+        if before.get("candidate") and not after.get("candidate"):
+            if after.get("source") == "wash_after_exposure":
+                excluded = min(released, boundary.get("candidate", 0.0))
+                if key == "phase_excluded":
+                    counted["used_ml"] = round(max(0.0, (counted.get("used_ml") or 0.0) - excluded), 2)
+                counted[key + "_settled"] = round(counted.get(key + "_settled", 0.0) + excluded, 2)
+                boundary = {"pending": 0.0, "candidate": 0.0}
+            elif after.get("phase") == "unknown":
+                boundary = {"pending": round(boundary.get("pending", 0.0) + boundary.get("candidate", 0.0), 2),
+                            "candidate": 0.0}
+        counted[key] = boundary
+    state[STATE_KEY] = counted
+
+
+def phase_settled(state: dict[str, Any], share: float) -> None:
+    """Exclude old held water from the dirty cycle while retaining clean consumption."""
+    counted = state.get(STATE_KEY)
+    if not isinstance(counted, dict):
+        return
+    counted = dict(counted)
+    for key in ("phase_excluded", "undo_phase_excluded"):
+        boundary = counted.get(key)
+        if not isinstance(boundary, dict):
+            continue
+        excluded = round((boundary.get("pending", 0.0) + boundary.get("candidate", 0.0)) * share, 2)
+        if key == "phase_excluded":
+            counted["used_ml"] = round(max(0.0, (counted.get("used_ml") or 0.0) - excluded), 2)
+        counted[key + "_settled"] = round(counted.get(key + "_settled", 0.0) + excluded, 2)
+        counted[key] = {"pending": 0.0, "candidate": 0.0}
+    state[STATE_KEY] = counted
+
+
 def after_pass(state: dict[str, Any], before: Any, *, interrupted: bool, no_draw: bool) -> bool:
     """Close one accounting pass; True when the stored count changed."""
     counted = state.get(STATE_KEY)

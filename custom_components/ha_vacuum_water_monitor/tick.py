@@ -421,6 +421,7 @@ def _resolve_phase_tracker(state: dict[str, Any], now_ts: int, *, keep: bool = F
         _charge_consumption(state, held * share, "floor_mopping", "sequential_phase", estimation.LABELED_ESTIMATE,
                             now_ts, {"held_ml": held, "wet_share": share})
         charged = round(_number(state.get("used_ml"), 0) - used_before, 2)
+        dirty_tank.phase_settled(state, share if charged > 0 else 0.0)
         sessions = state.get("automatic_sessions")
         if (charged > 0 and not state.get("session_start_ts") and isinstance(sessions, list) and sessions
                 and isinstance(sessions[0], dict) and isinstance(sessions[0].get("water"), (int, float))
@@ -437,6 +438,8 @@ def _resolve_phase_tracker(state: dict[str, Any], now_ts: int, *, keep: bool = F
                 state.pop(key, None)
             else:
                 state[key] = value
+    if held <= 0:
+        dirty_tank.phase_settled(state, 0.0)
     if keep:
         state["sequential_phase"] = {**tracker, "pending_ml": 0.0, "candidate_ml": 0.0}
     else:
@@ -1247,6 +1250,7 @@ def _tick_device_pass(
                                + max(0.0, min(elapsed, 10.0)), 3)
     phase_bucket = None
     phase_release = 0.0
+    previous_phase = None
     phase_detection_live = not device.get("water_volume_sensor") and not (
         int(state.get("sequential_undetected_runs") or 0) >= phase_detection.MAX_UNDETECTED_RUNS
         and estimation.learned_wet_share(state) is None)
@@ -1260,6 +1264,7 @@ def _tick_device_pass(
                               else previous_duration / 60 if curr_duration_seconds is not None
                               and previous_duration is not None else phase_exposure)
             phase_tracker = phase_detection.new_tracker(start_exposure, now_ts)
+        previous_phase = phase_tracker
         phase_tracker, phase_bucket, phase_release = phase_detection.observe(
             phase_tracker, exposure=phase_exposure, washing=washing_now, explicit=explicit_phase, now_ts=now_ts)
     if phase_tracker is not None and phase_tracker != state.get("sequential_phase"):
@@ -1271,12 +1276,17 @@ def _tick_device_pass(
     state[_PASS_RUN_MODE_KEY] = run_mode
     if (cleaning_now or washing_now) and state.get("last_run_mode") != run_mode:
         state["last_run_mode"] = run_mode
+    phase_charged = 0.0
     if phase_release > 0:
         # Back on the floor after the wash: what was held since it was mopped.
+        used_before_phase = _number(state.get("used_ml"), 0)
         _charge_consumption(state, phase_release, "floor_mopping", "sequential_phase",
                             state.get("last_accounting_evidence") or estimation.LABELED_ESTIMATE, now_ts,
                             {"area_m2": phase_tracker.get("wet_exposure")} if curr_area is not None else {})
+        phase_charged = max(0.0, _number(state.get("used_ml"), 0) - used_before_phase)
         dirty = True
+    if previous_phase is not None:
+        dirty_tank.phase_transition(state, previous_phase, phase_tracker, phase_charged)
     drying_now = (curr_dock_status in phase_detection.DRYING_STATES or curr_status in phase_detection.DRYING_STATES
                   or _binary_active(_state_value(hass, device.get("mop_drying_sensor"))) is True)
     if phase_tracker is not None and drying_now and not cleaning_now and not washing_now:

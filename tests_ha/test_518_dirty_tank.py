@@ -306,3 +306,92 @@ async def test_a_damaged_count_is_dropped_and_the_balance_kept(hass, hass_storag
     await _vwm(hass)
     tank = await _tank(hass)
     assert "dirty_tank" not in tank and tank["used_ml"] == 1234
+
+
+async def test_emptied_excludes_held_water_from_previous_dirty_cycle(hass, freezer):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _step(hass, freezer, 61)
+    await _run(hass, freezer, minutes=4)
+    before = await _tank(hass)
+    assert before["sequential_phase"]["pending_ml"] == 80
+    await hass.services.async_call(DOMAIN, "mark_dirty_tank_emptied", {"entity_id": VAC}, blocking=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    for _ in range(10):
+        await _step(hass, freezer, 61)
+    tank = await _tank(hass)
+    assert tank["used_ml"] == 80
+    assert tank["dirty_tank"]["used_ml"] == 0
+    await _run(hass, freezer, minutes=5, settle=True)
+    tank = await _tank(hass)
+    assert tank["used_ml"] == 180
+    assert tank["dirty_tank"]["used_ml"] == 100
+
+
+async def test_undo_emptied_restores_held_water_to_previous_cycle(hass, hass_ws_client, freezer):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _count(hass, 900)
+    await _step(hass, freezer, 61)
+    await _run(hass, freezer, minutes=4)
+    client = await hass_ws_client(hass)
+    undo = (await _call(client, EMPTIED))["result"]["undo"]
+    # Drying ends the pending phase immediately, before the undo expires.
+    hass.states.async_set("sensor.bot_station", "drying")
+    await _step(hass, freezer, 1)
+    await hass.data[DOMAIN]["ticker"].run({VAC})
+    tank = await _tank(hass)
+    assert tank["used_ml"] == 80 and tank["dirty_tank"]["used_ml"] == 0
+    result = await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
+                                  "token": undo["token"]})
+    assert result["success"]
+    assert (await _tank(hass))["dirty_tank"]["used_ml"] == 980
+
+
+def test_held_boundaries_follow_phase_confirmation_and_timeout():
+    from custom_components.ha_vacuum_water_monitor import dirty_tank, phase_detection
+
+    state = {"dirty_tank": {"used_ml": 50, "phase_excluded": {"pending": 80, "candidate": 30}}}
+    before = {"candidate": True}
+    after = {"candidate": False, "phase": "wet", "source": "wash_after_exposure"}
+    dirty_tank.phase_transition(state, before, after, 50)
+    assert state["dirty_tank"]["used_ml"] == 20
+    assert state["dirty_tank"]["phase_excluded"] == {"pending": 0, "candidate": 0}
+
+    state = {"dirty_tank": {"used_ml": 0, "phase_excluded": {"pending": 80, "candidate": 30}}}
+    dirty_tank.phase_transition(state, before, {"candidate": False, "phase": "unknown"}, 0)
+    assert state["dirty_tank"]["phase_excluded"] == {"pending": 110, "candidate": 0}
+    dirty_tank.add_water(state, 70)  # 140 ml total held, learned wet share 50%
+    dirty_tank.phase_settled(state, 0.5)
+    assert state["dirty_tank"]["used_ml"] == 15
+
+
+async def test_undo_before_held_phase_settles(hass, hass_ws_client, freezer):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _count(hass, 900)
+    await _step(hass, freezer, 61)
+    await _run(hass, freezer, minutes=4)
+    client = await hass_ws_client(hass)
+    undo = (await _call(client, EMPTIED))["result"]["undo"]
+    result = await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
+                                  "token": undo["token"]})
+    assert result["success"]
+    hass.states.async_set("sensor.bot_station", "drying")
+    await _step(hass, freezer, 1)
+    await hass.data[DOMAIN]["ticker"].run({VAC})
+    tank = await _tank(hass)
+    assert tank["used_ml"] == 80 and tank["dirty_tank"]["used_ml"] == 980
+
+
+def test_refill_discards_old_phase_boundary():
+    from custom_components.ha_vacuum_water_monitor import dirty_tank, refill
+
+    state = {"sequential_phase": {"pending_ml": 80, "candidate_ml": 0},
+             "dirty_tank": {"used_ml": 0, "phase_excluded": {"pending": 80, "candidate": 0}}}
+    refill.apply_refill(state, 1000000, "service", rebaseline=True)
+    assert state["dirty_tank"]["phase_excluded"] == {"pending": 0, "candidate": 0}
+    dirty_tank.add_water(state, 100)
+    dirty_tank.phase_settled(state, 1)
+    assert state["dirty_tank"]["used_ml"] == 100

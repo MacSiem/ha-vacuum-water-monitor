@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .dirty_tank import (ACTION_SEQ_KEY as DIRTY_ACTION_SEQ_KEY, STATE_KEY as DIRTY_TANK_KEY, action_seq,
-                         add_water, new_count, sanitize as sanitize_dirty_tank)
+                         add_water, new_count, phase_snapshot, sanitize as sanitize_dirty_tank)
 from .refill import (REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_by_declared_practice,
                      confirm_same_refill, revert_unconfirmed_refill)
 from .const import (
@@ -1074,6 +1074,10 @@ class VacuumWaterStorage:
                 return deepcopy(state)  # a second press for the same emptied tank
             seq = int(state.get(DIRTY_ACTION_SEQ_KEY) or 0) + 1
             state[DIRTY_TANK_KEY] = new_count(when_ts, source)
+            state[DIRTY_TANK_KEY]["phase_excluded"] = phase_snapshot(state.get("sequential_phase"))
+            if before is not None:
+                state[DIRTY_TANK_KEY]["undo_phase_excluded"] = deepcopy(
+                    before.get("phase_excluded") or {"pending": 0.0, "candidate": 0.0})
             state[DIRTY_ACTION_SEQ_KEY] = seq
             data["tank_states"][vacuum_entity] = state
             await self._store.async_save(data)
@@ -1102,7 +1106,12 @@ class VacuumWaterStorage:
         since = state.pop(DIRTY_TANK_KEY, None) or {}
         if entry["before"] is not None:
             state[DIRTY_TANK_KEY] = deepcopy(entry["before"])
-            add_water(state, float(since.get("used_ml") or 0))
+            # Restore what this cycle excluded but the previous cycle would have counted.
+            correction = (float(since.get("phase_excluded_settled") or 0)
+                          - float(since.get("undo_phase_excluded_settled") or 0))
+            add_water(state, float(since.get("used_ml") or 0) + correction)
+            if "undo_phase_excluded" in since:
+                state[DIRTY_TANK_KEY]["phase_excluded"] = since["undo_phase_excluded"]
             if since.get("incomplete") is True:
                 state[DIRTY_TANK_KEY]["incomplete"] = True
         state[DIRTY_ACTION_SEQ_KEY] = entry["seq"] + 1
