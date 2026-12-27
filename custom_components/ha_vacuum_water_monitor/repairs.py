@@ -70,7 +70,9 @@ class CapacityFlow(_RobotFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
-        if user_input is not None:
+        # Home Assistant starts a repair flow with {"issue_id": ...}; that
+        # metadata is not the form submission.
+        if user_input is not None and "capacity_ml" in user_input:
             try:
                 await async_set_options(self.hass, self._vacuum, {"capacity_ml": user_input["capacity_ml"]})
             except ValueError:

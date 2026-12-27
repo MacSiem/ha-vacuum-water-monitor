@@ -5558,7 +5558,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (items.length === 0) return '';
     const problem = data.waterEmpty || data.waterLow || data.waterShortage || data.dockCleanWaterProblem || data.dockDirtyWaterProblem;
     return `<details class="section-block dock-status" ${problem ? 'open' : ''}><summary class="section-title">${_vwmIcon('home-outline')} ${this._waterText('Dock Status')} · ${this._waterText(problem ? 'Station needs attention' : 'No station alert')}</summary>
-      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val">${item.icon ? `<span style="color:${item.color}">${_vwmIcon(item.icon)}</span>` : ''} ${this._waterText(item.value)}</span></div>`).join('')}
+      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val">${item.icon ? `<span class="dock-status-icon ${item.color === '#22c55e' ? 'ok' : item.color === '#f59e0b' ? 'warn' : ''}" style="color:${item.color}">${_vwmIcon(item.icon)}</span>` : ''} ${this._waterText(item.value)}</span></div>`).join('')}
     </details>`;
   }
 
@@ -7719,6 +7719,8 @@ ha-card{display:block;container-type:inline-size}ha-card > .card{background:tran
 .vwm-compact small{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--secondary-text-color,#666)}
 .vwm-compact-heading,.vwm-compact-actions {display:flex; align-items:center; gap:12px}
 .vwm-compact-actions button{min-height:44px}
+.card .dock-status-icon.ok{color:#15803d!important}.card .dock-status-icon.warn{color:#a16207!important}
+:host(.bento-dark) .card .dock-status-icon.ok{color:#22c55e!important}:host(.bento-dark) .card .dock-status-icon.warn{color:#f59e0b!important}
 .card .vwm-compact-actions .refill-btn{background:var(--hat-primary-fill-computed,#2563eb)!important;color:var(--hat-on-primary-computed,#fff)!important;border:0;border-radius:999px;padding:8px 16px;font-weight:600}
 .card .vwm-compact-actions [data-r6-details],.card .vwm-tile-action .refill-btn{background:var(--hat-chip,var(--secondary-background-color,#f3f4f6))!important;color:var(--primary-text-color,#111827)!important;border:0;border-radius:999px;padding:8px 16px;font-weight:500}
 .card .vwm-compact-actions .refill-btn:disabled,.card .vwm-tile-action .refill-btn:disabled{opacity:.6}
@@ -7754,7 +7756,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
   .card .vwm-main-value{font-size:22px!important}
   .vwm-confidence{flex-wrap:wrap;gap:2px 6px}
   .vwm-compact-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-  .card .vwm-compact-actions button{width:100%;padding:8px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .vwm-compact-actions button{width:100%;padding:8px 4px;white-space:normal;overflow-wrap:anywhere}
 }
 /* 5.14.2: narrow-width readability of label/value rows */
 .card .row { flex-wrap:wrap; }
@@ -7808,6 +7810,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-compact-actions { align-items:flex-start; }
 .card .vwm-compact-actions .vwm-actions.compact { flex:1 1 12rem; }
 .card .vwm-compact-actions > [data-r6-details] { flex:0 0 auto; white-space:nowrap; }
+@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:anywhere}}
 .card button, .card summary, .card select, .card input:not([type="checkbox"]):not([type="radio"]) { min-height:44px; }
 .card button { min-width:44px; }
 .card .vwm-link { display:inline-flex; align-items:center; min-height:44px; }
@@ -7828,6 +7831,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
    card the action is shown; below that the tile keeps the value and opens the
    card for Refilled. */
 @container (max-width:239px){.card:has(.vwm-tile){padding:5px 4px 5px 7px}.vwm-tile .vwm-tile-surface{gap:6px}.vwm-tile .vwm-icon{width:24px;height:24px;flex:0 0 24px;--mdc-icon-size:16px}.card .vwm-tile-action .vwm-act{flex:0 0 40px!important;width:40px!important;min-width:40px;height:40px;min-height:40px}}
+@container (max-width:239px){.vwm-tile-copy strong{font-size:12px!important}}
 @container (max-width:157px){.card .vwm-tile-action{display:none}}
 /* While Undo is offered the tile shows only Undo, in place of Refilled and The
    tank is empty now, so the level and percentage stay whole during the countdown. */

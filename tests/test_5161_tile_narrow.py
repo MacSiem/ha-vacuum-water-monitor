@@ -36,6 +36,11 @@ class NarrowTileTests(unittest.TestCase):
         self.assertLess(self.css.index(BASE_ACTION), self.css.index(HIDE_ACTION))
         self.assertNotIn("@container (max-width:219px){.vwm-tile-action{display:none}}", self.css)
 
+    def test_compact_details_wraps_after_the_default_nowrap_rule(self):
+        default = ".card .vwm-compact-actions > [data-r6-details] { flex:0 0 auto; white-space:nowrap; }"
+        narrow = "@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:anywhere}}"
+        self.assertLess(self.css.index(default), self.css.index(narrow))
+
     def test_action_never_below_40_px(self):
         act = re.search(r"\.card \.vwm-tile-action \.vwm-act\{[^}]*\}", self.narrow).group(0)
         for prop in ("width", "min-width", "height", "min-height"):

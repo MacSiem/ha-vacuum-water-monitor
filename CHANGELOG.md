@@ -14,6 +14,8 @@ Update through HACS and restart Home Assistant. Settings, calibration, entities 
 - An action or card used while the integration is not loaded gets a clear message in your language instead of "unknown action".
 
 ### Fixed
+- The Repair for an unknown tank capacity opens correctly and lets you save its size.
+- Station status icons have stronger contrast in the light theme, and narrow card labels have more room.
 - If the integration could not start, it now cleans up after itself, so the next attempt starts fresh.
 - Downloaded diagnostics no longer contain phone names.
 - The list of dashboard backups shows a short local date and time; on a phone the raw time was cut off.
