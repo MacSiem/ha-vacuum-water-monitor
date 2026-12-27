@@ -449,3 +449,21 @@ async def test_refill_undo_then_dirty_undo_restores_previous_boundary(hass, hass
     assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
                                 "token": emptied["token"]}))["success"]
     assert (await _tank(hass))["dirty_tank"]["used_ml"] == 980
+
+
+@pytest.mark.parametrize("excluded,expected", [(0, 980), (30, 950)])
+async def test_dirty_undo_then_refill_undo_preserves_previous_boundary(hass, hass_ws_client, freezer, excluded, expected):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _count(hass, 900, phase_excluded={"pending": excluded, "candidate": 0})
+    await _step(hass, freezer, 601)
+    await _run(hass, freezer, minutes=4)
+    client = await hass_ws_client(hass)
+    emptied = (await _call(client, EMPTIED))["result"]["undo"]
+    refill = (await _call(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VAC}))["result"]["undo"]
+    assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC, "token": emptied["token"]}))["success"]
+    assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC, "token": refill["token"]}))["success"]
+    hass.states.async_set("sensor.bot_station", "drying")
+    await _step(hass, freezer, 1)
+    await hass.data[DOMAIN]["ticker"].run({VAC})
+    assert (await _tank(hass))["dirty_tank"]["used_ml"] == expected

@@ -1013,6 +1013,7 @@ class VacuumWaterStorage:
             "before": deepcopy(before),
             "after_reset_ts": int(after.get("last_reset_ts") or 0),
             "after_used_ml": after.get("used_ml"),
+            "dirty_undo_at_action": deepcopy(self._dirty_undo.get(vacuum_entity)),
         }
 
     def undo_offer(self, vacuum_entity: str) -> dict[str, Any] | None:
@@ -1071,9 +1072,15 @@ class VacuumWaterStorage:
                                         and current.get(DIRTY_ACTION_SEQ_KEY) != entry["before"].get(DIRTY_ACTION_SEQ_KEY))
                     same_cycle = (not active_new_cycle and isinstance(old_dirty, dict)
                                   and old_dirty.get("emptied_ts") == dirty_count.get("emptied_ts"))
+                    prior_offer = entry.get("dirty_undo_at_action")
+                    prior_cycle = prior_offer.get("before") if prior_offer else None
+                    undone_dirty = (dirty_offer is None and isinstance(prior_cycle, dict)
+                                    and current.get(DIRTY_ACTION_SEQ_KEY) == prior_offer.get("seq", 0) + 1
+                                    and prior_cycle.get("emptied_ts") == dirty_count.get("emptied_ts"))
+                    boundary_cycle = prior_cycle if undone_dirty else old_dirty if same_cycle else None
                     dirty_count["phase_excluded"] = deepcopy(
-                        old_dirty.get("phase_excluded", {"pending": 0.0, "candidate": 0.0})
-                        if same_cycle else held)
+                        boundary_cycle.get("phase_excluded", {"pending": 0.0, "candidate": 0.0})
+                        if boundary_cycle is not None else held)
                     if same_cycle and "undo_phase_excluded" in old_dirty:
                         dirty_count["undo_phase_excluded"] = deepcopy(old_dirty["undo_phase_excluded"])
                     previous = dirty_offer.get("before") if active_new_cycle else None
