@@ -406,9 +406,13 @@ def _is_number(value: Any) -> bool:
 def _sanitize_tank_state(state: dict[str, Any]) -> int:
     """Repair wrong types in one stored tank state in place; return the repair count."""
     repaired = 0
-    if DIRTY_TANK_KEY in state and sanitize_dirty_tank(state[DIRTY_TANK_KEY]) is None:
-        del state[DIRTY_TANK_KEY]
-        repaired += 1
+    if DIRTY_TANK_KEY in state:
+        old_dirty = deepcopy(state[DIRTY_TANK_KEY])
+        if sanitize_dirty_tank(state[DIRTY_TANK_KEY]) is None:
+            del state[DIRTY_TANK_KEY]
+            repaired += 1
+        elif old_dirty != state[DIRTY_TANK_KEY]:
+            repaired += 1
     defaults = VacuumWaterStorage.default_tank_state()
     for key, value in list(state.items()):
         default = defaults.get(key)
@@ -1054,6 +1058,31 @@ class VacuumWaterStorage:
                 restored.pop(key, None)
                 if key in current:
                     restored[key] = deepcopy(current[key])
+            # Refilled cleared the held phase and its dirty boundaries. Undo
+            # restores that phase, while independent dirty actions stay current.
+            if entry["kind"] == "refill" and isinstance(restored.get(DIRTY_TANK_KEY), dict):
+                old_dirty = entry["before"].get(DIRTY_TANK_KEY)
+                dirty_count = restored[DIRTY_TANK_KEY]
+                held = phase_snapshot(entry["before"].get("sequential_phase"))
+                if any(held.values()):
+                    dirty_offer = self._dirty_undo.get(vacuum_entity)
+                    active_new_cycle = (dirty_offer is not None
+                                        and dirty_offer.get("seq") == current.get(DIRTY_ACTION_SEQ_KEY)
+                                        and current.get(DIRTY_ACTION_SEQ_KEY) != entry["before"].get(DIRTY_ACTION_SEQ_KEY))
+                    same_cycle = (not active_new_cycle and isinstance(old_dirty, dict)
+                                  and old_dirty.get("emptied_ts") == dirty_count.get("emptied_ts"))
+                    dirty_count["phase_excluded"] = deepcopy(
+                        old_dirty.get("phase_excluded", {"pending": 0.0, "candidate": 0.0})
+                        if same_cycle else held)
+                    if same_cycle and "undo_phase_excluded" in old_dirty:
+                        dirty_count["undo_phase_excluded"] = deepcopy(old_dirty["undo_phase_excluded"])
+                    previous = dirty_offer.get("before") if active_new_cycle else None
+                    if isinstance(previous, dict) and "undo_phase_excluded" in dirty_count:
+                        same_previous = (isinstance(old_dirty, dict)
+                                         and previous.get("emptied_ts") == old_dirty.get("emptied_ts"))
+                        dirty_count["undo_phase_excluded"] = deepcopy(
+                            old_dirty.get("phase_excluded", {"pending": 0.0, "candidate": 0.0})
+                            if same_previous else held)
             data["tank_states"][vacuum_entity] = restored
             await self._store.async_save(data)
             self._data = data

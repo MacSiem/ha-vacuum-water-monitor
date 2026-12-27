@@ -395,3 +395,57 @@ def test_refill_discards_old_phase_boundary():
     dirty_tank.add_water(state, 100)
     dirty_tank.phase_settled(state, 1)
     assert state["dirty_tank"]["used_ml"] == 100
+
+
+@pytest.mark.parametrize("change_cycle", [False, True])
+async def test_refill_undo_restores_dirty_boundary_even_if_cycle_changes(hass, hass_ws_client, freezer, change_cycle):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _step(hass, freezer, 601)
+    await _run(hass, freezer, minutes=4)
+    client = await hass_ws_client(hass)
+    assert (await _tank(hass))["sequential_phase"]["pending_ml"] == 80
+    if not change_cycle:
+        assert (await _call(client, EMPTIED))["success"]
+    refill = (await _call(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VAC}))["result"]["undo"]
+    if change_cycle:
+        assert (await _call(client, EMPTIED))["success"]
+    assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
+                                "token": refill["token"]}))["success"]
+    hass.states.async_set("sensor.bot_station", "drying")
+    await _step(hass, freezer, 1)
+    await hass.data[DOMAIN]["ticker"].run({VAC})
+    tank = await _tank(hass)
+    assert tank["used_ml"] == 80 and tank["dirty_tank"]["used_ml"] == 0
+
+
+def test_damaged_phase_boundaries_are_sanitized():
+    from custom_components.ha_vacuum_water_monitor import dirty_tank
+    count = dirty_tank.sanitize({"emptied_ts": 1, "used_ml": 0,
+        "phase_excluded": {"pending": "bad", "candidate": float("nan")},
+        "undo_phase_excluded": {"pending": None, "candidate": -2},
+        "phase_excluded_settled": "bad", "undo_phase_excluded_settled": float("inf")})
+    state = {"dirty_tank": count}
+    dirty_tank.phase_transition(state, {"candidate": True}, {"phase": "unknown"}, 0)
+    dirty_tank.phase_settled(state, 1)
+    assert state["dirty_tank"]["incomplete"] is True
+
+
+async def test_refill_undo_then_dirty_undo_restores_previous_boundary(hass, hass_ws_client, freezer):
+    await _t90(hass)
+    await hass.services.async_call(DOMAIN, "mark_refilled", {"entity_id": VAC}, blocking=True)
+    await _count(hass, 900)
+    await _step(hass, freezer, 601)
+    await _run(hass, freezer, minutes=4)
+    client = await hass_ws_client(hass)
+    refill = (await _call(client, {"type": f"{DOMAIN}/reset_tank", "vacuum_entity": VAC}))["result"]["undo"]
+    emptied = (await _call(client, EMPTIED))["result"]["undo"]
+    assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
+                                "token": refill["token"]}))["success"]
+    hass.states.async_set("sensor.bot_station", "drying")
+    await _step(hass, freezer, 1)
+    await hass.data[DOMAIN]["ticker"].run({VAC})
+    assert (await _tank(hass))["dirty_tank"]["used_ml"] == 0
+    assert (await _call(client, {"type": f"{DOMAIN}/undo_action", "vacuum_entity": VAC,
+                                "token": emptied["token"]}))["success"]
+    assert (await _tank(hass))["dirty_tank"]["used_ml"] == 980

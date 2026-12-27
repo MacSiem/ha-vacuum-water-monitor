@@ -285,4 +285,28 @@ def sanitize(value: Any) -> dict[str, Any] | None:
     """A stored count with usable numbers, or None (a damaged file must not stop the tick)."""
     if not isinstance(value, dict) or not _number(value.get("emptied_ts")) or _number(value.get("used_ml")) is None:
         return None
+    damaged = False
+    for key in ("phase_excluded", "undo_phase_excluded"):
+        if key not in value:
+            continue
+        boundary = value[key]
+        if not isinstance(boundary, dict):
+            boundary = {}
+            damaged = True
+        normalized = {}
+        for bucket in ("pending", "candidate"):
+            number = _number(boundary.get(bucket))
+            if number is None or number < 0:
+                damaged = True
+                number = 0.0
+            normalized[bucket] = number
+        value[key] = normalized
+    for key in ("phase_excluded_settled", "undo_phase_excluded_settled"):
+        if key in value:
+            number = _number(value[key])
+            if number is None or number < 0:
+                value[key] = 0.0
+                damaged = True
+    if damaged:
+        value["incomplete"] = True
     return value
