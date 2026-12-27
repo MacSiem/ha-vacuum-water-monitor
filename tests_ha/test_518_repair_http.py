@@ -20,7 +20,11 @@ DOMAIN = "ha_vacuum_water_monitor"
 )
 async def test_repair_http_flow(hass, hass_client, monkeypatch, check, step, submission, action, expected):
     assert await async_setup_component(hass, "repairs", {})
-    hass.data["repairs"]["platforms"] = {DOMAIN: repairs}
+    class RepairPlatforms(dict):
+        async def async_get_platform(self, domain):
+            return self.get(domain)
+
+    hass.data["repairs"]["platforms"] = RepairPlatforms({DOMAIN: repairs})
     monkeypatch.setattr(repairs, "async_reports", AsyncMock(return_value=[
         {"vacuum_entity": "vacuum.robot", "name": "Robot", "checks": []},
         {"vacuum_entity": "vacuum.native", "name": "Native", "checks": []},

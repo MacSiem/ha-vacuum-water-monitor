@@ -7756,7 +7756,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
   .card .vwm-main-value{font-size:22px!important}
   .vwm-confidence{flex-wrap:wrap;gap:2px 6px}
   .vwm-compact-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-  .card .vwm-compact-actions button{width:100%;padding:8px 4px;white-space:normal;overflow-wrap:anywhere}
+  .card .vwm-compact-actions button{width:100%;padding:8px 4px;white-space:normal;overflow-wrap:normal;word-break:normal}
 }
 /* 5.14.2: narrow-width readability of label/value rows */
 .card .row { flex-wrap:wrap; }
@@ -7810,7 +7810,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
 .card .vwm-compact-actions { align-items:flex-start; }
 .card .vwm-compact-actions .vwm-actions.compact { flex:1 1 12rem; }
 .card .vwm-compact-actions > [data-r6-details] { flex:0 0 auto; white-space:nowrap; }
-@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:anywhere}}
+@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:normal;word-break:normal}}
 .card button, .card summary, .card select, .card input:not([type="checkbox"]):not([type="radio"]) { min-height:44px; }
 .card button { min-width:44px; }
 .card .vwm-link { display:inline-flex; align-items:center; min-height:44px; }

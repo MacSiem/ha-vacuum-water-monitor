@@ -1,6 +1,7 @@
 """5.18.0: actions and commands exist without a loaded entry; a failed setup leaves nothing behind."""
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -10,7 +11,8 @@ from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import translation
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from .test_ha_runtime import DOMAIN, VACUUM, _setup
 
@@ -33,6 +35,9 @@ async def test_without_an_entry_the_action_says_not_loaded(hass, action):
     for language, word in (("en", "not loaded"), ("pl", "nie jest załadowany"), ("it", "non è caricato")):
         texts = await translation.async_get_translations(hass, language, "exceptions", {DOMAIN})
         assert word in texts[f"component.{DOMAIN}.exceptions.not_loaded.message"]
+    # Translation setup can schedule Home Assistant Store writes; flush them.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=60))
+    await hass.async_block_till_done()
 
 
 async def test_permissions_come_before_not_loaded(hass, hass_ws_client, hass_admin_user):

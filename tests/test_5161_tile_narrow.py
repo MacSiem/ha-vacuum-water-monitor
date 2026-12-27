@@ -38,7 +38,7 @@ class NarrowTileTests(unittest.TestCase):
 
     def test_compact_details_wraps_after_the_default_nowrap_rule(self):
         default = ".card .vwm-compact-actions > [data-r6-details] { flex:0 0 auto; white-space:nowrap; }"
-        narrow = "@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:anywhere}}"
+        narrow = "@container (max-width:180px){.card .vwm-compact-actions > [data-r6-details]{white-space:normal;overflow-wrap:normal;word-break:normal}}"
         self.assertLess(self.css.index(default), self.css.index(narrow))
 
     def test_action_never_below_40_px(self):
