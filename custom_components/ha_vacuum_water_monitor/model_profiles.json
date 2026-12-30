@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
   "dataset_version": "6.2.4",
-  "cutoff_date": "2026-12-11",
+  "cutoff_date": "2026-12-30",
   "profiles": {
     "cecotec_conga_3290": {
       "identifiers": [
@@ -3949,7 +3949,11 @@
     },
     "mova_v50_ultra_complete": {
       "identifiers": [
-        "MOVA V50 Ultra Complete"
+        "MOVA V50 Ultra Complete",
+        "mova.vacuum.r2582a",
+        "mova.vacuum.r2582c",
+        "mova.vacuum.r2582h",
+        "mova.vacuum.r2582k"
       ],
       "manufacturer": "MOVA",
       "model": "V50 Ultra Complete",
@@ -3990,6 +3994,13 @@
         "rate_signal": null
       },
       "provenance": [
+        {
+          "source_type": "integration_documentation",
+          "url": "https://dv.tasshack.com/guide/more/supported-devices",
+          "claim": "Upstream lists mova.vacuum.r2582a, r2582c, r2582h and r2582k as V50 Ultra Complete. r2582h was observed as the Home Assistant registry model of a V50 Ultra Complete (dreame_vacuum v2.0.5, manufacturer Dreametech). Identity evidence only; regional hardware equivalence stays unverified and no consumption claims are made. trouver.vacuum.r2582r (another brand) is not mapped.",
+          "last_verified": "2026-12-30",
+          "retrieval_status": "read"
+        },
         {
           "source_type": "manufacturer_product",
           "url": "https://www.mova.tech/products/mova-v50-ultra-robot-vacuum",

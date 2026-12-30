@@ -449,6 +449,10 @@ def _config_entries(device: Any) -> set[str]:
     return set()
 
 
+_ROOM_LEVEL_ROLES = frozenset({"cleaning_mode_entity", "mop_intensity_entity", "mop_mode_entity",
+                               "route_entity", "passes_entity"})
+
+
 def _role_score(
     record: Any, role: str, exact_identifiers: set[str], integration_adapter: Any
 ) -> int:
@@ -459,7 +463,9 @@ def _role_score(
     setting_domains.update(CONTEXT_SETTING_ROLES)
     setting_domains["current_phase_sensor"] = "sensor"
     setting_domains.update({key + "_sensor": "sensor" for key in ("clean_water_tank_status", "dirty_water_tank_status", "low_water_warning", "drainage_status", "station_drainage_status")})
-    if role in CONTEXT_SETTING_ROLES and re.search(r"(?:^|_)(?:segment|room)_?\d+_", str(_value(record, "unique_id") or "").lower()):
+    # One room's setting is not the robot's. Next to the per-room selects the
+    # robot-wide control would also be ambiguous and stay unbound.
+    if (role in CONTEXT_SETTING_ROLES or role in _ROOM_LEVEL_ROLES) and re.search(r"(?:^|_)(?:segment|room)_?\d+_", str(_value(record, "unique_id") or "").lower()):
         return 0
     if role in setting_domains:
         allowed = setting_domains[role]

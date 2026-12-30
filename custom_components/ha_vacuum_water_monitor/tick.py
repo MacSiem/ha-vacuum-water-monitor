@@ -22,6 +22,7 @@ from .profiles import resolve_consumption_profile, CONSUMPTION_SETTINGS, _compat
 from . import profiles as consumption_profiles
 from . import accounting_v2
 from . import dirty_tank
+from . import dreame_shortcut
 from . import estimation
 from . import nominal_time_learning, phase_detection, physical_learning, split_observation
 from .const import VERSION
@@ -1048,6 +1049,18 @@ def _tick_device_pass(
     # the vacuum entity still reports docked. Such a phase starts the lock only
     # right after a settled dock observation; the cached readings must still be
     # fresh and must match when the controls unlock.
+    # A shortcut runs its own stored settings (see dreame_shortcut). An explicit
+    # cleaning state means another task, whatever the flag still says.
+    shortcut_settings = None
+    if dreame:
+        shortcut = (dreame_shortcut.running(getattr(vac, "attributes", None))
+                    if curr_status not in _ACTIVE_CLEANING_STATES else None)
+        state["dreame_shortcut"] = dreame_shortcut.follow(
+            state.get("dreame_shortcut"), shortcut, started=(getattr(vac, "attributes", None) or {}).get("started"),
+            area=curr_area, now_ts=now_ts, max_gap_ms=MAX_ACTIVE_INTERVAL_SECONDS * 1000,
+            epoch=_DREAME_PROCESS_EPOCH)
+        if shortcut is not None:
+            shortcut_settings = dreame_shortcut.settings(shortcut[1], state["dreame_shortcut"]["stage"])
     prerun_phase = bool(curr_status in MOP_WASH_STATES or curr_status == "clean_add_water"
                         or curr_dock_status in DOCK_WASH_STATES
                         or curr_dock_status in {"adding_water", "clean_add_water"}
@@ -1082,6 +1095,8 @@ def _tick_device_pass(
         "docking", "paused", "extra_cleaning", "heading_to_extra_cleaning",
         # Back at the station the controls can unlock a moment after the state.
         "waiting_for_task", "auto_emptying", *end_states}
+    if shortcut_settings is not None:
+        lock_states = lock_states | {"shortcut"}
     locked_active = bool(dreame and cache.get("started_ts") and curr_status in lock_states
                          and 0 <= now_ts - cache["started_ts"] <= 12 * 3600 * 1000)
     used_locked_value = False
@@ -1121,7 +1136,18 @@ def _tick_device_pass(
                                   "min": safe_number("min"), "max": safe_number("max"),
                                   "source": hashlib.sha256(identity.encode()).hexdigest()[:16],
                                   "source_registry_id": registry_id, "source_entity": entity_id}
-        if dreame and (role in locked_roles or role in _DREAME_MOP_CONTROLS):
+        shortcut_value = (shortcut_settings or {}).get(role)
+        if shortcut_value is not None or (shortcut_settings is not None and role in dreame_shortcut.SETTING_FIELDS
+                                          and shortcut_settings["cleaning_mode_entity"] != "sweeping"):
+            # The selected value does not apply now. Keep it fresh for the
+            # moment after the shortcut, when the control is still locked.
+            item["value"] = shortcut_value
+            if value is not None:
+                cached_values[key] = {**deepcopy(item), "value": value}
+            if key in cached_values and 0 <= now_ts - cache_times.get(key, now_ts) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000:
+                cache_times[key] = now_ts
+            pending.pop(key, None)
+        elif dreame and (role in locked_roles or role in _DREAME_MOP_CONTROLS):
             previous = cached_values.get(key)
             if value is not None:
                 expected = pending.get(key)
@@ -1175,7 +1201,7 @@ def _tick_device_pass(
         if role == "cleaning_mode_entity":
             cleaning_mode = item["value"]
         elif role == "mop_intensity_entity":
-            if mop_intensity is None and item["value"] is not None:
+            if item["value"] is not None and (mop_intensity is None or shortcut_value is not None):
                 mop_intensity = mop_intensity_raw = item["value"]
         else:
             observed_settings[key] = item
@@ -1191,6 +1217,14 @@ def _tick_device_pass(
     if (dreame and mode and genius and genius["value"] == "off"
             and mode_obj is not None and str(mode_obj.state).lower() == "unavailable"):
         mode["value"] = "not_applicable"
+    # Dreame hides the mop controls for as long as only vacuuming is selected (or
+    # a shortcut only vacuums). No water depends on them then.
+    if dreame and cleaning_mode == "sweeping":
+        for role in _DREAME_MOP_CONTROLS - {"mop_intensity_entity"}:
+            control = observed_settings.get(role.removeprefix("context_").removesuffix("_entity"))
+            if control and control["value"] is None and str(getattr(
+                    hass.states.get(control["source_entity"]), "state", "")).lower() == "unavailable":
+                control["value"] = "not_applicable"
     # Dreame offers only the wash threshold of the selected frequency type; the
     # other one stays unavailable for as long as that type is selected.
     wash_frequency = (observed_settings.get("wash_frequency") or {}).get("value")
