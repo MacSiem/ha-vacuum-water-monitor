@@ -22,6 +22,7 @@ from .profiles import resolve_consumption_profile, CONSUMPTION_SETTINGS, _compat
 from . import profiles as consumption_profiles
 from . import accounting_v2
 from . import dirty_tank
+from . import dreame_shortcut
 from . import estimation
 from . import nominal_time_learning, phase_detection, physical_learning, split_observation
 from .const import VERSION
@@ -31,6 +32,11 @@ _DREAME_PROCESS_EPOCH = uuid.uuid4().hex
 
 _OBSERVED_WASH_ROLES = ("wash_mode_entity", "wash_frequency_entity", "wash_area_threshold_entity",
                         "wash_time_threshold_entity", "wash_temperature_entity")
+_DREAME_MOP_CONTROLS = frozenset({"context_wetness_level_entity", "context_mop_temperature_entity",
+                                  "context_mop_pressure_entity", "mop_intensity_entity"})
+# The numeric threshold that belongs to each Dreame mop-wash frequency type.
+_DREAME_WASH_THRESHOLDS = {"by_area": "wash_area_threshold", "by_time": "wash_time_threshold",
+                           "by_room": None, "intelligent": None}
 from .refill import USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_same_refill, FULL_CONFIRMATION_SOURCES, anchor_scope_matches
 
 MOP_WASH_STATES = {
@@ -953,6 +959,10 @@ def _tick_device_pass(
     # missing optional setting in the water balance. In particular, a dock
     # can wash while the vacuum entity still says "docked" or "charging".
     docked_states = {"docked", "charging", "charging_complete", "charging_completed"}
+    if device.get("integration_adapter") == "dreame_vacuum":
+        # Dreame reports this robot state while it sits idle at the station;
+        # the vacuum entity must still say "docked" (checked below).
+        docked_states.add("waiting_for_task")
     previous_dock_status = state.get("last_dock_status")
     gap_start = _positive_number(state.get("gap_started_ts"))
     previous_area = _float_or_none(state.get("last_area"))
@@ -994,12 +1004,24 @@ def _tick_device_pass(
     # range/unit are provenance; it is not itself a volumetric measurement.
     observed_settings = {}
     # These Dreame controls are deliberately unavailable while a task is
-    # started (upstream PROPERTY_AVAILABILITY). Cache only actual readings,
-    # tied to the complete binding and vacuum; a missing entity is not a lock.
+    # started, or while its settings are locked (upstream PROPERTY_AVAILABILITY:
+    # ``started`` / ``scheduled_clean``). Cache only actual readings, tied to
+    # the complete binding and vacuum; a missing entity is not a lock.
     locked_roles = {"context_cleaning_route_entity", "context_auto_rewashing_entity",
                     "context_auto_recleaning_entity", "context_cleangenius_entity",
-                    "context_cleangenius_mode_entity", "wash_frequency_entity", "cleaning_mode_entity"}
+                    "context_cleangenius_mode_entity", "wash_frequency_entity", "cleaning_mode_entity",
+                    "context_customized_cleaning_entity", "context_mopping_type_entity",
+                    "context_wider_corner_coverage_switch_entity",
+                    "context_wider_corner_coverage_select_entity"}
     dreame = device.get("integration_adapter") == "dreame_vacuum"
+    # The mop controls have other reasons to be unavailable than a running task.
+    # They count as locked only together with a control that a task always locks;
+    # one that drops out on its own is still a lost reading.
+    if dreame and any(
+            device.get(role) and str(getattr(hass.states.get(device[role]), "state", "")).lower() == "unavailable"
+            for role in ("context_customized_cleaning_entity", "context_cleaning_route_entity",
+                         "context_cleangenius_entity", "wash_frequency_entity")):
+        locked_roles |= _DREAME_MOP_CONTROLS
     vacuum_registry_id = None
     if dreame:
         try:
@@ -1027,9 +1049,23 @@ def _tick_device_pass(
     # the vacuum entity still reports docked. Such a phase starts the lock only
     # right after a settled dock observation; the cached readings must still be
     # fresh and must match when the controls unlock.
+    # A shortcut runs its own stored settings (see dreame_shortcut). An explicit
+    # cleaning state means another task, whatever the flag still says.
+    shortcut_settings = None
+    if dreame:
+        shortcut = (dreame_shortcut.running(getattr(vac, "attributes", None))
+                    if curr_status not in _ACTIVE_CLEANING_STATES else None)
+        state["dreame_shortcut"] = dreame_shortcut.follow(
+            state.get("dreame_shortcut"), shortcut, started=(getattr(vac, "attributes", None) or {}).get("started"),
+            area=curr_area, now_ts=now_ts, max_gap_ms=MAX_ACTIVE_INTERVAL_SECONDS * 1000,
+            epoch=_DREAME_PROCESS_EPOCH)
+        if shortcut is not None:
+            shortcut_settings = dreame_shortcut.settings(shortcut[1], state["dreame_shortcut"]["stage"])
     prerun_phase = bool(curr_status in MOP_WASH_STATES or curr_status == "clean_add_water"
                         or curr_dock_status in DOCK_WASH_STATES
-                        or curr_dock_status in {"adding_water", "clean_add_water"})
+                        or curr_dock_status in {"adding_water", "clean_add_water"}
+                        # A task can also be announced as paused just before it runs.
+                        or curr_status == "paused")
     if dreame and cache.get("started_ts"):
         if curr_status in end_states and not active_task and not prerun_phase:
             if cache.get("ended_ts") and not cache.get("pending"):
@@ -1056,7 +1092,11 @@ def _tick_device_pass(
         cache.setdefault("started_ts", now_ts)
     lock_states = _ACTIVE_CLEANING_STATES | MOP_WASH_STATES | {
         "clean_add_water", "returning", "returning_home", "returning_to_drain",
-        "docking", *end_states}
+        "docking", "paused", "extra_cleaning", "heading_to_extra_cleaning",
+        # Back at the station the controls can unlock a moment after the state.
+        "waiting_for_task", "auto_emptying", *end_states}
+    if shortcut_settings is not None:
+        lock_states = lock_states | {"shortcut"}
     locked_active = bool(dreame and cache.get("started_ts") and curr_status in lock_states
                          and 0 <= now_ts - cache["started_ts"] <= 12 * 3600 * 1000)
     used_locked_value = False
@@ -1068,8 +1108,11 @@ def _tick_device_pass(
     # slot stays unknown (no learning), but it does not interrupt the balance.
     dock_unavailable = cache.setdefault("dock_unavailable", {})
     hidden_before_task = set()
-    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, "cleaning_mode_entity"):
-        if role == "cleaning_mode_entity" and not dreame:
+    # Cached through the lock like the others, but not observed settings: they
+    # keep their own place in the rate settings.
+    rate_roles = ("cleaning_mode_entity", "mop_intensity_entity")
+    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, *rate_roles):
+        if role in rate_roles and not dreame:
             continue
         entity_id = device.get(role)
         if not entity_id:
@@ -1093,7 +1136,18 @@ def _tick_device_pass(
                                   "min": safe_number("min"), "max": safe_number("max"),
                                   "source": hashlib.sha256(identity.encode()).hexdigest()[:16],
                                   "source_registry_id": registry_id, "source_entity": entity_id}
-        if dreame and role in locked_roles:
+        shortcut_value = (shortcut_settings or {}).get(role)
+        if shortcut_value is not None or (shortcut_settings is not None and role in dreame_shortcut.SETTING_FIELDS
+                                          and shortcut_settings["cleaning_mode_entity"] != "sweeping"):
+            # The selected value does not apply now. Keep it fresh for the
+            # moment after the shortcut, when the control is still locked.
+            item["value"] = shortcut_value
+            if value is not None:
+                cached_values[key] = {**deepcopy(item), "value": value}
+            if key in cached_values and 0 <= now_ts - cache_times.get(key, now_ts) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000:
+                cache_times[key] = now_ts
+            pending.pop(key, None)
+        elif dreame and (role in locked_roles or role in _DREAME_MOP_CONTROLS):
             previous = cached_values.get(key)
             if value is not None:
                 expected = pending.get(key)
@@ -1104,7 +1158,7 @@ def _tick_device_pass(
                 cached_values[key] = deepcopy(item)
                 cache_times[key] = now_ts
             elif (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
-                  and locked_active and isinstance(previous, dict)
+                  and role in locked_roles and locked_active and isinstance(previous, dict)
                   and previous.get("source") == item["source"]
                   and 0 <= now_ts - cache_times.get(key, 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
                 item = deepcopy(previous)
@@ -1124,7 +1178,7 @@ def _tick_device_pass(
                     pending.pop(key, None)
                 cached_values.pop(key, None)
                 cache_times.pop(key, None)
-        if dreame and role != "cleaning_mode_entity":
+        if dreame and role not in rate_roles:
             unavailable_now = obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
             hidden = dock_unavailable.get(key)
             if not unavailable_now or value is not None:
@@ -1146,9 +1200,13 @@ def _tick_device_pass(
                 dock_unavailable.pop(key, None)
         if role == "cleaning_mode_entity":
             cleaning_mode = item["value"]
+        elif role == "mop_intensity_entity":
+            if item["value"] is not None and (mop_intensity is None or shortcut_value is not None):
+                mop_intensity = mop_intensity_raw = item["value"]
         else:
             observed_settings[key] = item
     live_settings["cleaning_mode"] = cleaning_mode
+    live_settings["water_level"] = mop_intensity
     # Only CleanGenius explains controls that are unavailable while docked.
     if (observed_settings.get("cleangenius") or {}).get("value") in (None, "off"):
         hidden_before_task.clear()
@@ -1159,6 +1217,25 @@ def _tick_device_pass(
     if (dreame and mode and genius and genius["value"] == "off"
             and mode_obj is not None and str(mode_obj.state).lower() == "unavailable"):
         mode["value"] = "not_applicable"
+    # Dreame hides the mop controls for as long as only vacuuming is selected (or
+    # a shortcut only vacuums). No water depends on them then.
+    if dreame and cleaning_mode == "sweeping":
+        for role in _DREAME_MOP_CONTROLS - {"mop_intensity_entity"}:
+            control = observed_settings.get(role.removeprefix("context_").removesuffix("_entity"))
+            if control and control["value"] is None and str(getattr(
+                    hass.states.get(control["source_entity"]), "state", "")).lower() == "unavailable":
+                control["value"] = "not_applicable"
+    # Dreame offers only the wash threshold of the selected frequency type; the
+    # other one stays unavailable for as long as that type is selected.
+    wash_frequency = (observed_settings.get("wash_frequency") or {}).get("value")
+    if dreame and wash_frequency in _DREAME_WASH_THRESHOLDS:
+        for key in ("wash_area_threshold", "wash_time_threshold"):
+            threshold = observed_settings.get(key)
+            if not threshold or key == _DREAME_WASH_THRESHOLDS[wash_frequency]:
+                continue
+            threshold_obj = hass.states.get(threshold["source_entity"])
+            if threshold_obj is not None and str(threshold_obj.state).lower() == "unavailable":
+                threshold["value"] = "not_applicable"
     # The same bound wash/route control can also appear in the legacy context.
     for role in tuple(live_settings):
         if not role.endswith("_entity") or not device.get(role):
@@ -1587,6 +1664,7 @@ def _tick_device_pass(
                                   ("cleaning_mode", "cleaning_mode_entity")):
                 if device.get(role):
                     settings_context[setting] = (cleaning_mode if setting == "cleaning_mode" else
+                                                 mop_intensity if setting == "water_level" else
                                                  _normalized_signal(_state_value(hass, device[role])))
             if device.get("mop_intensity_attribute"):
                 settings_context["water_level"] = mop_intensity

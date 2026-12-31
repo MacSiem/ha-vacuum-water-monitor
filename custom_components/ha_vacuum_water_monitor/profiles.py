@@ -309,6 +309,11 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
         known = {normalize_identifier(record.get("manufacturer")) for record in catalog.values()}
         known.discard("")
         manufacturer = _canonical_manufacturer(stated, known)
+        # dreame_vacuum states "Dreametech" for its sister brands too; the
+        # registry model names the brand ("mova.vacuum.r2582h").
+        brand = re.fullmatch(r"([a-z]+)\.vacuum\.[a-z0-9]+", str(device.get("model") or "").strip().lower())
+        if brand and device.get("integration_adapter") == "dreame_vacuum" and brand.group(1) in known:
+            manufacturer = brand.group(1)
         catalog = {k: r for k, r in catalog.items()
                    if manufacturer and normalize_identifier(r.get("manufacturer")) == manufacturer}
     indexes = _catalog_indexes(catalog)
