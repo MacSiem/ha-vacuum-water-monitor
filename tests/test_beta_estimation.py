@@ -140,8 +140,8 @@ class EndToEndEstimateTests(unittest.TestCase):
         result = estimate_water_state(device, state, {})
         self.assertEqual(result["source"], "stored_estimate")
         self.assertEqual(result["estimate_basis"], "class_prior")
-        # 5.17.0: the cold-start band (no full-to-empty tank yet) is at most 40 %.
-        self.assertEqual(result["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        # Before the first full-to-empty tank, the band comes from the estimate basis (50 % for class_prior).
+        self.assertEqual(result["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
         self.assertEqual(result["remaining_ml"], 3700)
         self.assertEqual(state["automatic_sessions"][0]["water"], 300)
 
@@ -190,7 +190,7 @@ class CalibratorTests(unittest.TestCase):
         calibrated = estimate_water_state(device, {"initialized": True, "used_ml": 100,
                                                    "calibration_log_factors": [0.29, 0.28, 0.3],
                                                    "calibration_history": history}, {})
-        self.assertEqual(uncalibrated["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(uncalibrated["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
         self.assertEqual(calibrated["uncertainty_refills"], 3)
         self.assertLess(calibrated["uncertainty_percent"], 10)
 

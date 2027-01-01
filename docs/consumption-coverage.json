@@ -281,6 +281,29 @@
       ]
     },
     {
+      "profile_id": "dreame_l40_ultra_ae",
+      "model": "L40 Ultra AE",
+      "integration_adapters": [
+        "dreame_vacuum"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Regional hardware equivalence and exact retail SKU unknown",
+        "Firmware-specific HA feature presence unverified",
+        "All consumption rates and wash volumes unmeasured",
+        "Reservoir null means unknown, not zero or absent",
+        "Unknown robot_clean capacity",
+        "Unknown robot_dirty capacity",
+        "Unknown detergent capacity"
+      ]
+    },
+    {
       "profile_id": "dreame_l40_ultra_gen_2",
       "model": "L40 Ultra Gen 2",
       "integration_adapters": [
@@ -443,6 +466,42 @@
       ]
     },
     {
+      "profile_id": "ecovacs_deebot_t30_pro_plus",
+      "model": "DEEBOT T30 Pro Plus",
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "ecovacs_deebot_t30s_pro_omni",
+      "model": "DEEBOT T30S Pro Omni",
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
       "profile_id": "ecovacs_deebot_t50_pro_omni",
       "model": "ECOVACS DEEBOT T50 PRO OMNI",
       "integration_adapters": [
@@ -456,6 +515,24 @@
         "Per-mode/action rate or direct measurement",
         "Firmware/region applicability",
         "Integration action observation"
+      ]
+    },
+    {
+      "profile_id": "ecovacs_deebot_t80s_omni",
+      "model": "DEEBOT T80S Omni",
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
       ]
     },
     {
@@ -536,6 +613,24 @@
         "Per-mode/action rate or direct measurement",
         "Firmware/region applicability",
         "Integration action observation"
+      ]
+    },
+    {
+      "profile_id": "ecovacs_deebot_x9_pro_omni",
+      "model": "DEEBOT X9 PRO OMNI",
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
       ]
     },
     {
@@ -974,6 +1069,158 @@
       ]
     },
     {
+      "profile_id": "narwal_flow",
+      "model": "Flow",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_flow_2",
+      "model": "Flow 2",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_20",
+      "model": "Freo 20",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_20_edge",
+      "model": "Freo 20 Edge",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_x10_pro",
+      "model": "Freo X10 Pro",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_z10_pro",
+      "model": "Freo Z10 Pro / Turbo",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_z10_ultra",
+      "model": "Freo Z10 Ultra",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
+      "profile_id": "narwal_freo_z_ultra",
+      "model": "Freo Z Ultra",
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ]
+    },
+    {
       "profile_id": "proscenic_m6_pro",
       "model": "M6 Pro",
       "integration_adapters": [
@@ -1020,6 +1267,24 @@
         "Per-mode/action rate or direct measurement",
         "Firmware/region applicability",
         "Integration action observation"
+      ]
+    },
+    {
+      "profile_id": "roborock_q8_max",
+      "model": "Q8 Max",
+      "integration_adapters": [
+        "roborock"
+      ],
+      "mode_action_inventory_complete": false,
+      "ha_bindings_verified": false,
+      "consumption_model_verified": false,
+      "independent_validation": false,
+      "unknowns": [
+        "Per-mode/action rate or direct measurement",
+        "Firmware/region applicability",
+        "Integration action observation",
+        "Reservoir capacity requires HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
       ]
     },
     {

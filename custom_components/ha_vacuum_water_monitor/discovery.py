@@ -126,6 +126,34 @@ def _suggest_bridge_duplicates(descriptors: list[dict[str, Any]], serials: dict[
             descriptor["possible_duplicate_of"] = native["entity_id"]
 
 
+_CORE_VACUUM_PLATFORMS = frozenset({
+    "roborock", "ecovacs", "roomba", "xiaomi_miio", "matter", "tplink", "smartthings", "mqtt",
+})
+
+
+def _platform_version(hass: Any, platform: Any) -> str | None:
+    """Resolve integration version sync-safely from HA loader cache or Core version (L6)."""
+    plat = str(platform or "").strip().lower()
+    if not plat:
+        return None
+    integrations = getattr(hass, "data", None)
+    if isinstance(integrations, dict):
+        loaded = integrations.get("integrations")
+        if isinstance(loaded, dict):
+            integ = loaded.get(plat)
+            ver = getattr(integ, "version", None) if integ is not None else None
+            if ver:
+                return str(ver)
+    if plat in _CORE_VACUUM_PLATFORMS:
+        try:
+            from homeassistant.const import __version__ as ha_ver
+            if ha_ver:
+                return str(ha_ver)
+        except Exception:
+            pass
+    return None
+
+
 def descriptors_from_hass(hass: Any) -> list[dict[str, Any]]:
     """Read HA registries at the outer boundary; pure logic remains above."""
     from homeassistant.helpers import device_registry as dr
@@ -139,7 +167,13 @@ def descriptors_from_hass(hass: Any) -> list[dict[str, Any]]:
         if entity_id not in known:
             records.append({"entity_id": entity_id, "platform": None, "unique_id": None, "device_id": None})
     states = {entity_id: hass.states.get(entity_id) for entity_id in hass.states.async_entity_ids()}
-    return discover_descriptors(records, _registry_devices(device_registry), states)
+    descriptors = discover_descriptors(records, _registry_devices(device_registry), states)
+    for desc in descriptors:
+        if not desc.get("integration_version"):
+            ver = _platform_version(hass, desc.get("platform"))
+            if ver:
+                desc["integration_version"] = ver
+    return descriptors
 
 
 def _registry_devices(device_registry: Any) -> list[Any]:
@@ -208,9 +242,6 @@ def _descriptor(
         "high" if related_dock_ids else "none"
     )
     metadata["integration_adapter"] = integration_adapter
-    descriptor.update(resolve_profile(metadata))
-    if integration_adapter == "tapo_rv30":
-        descriptor["rate_signal"] = "mop_intensity"
     signal_device_ids = {device_id, *related_dock_ids} if device_id else set()
     descriptor["signals"], descriptor["ambiguous_roles"] = _signals_for_device(
         signal_device_ids, integration_adapter, entities, states
@@ -256,6 +287,10 @@ def _descriptor(
             descriptor["signals"]["area_unit_entity"] = units[0]
         elif len(units) > 1:
             descriptor["ambiguous_roles"].append("area_unit_entity")
+    metadata["signals"] = descriptor["signals"]
+    descriptor.update(resolve_profile(metadata))
+    if integration_adapter == "tapo_rv30":
+        descriptor["rate_signal"] = "mop_intensity"
     descriptor["sibling_entities"] = _sibling_entities(
         signal_device_ids, entities, states
     )
@@ -449,6 +484,10 @@ def _config_entries(device: Any) -> set[str]:
     return set()
 
 
+_ROOM_LEVEL_ROLES = frozenset({"cleaning_mode_entity", "mop_intensity_entity", "mop_mode_entity",
+                               "route_entity", "passes_entity"})
+
+
 def _role_score(
     record: Any, role: str, exact_identifiers: set[str], integration_adapter: Any
 ) -> int:
@@ -459,7 +498,9 @@ def _role_score(
     setting_domains.update(CONTEXT_SETTING_ROLES)
     setting_domains["current_phase_sensor"] = "sensor"
     setting_domains.update({key + "_sensor": "sensor" for key in ("clean_water_tank_status", "dirty_water_tank_status", "low_water_warning", "drainage_status", "station_drainage_status")})
-    if role in CONTEXT_SETTING_ROLES and re.search(r"(?:^|_)(?:segment|room)_?\d+_", str(_value(record, "unique_id") or "").lower()):
+    # One room's setting is not the robot's. Next to the per-room selects the
+    # robot-wide control would also be ambiguous and stay unbound.
+    if (role in CONTEXT_SETTING_ROLES or role in _ROOM_LEVEL_ROLES) and re.search(r"(?:^|_)(?:segment|room)_?\d+_", str(_value(record, "unique_id") or "").lower()):
         return 0
     if role in setting_domains:
         allowed = setting_domains[role]

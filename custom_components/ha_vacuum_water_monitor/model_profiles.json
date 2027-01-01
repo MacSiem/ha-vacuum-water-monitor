@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
   "dataset_version": "6.2.4",
-  "cutoff_date": "2026-12-11",
+  "cutoff_date": "2026-12-31",
   "profiles": {
     "cecotec_conga_3290": {
       "identifiers": [
@@ -56,7 +56,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "cecotec_conga_3790": {
       "identifiers": [
@@ -111,7 +112,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "commodore_cvr_200": {
       "identifiers": [
@@ -166,7 +168,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "dreame_d10s_plus": {
       "identifiers": [
@@ -221,7 +224,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "dreame_d10s_pro": {
       "identifiers": [
@@ -412,7 +416,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "dreame_f9": {
       "identifiers": [
@@ -1120,6 +1125,96 @@
       ],
       "verification_status": "capacity_verified"
     },
+    "dreame_l40_ultra_ae": {
+      "identifiers": [
+        "Dreame L40 Ultra AE",
+        "dreame.vacuum.r2579a",
+        "dreame.vacuum.r2579h",
+        "dreame.vacuum.r500za",
+        "dreame.vacuum.r500zh"
+      ],
+      "manufacturer": "Dreame",
+      "model": "L40 Ultra AE",
+      "model_ids": [
+        "dreame.vacuum.r2579a",
+        "dreame.vacuum.r2579h",
+        "dreame.vacuum.r500za",
+        "dreame.vacuum.r500zh"
+      ],
+      "regional_skus": [
+        {
+          "region": "Global; exact SKU unknown",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "dreame_vacuum"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": 4500,
+        "dock_dirty": 4000,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4500,
+      "capability": "calibration_required",
+      "confidence": "high",
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_documentation",
+          "url": "https://dv.tasshack.com/guide/more/supported-devices",
+          "claim": "Upstream lists these four exact IDs as L40 Ultra AE, distinct from L40s Ultra AE. Identity only; regional hardware equivalence remains unverified.",
+          "last_verified": "2026-12-31",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_spec",
+          "url": "https://global.dreametech.com/products/l40-ultra-ae",
+          "claim": "Official global specifications give clean/used water tanks 4.5 L/4.0 L and two mop pad holders. No volumetric consumption coefficient is published.",
+          "last_verified": "2026-12-31",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_spec",
+          "url": "https://ie.dreametech.com/products/mop-pad-20010100000872",
+          "claim": "Manufacturer lists L40 Ultra AE among compatible two-pad rotating mop models. The existing labelled rotating-pad class prior applies; it is not a measured model rate.",
+          "last_verified": "2026-12-31",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_documentation",
+          "url": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/48",
+          "claim": "Reporter confirms r2579h and the dock tank capacities on two robots; natural phase/counter/wash observations, no measured volume or verified calibration.",
+          "last_verified": "2026-12-31",
+          "retrieval_status": "read"
+        }
+      ],
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Regional hardware equivalence and exact retail SKU unknown",
+        "Firmware-specific HA feature presence unverified",
+        "All consumption rates and wash volumes unmeasured",
+        "Reservoir null means unknown, not zero or absent",
+        "Unknown robot_clean capacity",
+        "Unknown robot_dirty capacity",
+        "Unknown detergent capacity"
+      ],
+      "verification_status": "capacity_verified",
+      "mop_system": "rotating_pads"
+    },
     "dreame_l40_ultra_gen_2": {
       "identifiers": [
         "Dreame L40 Ultra Gen 2"
@@ -1434,7 +1529,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "dreame_x40_ultra": {
       "identifiers": [
@@ -1558,7 +1654,51 @@
       ],
       "manufacturer": "Dreame",
       "model": "X50 Ultra",
-      "model_ids": [],
+      "model_ids": [
+        "dreame.vacuum.r2538z",
+        "dreame.vacuum.r24896",
+        "dreame.vacuum.r24898",
+        "dreame.vacuum.r2489a",
+        "dreame.vacuum.r2489b",
+        "dreame.vacuum.r2489c",
+        "dreame.vacuum.r2489e",
+        "dreame.vacuum.r2489f",
+        "dreame.vacuum.r2489h",
+        "dreame.vacuum.r2489j",
+        "dreame.vacuum.r2489k",
+        "dreame.vacuum.r2489l",
+        "dreame.vacuum.r2489p",
+        "dreame.vacuum.r2489q",
+        "dreame.vacuum.r2489s",
+        "dreame.vacuum.r2489t",
+        "dreame.vacuum.r2489u",
+        "dreame.vacuum.r2489z",
+        "dreame.vacuum.r9538a",
+        "dreame.vacuum.r9538b",
+        "dreame.vacuum.r9538c",
+        "dreame.vacuum.r9538e",
+        "dreame.vacuum.r9538h",
+        "dreame.vacuum.r9538k",
+        "dreame.vacuum.r9538l",
+        "dreame.vacuum.r9538t",
+        "dreame.vacuum.r9538u",
+        "dreame.vacuum.r2532a",
+        "dreame.vacuum.r2532d",
+        "dreame.vacuum.r2532h",
+        "dreame.vacuum.r2532v",
+        "dreame.vacuum.r2532w",
+        "dreame.vacuum.r2532z",
+        "dreame.vacuum.r2538a",
+        "dreame.vacuum.r50485",
+        "dreame.vacuum.r5048a",
+        "dreame.vacuum.r5048h",
+        "dreame.vacuum.r9446a",
+        "dreame.vacuum.r9446b",
+        "dreame.vacuum.r9446c",
+        "dreame.vacuum.r9446h",
+        "dreame.vacuum.r9446j",
+        "dreame.vacuum.r9446k"
+      ],
       "regional_skus": [
         {
           "region": "US/global; exact SKU unknown",
@@ -1567,7 +1707,13 @@
         }
       ],
       "observed_ha_identifiers": [
-        {"kind": "registry_composite", "manufacturer": "Dreame", "integration_adapter": "matter", "model": "R2538Z", "model_id": "98"}
+        {
+          "kind": "registry_composite",
+          "manufacturer": "Dreame",
+          "integration_adapter": "matter",
+          "model": "R2538Z",
+          "model_id": "98"
+        }
       ],
       "integration_adapters": [
         "dreame_vacuum"
@@ -1865,33 +2011,120 @@
       ],
       "verification_status": "capacity_verified"
     },
-    "ecovacs_deebot_t90_pro_omni": {
-      "identifiers": ["ECOVACS DEEBOT T90 PRO OMNI", "DEEBOT T90 PRO OMNI", "k2iwaq"],
-      "manufacturer": "Ecovacs",
-      "model": "DEEBOT T90 PRO OMNI",
-      "model_ids": ["k2iwaq"],
-      "regional_skus": [{"region": "unknown", "sku": null, "equivalence_verified": false}],
-      "observed_ha_identifiers": [{"kind": "public_issue_report", "values": ["k2iwaq"], "source": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26", "date": "2026-11-03", "confidence": "medium"}],
-      "integration_adapters": ["ecovacs"],
-      "available_signals": [],
-      "reservoirs_ml": {"dock_clean": 4000, "dock_dirty": 2200, "robot_clean": null, "robot_dirty": null, "detergent": null},
-      "tracked_reservoir": "dock_clean",
-      "tracked_capacity_ml": 4000,
-      "capability": "calibration_required",
-      "confidence": "low",
-      "allow_inferred_dock_anchor": false,
-      "accounting": {"usage_ml_per_m2": {}, "usage_ml_per_active_minute": {}, "wash_volume_ml": null, "evidence": "not_published", "rate_signal": null},
-      "provenance": [
-        {"source_type": "user_report", "url": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26", "claim": "Reported model_id k2iwaq and firmware 1.103.0; no entity inventory or regional SKU supplied.", "last_verified": "2026-11-03", "retrieval_status": "read"},
-        {"source_type": "manufacturer_documentation", "url": "https://www.ecovacs.com/au/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni", "claim": "Manufacturer model page lists station clean water 4 L and dirty water 2.2 L. Exact reported SKU equivalence is unverified.", "last_verified": "2026-11-03", "retrieval_status": "read"},
-        {"source_type": "manufacturer_documentation", "url": "https://www.ecovacs.com/us/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni", "claim": "Manufacturer describes a roller mop; no measured consumption rate adopted.", "last_verified": "2026-11-03", "retrieval_status": "read"},
-        {"source_type": "manufacturer_documentation", "url": "https://www.ecovacs.com/ca/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni", "claim": "Canadian model page lists station clean 4000 ml, dirty 2200 ml and an unspecified water tank 110 ml. Exact k2iwaq retail SKU equivalence and the 110 ml reservoir semantics are unverified; no robot capacity adopted.", "last_verified": "2026-11-25", "retrieval_status": "read"}
+    "ecovacs_deebot_t30_pro_plus": {
+      "identifiers": [
+        "ECOVACS DEEBOT T30 Pro Plus",
+        "n9f2g8"
       ],
-      "last_verified": "2026-11-03",
+      "manufacturer": "Ecovacs",
+      "model": "DEEBOT T30 Pro Plus",
+      "model_ids": [
+        "n9f2g8"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
-      "unsupported_unknowns": ["Regional hardware and SKU equivalence unknown", "Firmware-specific HA entities unverified", "Consumption rates and wash volumes unmeasured", "Robot and detergent reservoir capacities unknown"],
-      "verification_status": "capacity_verified",
-      "mop_system": "roller"
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/n9f2g8.py",
+          "claim": "Verified n9f2g8.py docstring in DeebotUniverse/client.py",
+          "last_verified": "2026-12-31"
+        }
+      ],
+      "allow_inferred_dock_anchor": false
+    },
+    "ecovacs_deebot_t30s_pro_omni": {
+      "identifiers": [
+        "ECOVACS DEEBOT T30S Pro Omni",
+        "xco2fc"
+      ],
+      "manufacturer": "Ecovacs",
+      "model": "DEEBOT T30S Pro Omni",
+      "model_ids": [
+        "xco2fc"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/xco2fc.py",
+          "claim": "Verified xco2fc.py docstring in DeebotUniverse/client.py",
+          "last_verified": "2026-12-31"
+        }
+      ]
     },
     "ecovacs_deebot_t50_pro_omni": {
       "identifiers": [
@@ -1963,6 +2196,156 @@
       ],
       "verification_status": "capacity_verified",
       "mop_system": "rotating_pads"
+    },
+    "ecovacs_deebot_t80s_omni": {
+      "identifiers": [
+        "ECOVACS DEEBOT T80S Omni",
+        "rzwv5p"
+      ],
+      "manufacturer": "Ecovacs",
+      "model": "DEEBOT T80S Omni",
+      "model_ids": [
+        "rzwv5p"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/rzwv5p.py",
+          "claim": "Verified rzwv5p.py docstring in DeebotUniverse/client.py",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "ecovacs_deebot_t90_pro_omni": {
+      "identifiers": [
+        "ECOVACS DEEBOT T90 PRO OMNI",
+        "DEEBOT T90 PRO OMNI",
+        "k2iwaq"
+      ],
+      "manufacturer": "Ecovacs",
+      "model": "DEEBOT T90 PRO OMNI",
+      "model_ids": [
+        "k2iwaq"
+      ],
+      "regional_skus": [
+        {
+          "region": "unknown",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [
+        {
+          "kind": "public_issue_report",
+          "values": [
+            "k2iwaq"
+          ],
+          "source": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26",
+          "date": "2026-11-03",
+          "confidence": "medium"
+        }
+      ],
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": 4000,
+        "dock_dirty": 2200,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 4000,
+      "capability": "calibration_required",
+      "confidence": "low",
+      "allow_inferred_dock_anchor": false,
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "user_report",
+          "url": "https://github.com/MacSiem/ha-vacuum-water-monitor/issues/26",
+          "claim": "Reported model_id k2iwaq and firmware 1.103.0; no entity inventory or regional SKU supplied.",
+          "last_verified": "2026-11-03",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://www.ecovacs.com/au/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni",
+          "claim": "Manufacturer model page lists station clean water 4 L and dirty water 2.2 L. Exact reported SKU equivalence is unverified.",
+          "last_verified": "2026-11-03",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://www.ecovacs.com/us/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni",
+          "claim": "Manufacturer describes a roller mop; no measured consumption rate adopted.",
+          "last_verified": "2026-11-03",
+          "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_documentation",
+          "url": "https://www.ecovacs.com/ca/shop/deebot-robotic-vacuum-cleaner/deebot-t90-pro-omni",
+          "claim": "Canadian model page lists station clean 4000 ml, dirty 2200 ml and an unspecified water tank 110 ml. Exact k2iwaq retail SKU equivalence and the 110 ml reservoir semantics are unverified; no robot capacity adopted.",
+          "last_verified": "2026-11-25",
+          "retrieval_status": "read"
+        }
+      ],
+      "last_verified": "2026-11-03",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Regional hardware and SKU equivalence unknown",
+        "Firmware-specific HA entities unverified",
+        "Consumption rates and wash volumes unmeasured",
+        "Robot and detergent reservoir capacities unknown"
+      ],
+      "verification_status": "capacity_verified",
+      "mop_system": "roller"
     },
     "ecovacs_deebot_x1_omni": {
       "identifiers": [
@@ -2036,11 +2419,14 @@
     },
     "ecovacs_deebot_x2_omni": {
       "identifiers": [
-        "ECOVACS DEEBOT X2 OMNI"
+        "ECOVACS DEEBOT X2 OMNI",
+        "p7l7iu"
       ],
       "manufacturer": "Ecovacs",
       "model": "ECOVACS DEEBOT X2 OMNI",
-      "model_ids": [],
+      "model_ids": [
+        "p7l7iu"
+      ],
       "regional_skus": [
         {
           "region": "global/regional variants; exact SKU unknown",
@@ -2090,9 +2476,15 @@
           "claim": "Owner verified dock_clean=4000, dock_dirty=3500, robot_clean=180, mop_system=rotating_pads. Source region: US. Exact model specification, region as source. No use of advertised area or battery runtime to derive rate. Unknown capacities remain null. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/p7l7iu.py",
+          "claim": "Verified p7l7iu docstring: Deebot X2 Omni Height Capabilities",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -2164,15 +2556,19 @@
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "ecovacs_deebot_x8_pro_omni": {
       "identifiers": [
-        "ECOVACS DEEBOT X8 PRO OMNI"
+        "ECOVACS DEEBOT X8 PRO OMNI",
+        "n0vyif"
       ],
       "manufacturer": "Ecovacs",
       "model": "ECOVACS DEEBOT X8 PRO OMNI",
-      "model_ids": [],
+      "model_ids": [
+        "n0vyif"
+      ],
       "regional_skus": [
         {
           "region": "EMEA/CA/US variants; exact SKU unknown",
@@ -2229,9 +2625,15 @@
           "claim": "Owner verified dock_clean=4000, dock_dirty=4000, robot_clean=110, mop_system=roller, robot_dirty=95. Source region: CA. Exact model specification, region as source. No use of advertised area or battery runtime to derive rate. Unknown capacities remain null. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/n0vyif.py",
+          "claim": "Verified n0vyif docstring: DEEBOT X8 PRO OMNI Capabilities",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -2242,6 +2644,63 @@
       ],
       "verification_status": "capacity_verified",
       "mop_system": "roller"
+    },
+    "ecovacs_deebot_x9_pro_omni": {
+      "identifiers": [
+        "ECOVACS DEEBOT X9 PRO OMNI",
+        "ilt3k8"
+      ],
+      "manufacturer": "Ecovacs",
+      "model": "DEEBOT X9 PRO OMNI",
+      "model_ids": [
+        "ilt3k8"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "ecovacs"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/DeebotUniverse/client.py/dev/deebot_client/hardware/ilt3k8.py",
+          "claim": "Verified ilt3k8.py docstring in DeebotUniverse/client.py",
+          "last_verified": "2026-12-31"
+        }
+      ]
     },
     "eufy_omni_c20": {
       "identifiers": [
@@ -2584,15 +3043,15 @@
       "integration_adapters": [],
       "available_signals": [],
       "reservoirs_ml": {
-        "dock_clean": null,
-        "dock_dirty": null,
+        "dock_clean": 2500,
+        "dock_dirty": 1800,
         "robot_clean": null,
         "robot_dirty": null,
         "detergent": null
       },
-      "tracked_reservoir": null,
-      "tracked_capacity_ml": null,
-      "capability": "manual_only",
+      "tracked_reservoir": "dock_clean",
+      "tracked_capacity_ml": 2500,
+      "capability": "calibration_required",
       "confidence": "low",
       "accounting": {
         "usage_ml_per_m2": {},
@@ -2614,17 +3073,24 @@
           "claim": "UK support page explicitly names S2 HydroJet2.0 self-clean roller mop. US vs Taiwan capacity conflict remains unresolved; no capacity or flow adopted. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "manufacturer_product_page",
+          "url": "https://www.eufy.com/eu-en/products/t2081g11",
+          "claim": "EU-EN spec confirms Clean Water Tank 2.5L and Dirty Water Tank 1.8L; TW listing conflicts (3.0L/2.0L, unverified).",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Exact HA model identifier and firmware signal presence unverified",
         "Regional SKU equivalence unverified",
         "Consumption and wash rates unmeasured",
-        "Null reservoir capacities mean unknown, not absent"
+        "Null reservoir capacities mean unknown, not absent",
+        "Regional capacity conflict: EU-EN 2.5L/1.8L vs TW 3.0L/2.0L (not averaged)"
       ],
-      "verification_status": "researched",
+      "verification_status": "capacity_verified",
       "mop_system": "roller"
     },
     "eufy_x10_pro_omni": {
@@ -2770,7 +3236,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "eureka_e20_plus": {
       "identifiers": [
@@ -2838,7 +3305,8 @@
         "Null reservoir capacities mean unknown, not absent"
       ],
       "verification_status": "researched",
-      "mop_system": "pad"
+      "mop_system": "pad",
+      "allow_inferred_dock_anchor": false
     },
     "eureka_j12_ultra": {
       "identifiers": [
@@ -3137,7 +3605,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "irobot_braava_jet_m6": {
       "identifiers": [
@@ -3205,7 +3674,8 @@
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "irobot_roomba_combo_10_max_plus_autowash_dock": {
       "identifiers": [
@@ -3507,7 +3977,8 @@
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "irobot_roomba_combo_j7_plus": {
       "identifiers": [
@@ -3949,11 +4420,20 @@
     },
     "mova_v50_ultra_complete": {
       "identifiers": [
-        "MOVA V50 Ultra Complete"
+        "MOVA V50 Ultra Complete",
+        "mova.vacuum.r2582a",
+        "mova.vacuum.r2582c",
+        "mova.vacuum.r2582h",
+        "mova.vacuum.r2582k"
       ],
       "manufacturer": "MOVA",
       "model": "V50 Ultra Complete",
-      "model_ids": [],
+      "model_ids": [
+        "mova.vacuum.r2582a",
+        "mova.vacuum.r2582c",
+        "mova.vacuum.r2582h",
+        "mova.vacuum.r2582k"
+      ],
       "regional_skus": [
         {
           "region": "US/global; exact SKU unknown",
@@ -3990,6 +4470,13 @@
         "rate_signal": null
       },
       "provenance": [
+        {
+          "source_type": "integration_documentation",
+          "url": "https://dv.tasshack.com/guide/more/supported-devices",
+          "claim": "Upstream lists mova.vacuum.r2582a, r2582c, r2582h and r2582k as V50 Ultra Complete. r2582h was observed as the Home Assistant registry model of a V50 Ultra Complete (dreame_vacuum v2.0.5, manufacturer Dreametech). Identity evidence only; regional hardware equivalence stays unverified and no consumption claims are made. trouver.vacuum.r2582r (another brand) is not mapped.",
+          "last_verified": "2026-12-30",
+          "retrieval_status": "read"
+        },
         {
           "source_type": "manufacturer_product",
           "url": "https://www.mova.tech/products/mova-v50-ultra-robot-vacuum",
@@ -4145,6 +4632,474 @@
       ],
       "verification_status": "capacity_verified"
     },
+    "narwal_flow": {
+      "identifiers": [
+        "Narwal Flow",
+        "AX12"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Flow",
+      "model_ids": [
+        "AX12"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Flow product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_flow_2": {
+      "identifiers": [
+        "Narwal Flow 2",
+        "QxMSPG6VSO",
+        "iSuVlI1If2",
+        "mkbqaprvrb"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Flow 2",
+      "model_ids": [
+        "QxMSPG6VSO",
+        "iSuVlI1If2",
+        "mkbqaprvrb"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Flow 2 product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_20": {
+      "identifiers": [
+        "Narwal Freo 20",
+        "fjhpiem4ba"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo 20",
+      "model_ids": [
+        "fjhpiem4ba"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo 20 product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_20_edge": {
+      "identifiers": [
+        "Narwal Freo 20 Edge",
+        "ulonq49mm1"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo 20 Edge",
+      "model_ids": [
+        "ulonq49mm1"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "roller",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo 20 Edge product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_x10_pro": {
+      "identifiers": [
+        "Narwal Freo X10 Pro",
+        "AX15"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo X10 Pro",
+      "model_ids": [
+        "AX15"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo X10 Pro product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_z10_pro": {
+      "identifiers": [
+        "Narwal Freo Z10 Pro / Turbo",
+        "AX26"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo Z10 Pro / Turbo",
+      "model_ids": [
+        "AX26"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo Z10 Pro / Turbo product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_z10_ultra": {
+      "identifiers": [
+        "Narwal Freo Z10 Ultra",
+        "CX4"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo Z10 Ultra",
+      "model_ids": [
+        "CX4"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo Z10 Ultra product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
+    "narwal_freo_z_ultra": {
+      "identifiers": [
+        "Narwal Freo Z Ultra",
+        "CX7"
+      ],
+      "manufacturer": "Narwal",
+      "model": "Freo Z Ultra",
+      "model_ids": [
+        "CX7"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "narwal_integration"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "rotating_pads",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacities require HTTP-verified manufacturer spec page",
+        "VWM has no dedicated Narwal adapter yet",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/sjmotew/NarwalIntegration/master/docs/MODELS.md",
+          "claim": "Verified Narwal Freo Z Ultra product key/ID in NarwalIntegration MODELS.md",
+          "last_verified": "2026-12-31"
+        }
+      ]
+    },
     "proscenic_m6_pro": {
       "identifiers": [
         "Proscenic M6 Pro"
@@ -4198,7 +5153,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "roborock_q5_max_plus": {
       "identifiers": [
@@ -4338,13 +5294,78 @@
       "verification_status": "capacity_verified",
       "mop_system": "pad"
     },
+    "roborock_q8_max": {
+      "identifiers": [
+        "Roborock Q8 Max",
+        "roborock.vacuum.a73",
+        "a73"
+      ],
+      "manufacturer": "Roborock",
+      "model": "Q8 Max",
+      "model_ids": [
+        "roborock.vacuum.a73",
+        "a73"
+      ],
+      "regional_skus": [
+        {
+          "region": "global",
+          "sku": null,
+          "equivalence_verified": false
+        }
+      ],
+      "observed_ha_identifiers": [],
+      "integration_adapters": [
+        "roborock"
+      ],
+      "available_signals": [],
+      "reservoirs_ml": {
+        "dock_clean": null,
+        "dock_dirty": null,
+        "robot_clean": null,
+        "robot_dirty": null,
+        "detergent": null
+      },
+      "tracked_reservoir": null,
+      "tracked_capacity_ml": null,
+      "mop_system": "pad",
+      "capability": "manual_only",
+      "confidence": "low",
+      "verification_status": "researched",
+      "last_verified": "2026-12-31",
+      "sample_count": 0,
+      "unsupported_unknowns": [
+        "Reservoir capacity requires HTTP-verified manufacturer spec page",
+        "No wash-free consumption measurement"
+      ],
+      "accounting": {
+        "usage_ml_per_m2": {},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": null,
+        "evidence": "not_published",
+        "rate_signal": null
+      },
+      "provenance": [
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_Q8_MAX = roborock.vacuum.a73 in python-roborock",
+          "last_verified": "2026-12-31"
+        }
+      ],
+      "allow_inferred_dock_anchor": false
+    },
     "roborock_q_revo": {
       "identifiers": [
-        "Roborock Q Revo"
+        "Roborock Q Revo",
+        "roborock.vacuum.a75",
+        "a75"
       ],
       "manufacturer": "Roborock",
       "model": "Q Revo",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a75",
+        "a75"
+      ],
       "regional_skus": [
         {
           "region": "global; spelling/spacing varies by region (Qrevo/Q Revo)",
@@ -4402,9 +5423,15 @@
           "claim": "Owner verified robot_clean=80, dock_clean=5000, dock_dirty=4200. Source region: Global. Original Qrevo, explicitly differentiated from Master. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_P10 (q_revo) = roborock.vacuum.a75",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -4576,11 +5603,16 @@
     },
     "roborock_qrevo_curv": {
       "identifiers": [
-        "Roborock Qrevo Curv"
+        "Roborock Qrevo Curv",
+        "roborock.vacuum.a135",
+        "a135"
       ],
       "manufacturer": "Roborock",
       "model": "Qrevo Curv",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a135",
+        "a135"
+      ],
       "regional_skus": [
         {
           "region": "global; exact device ID and country SKU unknown",
@@ -4619,9 +5651,15 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_QREVO_CURV = roborock.vacuum.a135",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -5003,11 +6041,16 @@
     },
     "roborock_qrevo_edge": {
       "identifiers": [
-        "Roborock Qrevo Edge"
+        "Roborock Qrevo Edge",
+        "roborock.vacuum.a197",
+        "a197"
       ],
       "manufacturer": "Roborock",
       "model": "Qrevo Edge",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a197",
+        "a197"
+      ],
       "regional_skus": [
         {
           "region": "global; EdgeC, Edge S5A and Edge 5V1 listed as separate variants",
@@ -5046,9 +6089,15 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/data/code_mappings.py",
+          "claim": "Verified VIVIANSC (Qrevo Edge) short_models includes a197",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -5570,11 +6619,16 @@
     },
     "roborock_qrevo_master": {
       "identifiers": [
-        "Roborock Qrevo Master"
+        "Roborock Qrevo Master",
+        "roborock.vacuum.a117",
+        "a117"
       ],
       "manufacturer": "Roborock",
       "model": "Qrevo Master",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a117",
+        "a117"
+      ],
       "regional_skus": [
         {
           "region": "global catalog; SKU unknown",
@@ -5625,9 +6679,15 @@
           "claim": "Owner verified robot_clean=80, dock_clean=4000, dock_dirty=3500. Source region: Global. Exact Master in comparison, not transferred to other Qrevo variants. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_QREVO_MASTER = roborock.vacuum.a117",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -5786,11 +6846,16 @@
     },
     "roborock_qrevo_pro": {
       "identifiers": [
-        "Roborock Qrevo Pro"
+        "Roborock Qrevo Pro",
+        "roborock.vacuum.a101",
+        "a101"
       ],
       "manufacturer": "Roborock",
       "model": "Qrevo Pro",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a101",
+        "a101"
+      ],
       "regional_skus": [
         {
           "region": "global catalog; SKU unknown",
@@ -5841,9 +6906,15 @@
           "claim": "Owner verified robot_clean=80, dock_clean=4000, dock_dirty=3500, mop_system=rotating_pads. Source region: Global. All three explicitly named; no numeric consumption rate. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_QREVO_PRO = roborock.vacuum.a101",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -5858,11 +6929,16 @@
     },
     "roborock_qrevo_s": {
       "identifiers": [
-        "Roborock Qrevo S"
+        "Roborock Qrevo S",
+        "roborock.vacuum.a104",
+        "a104"
       ],
       "manufacturer": "Roborock",
       "model": "Qrevo S",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a104",
+        "a104"
+      ],
       "regional_skus": [
         {
           "region": "global catalog; SKU unknown",
@@ -5913,9 +6989,15 @@
           "claim": "Owner verified robot_clean=80, dock_clean=4000. Source region: Spain. Dirty tank not specified; no inference. No measured floor/time consumption coefficient adopted.",
           "last_verified": "2026-10-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_QREVO_S = roborock.vacuum.a104",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-10-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -6109,7 +7191,8 @@
         "Null reservoir capacities mean unknown, not absent"
       ],
       "verification_status": "researched",
-      "mop_system": "pad"
+      "mop_system": "pad",
+      "allow_inferred_dock_anchor": false
     },
     "roborock_s5_max": {
       "identifiers": [
@@ -6254,7 +7337,8 @@
         "Null reservoir capacities mean unknown, not absent"
       ],
       "verification_status": "researched",
-      "mop_system": "pad"
+      "mop_system": "pad",
+      "allow_inferred_dock_anchor": false
     },
     "roborock_s6_pure": {
       "identifiers": [
@@ -6490,7 +7574,8 @@
         "Unknown detergent capacity"
       ],
       "verification_status": "researched",
-      "mop_system": "pad"
+      "mop_system": "pad",
+      "allow_inferred_dock_anchor": false
     },
     "roborock_s7_pro_ultra": {
       "identifiers": [
@@ -6635,11 +7720,16 @@
     },
     "roborock_s8_pro_ultra": {
       "identifiers": [
-        "Roborock S8 Pro Ultra"
+        "Roborock S8 Pro Ultra",
+        "roborock.vacuum.a70",
+        "a70"
       ],
       "manufacturer": "Roborock",
       "model": "S8 Pro Ultra",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a70",
+        "a70"
+      ],
       "regional_skus": [
         {
           "region": "global; exact regional SKU unknown",
@@ -6685,9 +7775,15 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_S8_PRO_ULTRA = roborock.vacuum.a70",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -6725,11 +7821,16 @@
     },
     "roborock_saros_10": {
       "identifiers": [
-        "Roborock Saros 10"
+        "Roborock Saros 10",
+        "roborock.vacuum.a147",
+        "a147"
       ],
       "manufacturer": "Roborock",
       "model": "Saros 10",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a147",
+        "a147"
+      ],
       "regional_skus": [
         {
           "region": "global; manual refill and refill/drainage variants",
@@ -6768,9 +7869,15 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/const.py",
+          "claim": "Verified ROBOROCK_SAROS_10 = roborock.vacuum.a147",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -7065,11 +8172,16 @@
     },
     "roborock_saros_z70": {
       "identifiers": [
-        "Roborock Saros Z70"
+        "Roborock Saros Z70",
+        "roborock.vacuum.a179",
+        "a179"
       ],
       "manufacturer": "Roborock",
       "model": "Saros Z70",
-      "model_ids": [],
+      "model_ids": [
+        "roborock.vacuum.a179",
+        "a179"
+      ],
       "regional_skus": [
         {
           "region": "global; SKU unknown",
@@ -7108,9 +8220,15 @@
           "claim": "Model/reference source; reservoir values only adopted where separately confirmed in root review.",
           "last_verified": "2026-09-05",
           "retrieval_status": "read"
+        },
+        {
+          "source_type": "integration_code",
+          "url": "https://raw.githubusercontent.com/Python-roborock/python-roborock/main/roborock/data/code_mappings.py",
+          "claim": "Verified R50 (Saros Z70) short_models includes a179",
+          "last_verified": "2026-12-31"
         }
       ],
-      "last_verified": "2026-09-05",
+      "last_verified": "2026-12-31",
       "sample_count": 0,
       "unsupported_unknowns": [
         "Regional hardware equivalence and exact retail SKU unknown",
@@ -8159,7 +9277,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "viomi_v6": {
       "identifiers": [
@@ -8214,7 +9333,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "xiaomi_1c": {
       "identifiers": [
@@ -8337,7 +9457,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "xiaomi_h50": {
       "identifiers": [
@@ -8560,7 +9681,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "xiaomi_robot_vacuum_5": {
       "identifiers": [
@@ -8758,7 +9880,8 @@
         "Unknown robot_dirty capacity",
         "Unknown detergent capacity"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "xiaomi_robot_vacuum_x10": {
       "identifiers": [
@@ -9092,7 +10215,8 @@
         "Consumption and wash rates unmeasured",
         "Null reservoir capacities mean unknown, not absent"
       ],
-      "verification_status": "researched"
+      "verification_status": "researched",
+      "allow_inferred_dock_anchor": false
     },
     "xiaomi_vacuum_mop_p": {
       "identifiers": [

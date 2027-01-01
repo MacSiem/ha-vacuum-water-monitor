@@ -117,7 +117,7 @@ calibration limits, plus a privacy-safe partial-session template.
 
 ## How water estimates work
 
-The catalogue contains 133 model variants from 16 manufacturers, with 73 known tracked
+The catalogue contains 148 model variants from 17 manufacturers, with 77 known tracked
 water-supply capacities. A detected model with usable mopping signals can start with a
 labelled estimate; you do not need to enter a consumption rate first. If the integration
 does not expose enough information to count water, the card explains what is missing.
@@ -129,13 +129,17 @@ itself on your robot:
 1. **Model database.** A model record may contain a verified capacity and mop system (pad,
    rotating pads or roller); many records have neither. When the robot exposes usable mop
    state and cleaned area, the labelled estimate uses route and water level. A dock wash is
-   counted only when its completion is observed. Unknown output levels stop floor accounting,
-   including the time fallback, until mapped instead of silently using the medium level.
+   counted only when its completion is observed. On labelled estimates, if a water level
+   cannot be mapped or drops out temporarily during mopping, counting continues with the last
+   known value of that run (or a neutral fallback) and a wider uncertainty range, and that
+   tank does not teach calibration; custom rates and verified profiles keep stopping floor
+   accounting until mapped.
 2. **Labelled basis and uncertainty.** Each estimate says what it is based on, from most to least
    specific: learned from calibrated robots of the same model, an owner's measured accounting
    on that model, manufacturer or review data, a closely related model, the typical values for
    the mop system, or a generic mopping estimate. The initial 15–65% uncertainty labels
-   describe the chosen prior; they are not measured error bounds for a particular robot.
+   (75% for active-time estimates) describe the chosen prior; they are not measured error
+   bounds for a particular robot.
    A model the database does not know, in a supported integration that shows it mops, uses
    the generic estimate (±65%) until **The tank is empty now** calibrates it; the water card
    asks for its tank size first.
@@ -158,8 +162,11 @@ itself on your robot:
    tank has measured yet starts from the robot's correction (with a range of at least ±25 %).
    Diagnostics list the settings the integration reports and those it does not.
    Nonfinite, nonpositive or out-of-range correction factors are rejected instead
-   of clipped into calibration samples. Repeated cycles that already exceed the configured
-   tank capacity cannot teach a correction; rejection does not disable normal refill tracking.
+   of clipped into calibration samples. For robots with accepted confirmed samples,
+   cycles that exceed the configured tank capacity cannot teach a correction; when
+   no confirmed sample exists yet, agreeing over-capacity cycles feed the separate
+   repeatability learner so an overestimated starting rate can converge. Rejection
+   does not disable normal refill tracking.
 4. **Your data wins.** A volume sensor or your own calibration replaces the estimate.
 5. **No mopping, no water.** A run with the water level off or the mop detached uses no water.
    A robot that exposes no signal showing when it mops asks you to map one instead of showing
@@ -184,10 +191,12 @@ Every run is charged as it happens, at the rate of the settings active at that m
   about −10 %), and only for a labelled estimate, never on top of a rate of your own. A robot
   that learned its scale before 5.17 keeps it until three tanks after the update have taught
   the model.
-- **The range** comes from what the estimate really missed at the last tanks (n = 0: ±40 % at
-  most; n = 1: at least ±15 %; from n = 2 the 90th percentile of the errors with a small-sample
-  margin), plus a share for vacuum-then-mop water whose phase was not seen, and at least ±25 %
-  while a setting value has no tank of its own.
+- **The range** comes from what the estimate really missed at the last tanks (before the
+  first calibration: the honest starting uncertainty of the estimate basis, up to ±65 % — or
+  ±75 % for active-time estimates; for a robot calibrated before 5.17 without recorded refill
+  errors: ±40 % at most; n = 1: at least ±15 %; from n = 2 the 90th percentile of the errors
+  with a small-sample margin), plus a share for vacuum-then-mop water whose phase was not seen,
+  and at least ±25 % while a setting value has no tank of its own.
 
 **How to make it accurate**
 
@@ -270,7 +279,7 @@ target:
   entity_id: vacuum.roborock_s8_maxv_ultra
 ```
 
-#### When an automatic refill counts as full (5.13)
+#### When an automatic refill counts as full (5.13, updated in 5.19)
 
 Calibration learns only from cycles that started full. VWM confirms a full tank without a
 button press when the signals show a real refill:
@@ -280,11 +289,32 @@ button press when the signals show a real refill:
 - you chose **I always refill to full** (the button on the water card's refill question, or
   *I always refill to the same full level after these automatic signals* in Settings → Refilling).
 
-A single lid closing or a cleared alarm alone may be a top-up, so it records a refill whose
-level stays unknown (*full unconfirmed*, not used for calibration). The water card then asks
-**Refill detected — is the tank full?** with **Yes, it is full**, **I always refill to full**
-and **That was not a refill**; the last one puts back the balance from before (for example
-after you only looked under the lid or washed the tank). The card's *Last tank event* row
+When a dock clears a **confirmed empty-tank alarm** (`dock_cleared`) without another signal,
+VWM keeps counting from full as an explicit **assumption** (*assumed full after empty alarm*)
+with a wider range (at least ±55 % before calibration, up to ±75 %; +15 percentage points on
+top of the base range after calibration). The card confirmation question (**Yes, it is full** / **I always refill to full**
+/ **That was not a refill**) stays optional instead of blocking the level; **That was not a
+refill** puts back the balance from before. Unconfirmed empty-to-empty cycles stay separate
+from user-confirmed calibration: after three consecutive cycles agree with each other
+(within 1.25×) and fall within the starting estimate's plausible range, VWM applies a
+repeatability correction — even when an overestimated starting rate temporarily exceeds the
+tank's nominal size (including confirmed cycles rejected solely for exceeding capacity when
+no confirmed sample has been accepted yet). Cycles outside that starting plausible range, or
+jumping by 2× or more after learning (while still within the supported correction limits), are
+not blocked permanently: they require five consecutive agreeing cycles before teaching or
+shifting the scale. A single partial refill or
+a single unreported mid-cycle top-up is held so it does not corrupt a learned scale, and
+confirmed cycles always take precedence. If a tank is consistently filled only
+partway (for example to ~70 % while capacity is set to 100 %), the repeatability correction
+still predicts the next empty alarm, but the displayed ml overstates physical volume unless
+**Tank size** matches the volume you actually fill. If a robot's tank size in ml is unknown,
+three agreeing empty-to-empty cycles allow showing a percentage without guessing ml. These are
+labelled estimates and assumptions, not physical measurements or an accuracy guarantee for
+every robot.
+
+A single lid closing **without** a prior empty alarm (or a tank transfer without an empty
+alarm) may just be a look under the lid or a top-up, so its level stays unknown (*full
+unconfirmed*, not used for calibration) until confirmed. The card's *Last tank event* row
 shows why a refill counted as full. Roborock's detergent-cartridge signal is never read as
 clean water.
 
@@ -446,7 +476,7 @@ show_support: false
 
 ## Screenshots
 
-Version **5.18.0**; the pictures were taken in 5.17 with synthetic device data in Home Assistant (a simulated robot; no real home data). The remaining water is a range in litres computed from your own refills, with what it rests on ("Range from 3 refills to full"). Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
+Version **5.19.0**; the pictures were taken in 5.17 with synthetic device data in Home Assistant (a simulated robot; no real home data). The remaining water is a range in litres computed from your own refills, with what it rests on ("Range from 3 refills to full"). Estimates and nominal tank learning are not independent measurements of physical volume. Unknown water balances keep an explicit unknown state.
 
 | Light | Dark |
 |---|---|
@@ -881,9 +911,10 @@ On a new install (5.16 or later) with no explicit VWM rules, household members (
 
 ## Privacy
 
-- No telemetry, analytics, or tracking. Nothing is sent automatically.
+- **By default, nothing is sent.** The integration works locally and sends no data unless an administrator explicitly grants consent.
+- **Optional shared consumption database (opt-in, off by default).** After explicit administrator consent in the full panel, the integration sends rounded per-robot summaries to Cloudflare at most once a week following a new tank cycle. GitHub Action temporarily reads pseudonymous records for individual robots, including rare configurations, in memory to calculate statistics; only aggregates for cohorts of **at least 5 pseudonyms** are published under **CC BY 4.0**. Technical metadata can indirectly identify a device. Records expire 52 ISO weeks from the start of the last update week and are subsequently cleaned up. Turning sharing off stops uploads but does not erase existing records; use the separate deletion button and retry if it reports an error. A SHA-256 hash of the pseudonymous ID remains indefinitely to prevent replay after deletion; after expiry a hash and the first receipt week remain for cohort assignment. These hashes are pseudonymous. Within one consent, updates retain the original cohort. After re-consent or deletion, a prior attempted contribution blocks further submissions for that local entry. Loss of state or a new entry can bypass this protection; the threshold cannot guarantee distinct physical robots. Previously published aggregates may remain. See [PRIVACY.md](PRIVACY.md) for the exact data and controls.
 - No CDN-hosted assets.
-- The integration does not automatically transmit maps, room names, entity states or registry identifiers.
+- The integration does not transmit maps, room names, entity IDs, names, MAC/IP addresses, serial numbers, accounts, daily dates, or registry identifiers.
 - Diagnostics downloads stay local and redact user-assigned names; they are not anonymous
   exports. Before posting diagnostics publicly, remove household identifiers and timestamps
   using the [sanitization guide](docs/diagnostics-and-calibration.md#share-a-useful-sanitized-report).

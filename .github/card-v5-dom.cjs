@@ -367,14 +367,19 @@ test('your own rate is shown with the empty-tank correction that scales it, PL a
   dom.window.close();
  }
 });
-test('an unmapped water level says the balance is unknown, not that an average is used, PL and EN',()=>{
- for(const [lang,want] of [['en','this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.'],['pl','ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.']]) {
-  const {dom,card}=fixture(lang);
-  card.shadowRoot.innerHTML=card._buildDiagnostics({intensityUnmapped:'smart_mode',calibrationHistory:[],refillHistory:[]});
-  const text=card.shadowRoot.textContent;
-  assert.ok(text.includes(want),`${lang}: ${text.slice(0,400)}`);
-  assert.ok(!/average level|średni poziom/i.test(text),lang);
-  dom.window.close();
+test('unmapped water level distinguishes an unknown balance from a wider estimate, PL and EN',()=>{
+ for(const [lang,unknown,wide] of [
+  ['en','the remaining water is unknown until the next refill','the estimate continues with a wider range and this tank does not teach calibration'],
+  ['pl','pozostała woda jest nieznana do następnego dolania','szacunek trwa dalej z szerszym zakresem, a ten zbiornik nie uczy kalibracji']]) {
+  for(const [reason,want,absent] of [['accounting_incomplete',unknown,wide],[null,wide,unknown]]) {
+   const {dom,card}=fixture(lang);
+   card.shadowRoot.innerHTML=card._buildDiagnostics({intensityUnmapped:'smart_mode',stateReason:reason,calibrationHistory:[],refillHistory:[]});
+   const text=card.shadowRoot.textContent;
+   assert.ok(text.includes(want),`${lang} ${reason}: ${text.slice(0,400)}`);
+   assert.ok(!text.includes(absent),`${lang} ${reason}: contradictory diagnostic`);
+   assert.ok(!/average level|średni poziom/i.test(text),lang);
+   dom.window.close();
+  }
  }
 });
 test('an unconfirmed dock refill asks at the top; "always full" only for people who may change settings; "not a refill" takes it back',()=>{

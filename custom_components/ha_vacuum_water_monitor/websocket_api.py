@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -116,10 +117,16 @@ def _shared_tank(state: dict[str, Any]) -> dict[str, Any]:
     """Live balance only, without a measurement bank or origin details."""
     fields = ("initialized", "used_ml", "accounting_incomplete", "water_empty_active", "last_reset_ts",
               "last_reset_iso", "last_water_volume_ml", "last_status", "external_counter", "external_metadata",
-              "clean_tank_advisory")
+              "clean_tank_advisory", "cycle_assumed_full_after_empty", "last_reset_source", "cycle_full_confirmed")
     result = {key: state[key] for key in fields if key in state}
     result["refill_full_unconfirmed"] = (state.get("refill_full_unconfirmed") is True or
         (state.get("last_reset_source") in {"lid", "dock_cleared", "tank_reinserted"} and state.get("cycle_full_confirmed") is not True))
+    rel = state.get("relative_empty_calibration")
+    if isinstance(rel, dict) and isinstance(rel.get("target_units"), (int, float)):
+        result["relative_empty_calibration"] = {
+            "target_units": rel["target_units"],
+            "samples": rel.get("samples", 0),
+        }
     if isinstance(result.get("external_counter"), dict):
         result["external_counter"] = {k: v for k, v in result["external_counter"].items() if k != "last_session_ml"}
     if isinstance(result.get("external_metadata"), dict):
@@ -162,10 +169,13 @@ async def _filtered_result(hass, user_id, value):
                     if await check_access(hass, user_id, "measurements", "read", (entity,), policy=policy)}
     settings_allowed = {entity for entity in allowed
                         if await check_access(hass, user_id, "settings", "read", (entity,), policy=policy)}
+    user = await hass.auth.async_get_user(user_id) if (user_id and getattr(hass, "auth", None) is not None) else None
     def settings_filter(settings):
         if not isinstance(settings, dict):
             return settings
         settings.pop("feature_access", None)
+        if not getattr(user, "is_admin", False):
+            settings.pop("community_sharing", None)
         for key in ("configured_devices", "user_devices"):
             if isinstance(settings.get(key), list):
                 settings[key] = [x if x.get("vacuum_entity") in settings_allowed else
@@ -189,6 +199,8 @@ async def _filtered_result(hass, user_id, value):
         value["settings"] = settings_filter(value["settings"])
     value.pop("entity_origins", None)
     value.pop("identity_unavailable_origins", None)
+    if not getattr(user, "is_admin", False):
+        value.pop("community_sharing", None)
     if isinstance(value.get("tank_states"), dict):
         value["tank_states"] = {k: v for k, v in value["tank_states"].items() if k in allowed}
     if isinstance(value.get("vacuum_aliases"), dict):
@@ -1474,7 +1486,13 @@ def _when_loaded(handler):
     from .feature_access import default_feature_access, feature_access_allowed
 
     feature, operation = getattr(handler, "_vwm_access", ("water", "read"))
-    admin_only = handler is _ws_set_feature_access
+    admin_only = handler in {
+        _ws_set_feature_access,
+        _ws_record_panel_open,
+        _ws_get_community_sharing_preview,
+        _ws_set_community_sharing_consent,
+        _ws_delete_community_data,
+    }
 
     @callback
     @wraps(handler)
@@ -1494,6 +1512,185 @@ def _when_loaded(handler):
                               translation_domain=DOMAIN, translation_key="not_loaded")
 
     return guarded
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/record_panel_open",
+        vol.Optional("context", default="full_panel"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_record_panel_open(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Record a full-panel open for the opt-in community prompt (admin only)."""
+    user = connection.user
+    if not (getattr(user, "is_active", True) and getattr(user, "is_admin", False)) or msg.get("context") != "full_panel":
+        connection.send_result(msg["id"], {"counted": False, "prompt_due": False})
+        return
+    status = await _storage(hass).async_record_full_panel_open()
+    connection.send_result(msg["id"], {"counted": True, "community_sharing": status})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/get_community_sharing_preview",
+        vol.Optional("vacuum_entity"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_community_sharing_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Return exact allowlisted JSON preview before consent (admin only)."""
+    from .community_sharing import CONSENT_VERSION, build_community_payload, ensure_robot_credentials, public_status
+    from .const import VERSION
+    from .sensor_calculations import apply_custom_calibration
+    import time
+
+    if not (getattr(connection.user, "is_active", True) and getattr(connection.user, "is_admin", False)):
+        connection.send_error(msg["id"], "unauthorized", "Admin required")
+        return
+    storage = _storage(hass)
+    stored = await storage.async_get_state()
+    settings = stored.get("settings") or {}
+    tanks = stored.get("tank_states") or {}
+    devices = build_vacuum_devices(settings, tanks, list_vacuums(hass))
+    target = msg.get("vacuum_entity")
+    selected = [d for d in devices if not target or d.get("vacuum_entity") == target]
+    if not selected:
+        connection.send_result(msg["id"], {"community_sharing": stored.get("community_sharing") or {}, "payloads": []})
+        return
+    from . import estimation
+    internal = await storage.async_get_community_internal()
+    payloads = []
+    for dev in selected:
+        eff = apply_custom_calibration(dev, settings)
+        vac = eff["vacuum_entity"]
+        tstate = tanks.get(vac) or {}
+        eff, _ = estimation.apply_learned_base_rate_guard(eff, tstate)
+        # Use an ephemeral UUID for preview if not yet consented (no side effects).
+        existing = (internal.get("robots") or {}).get(vac)
+        cid = existing["contributor_id"] if isinstance(existing, dict) and existing.get("contributor_id") else ensure_robot_credentials({"robots": {}}, vac)["contributor_id"]
+        current_consent = internal.get("consent_granted") is True and internal.get("consent_version") == CONSENT_VERSION
+        ledger = existing.get("cumulative") if isinstance(existing, dict) and current_consent else None
+        preview_cutoff_ts = (
+            internal.get("consent_granted_ts")
+            if (internal.get("consent_granted") is True and internal.get("consent_version") == CONSENT_VERSION)
+            else int(time.time() * 1000)
+        )
+        payloads.append(build_community_payload(
+            eff, tstate, contributor_id=cid, app_version=VERSION,
+            cumulative_ledger=ledger,
+            consent_granted_ts=preview_cutoff_ts,
+        ))
+    connection.send_result(msg["id"], {"community_sharing": public_status(internal), "payloads": payloads})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_community_sharing_consent",
+        vol.Required("decision"): vol.In(["granted", "declined", "skipped_first"]),
+    }
+)
+@websocket_api.async_response
+async def _ws_set_community_sharing_consent(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Save explicit admin consent choice (revoking rotates contributor IDs)."""
+    if not (getattr(connection.user, "is_active", True) and getattr(connection.user, "is_admin", False)):
+        connection.send_error(msg["id"], "unauthorized", "Admin required")
+        return
+    status = await _storage(hass).async_set_community_consent(msg["decision"])
+    connection.send_result(msg["id"], {"community_sharing": status})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_community_data",
+    }
+)
+@websocket_api.async_response
+async def _ws_delete_community_data(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Delete submitted community summaries using stored secrets and rotate IDs (admin only)."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .community_sharing import async_delete_remote_data
+
+    if not (getattr(connection.user, "is_active", True) and getattr(connection.user, "is_admin", False)):
+        connection.send_error(msg["id"], "unauthorized", "Admin required")
+        return
+    storage = _storage(hass)
+
+    # J5/J6/K2: revoke consent & bump generation BEFORE cancelling in-flight submit
+    # and waiting on the same lock so no POST can race past DELETE.
+    def _pre_revoke(st: dict[str, Any]) -> None:
+        st["consent_granted"] = False
+        st["consent_decision"] = "declined"
+        st["state_generation"] = int(st.get("state_generation") or 0) + 1
+
+    await storage.async_update_community_internal(_pre_revoke)
+    bucket = hass.data.setdefault(DOMAIN, {})
+    in_flight = list(bucket.get("_community_submit_tasks") or ())
+    cur_task = asyncio.current_task()
+    to_cancel = [t for t in in_flight if t is not cur_task and not t.done()]
+    for task in to_cancel:
+        task.cancel()
+    if to_cancel:
+        await asyncio.gather(*to_cancel, return_exceptions=True)
+    lock = bucket.get("_community_submit_lock")
+    if lock is None:
+        lock = asyncio.Lock()
+        bucket["_community_submit_lock"] = lock
+    async with lock:
+        internal = await storage.async_get_community_internal()
+        pre_robots = {k: (v or {}).get("contributor_id") for k, v in (internal.get("robots") or {}).items()}
+        pre_retired = {r.get("contributor_id") for r in internal.get("retired_credentials") or [] if isinstance(r, dict)}
+        delete_generation = int(internal.get("state_generation") or 0)
+        has_remote = bool(
+            internal.get("last_sent_payload")
+            or internal.get("last_sent_payloads")
+            or internal.get("retired_credentials")
+            or any(
+                (r or {}).get("last_sent_ts") or (r or {}).get("ever_attempted")
+                for r in (internal.get("robots") or {}).values()
+            )
+        )
+        if has_remote:
+            result = await async_delete_remote_data(async_get_clientsession(hass), internal)
+        else:
+            from .community_sharing import rotate_robot_credentials
+            rotate_robot_credentials(internal)
+            result = {"deleted": 0, "errors": 0, "failed_robots": [], "ok": True}
+
+        pending = list(internal.get("retired_credentials") or [])
+        pending_ids = {r.get("contributor_id") for r in pending if isinstance(r, dict)}
+        # Only credentials in this snapshot and confirmed by DELETE can be removed.
+        confirmed_ids = (pre_retired | set(pre_robots.values())) - pending_ids if has_remote else set()
+
+        def _apply(st: dict[str, Any]) -> None:
+            if int(st.get("state_generation") or 0) == delete_generation:
+                st["consent_granted"] = False
+                st["consent_decision"] = "declined"
+                st["state_generation"] = delete_generation + 1
+            live_robots = st.setdefault("robots", {})
+            live_payloads = st.setdefault("last_sent_payloads", {})
+            for vac, old_cid in pre_robots.items():
+                new_rec = (internal.get("robots") or {}).get(vac)
+                matching = [key for key, record in live_robots.items()
+                            if isinstance(record, dict) and record.get("contributor_id") == old_cid]
+                if isinstance(new_rec, dict) and len(matching) == 1:
+                    target = matching[0]
+                    live_robots[target] = new_rec
+                    if isinstance(live_payloads, dict) and old_cid in confirmed_ids:
+                        live_payloads.pop(target, None)
+                if isinstance(st.get("last_sent_payload"), dict) and st["last_sent_payload"].get("contributor_id") == old_cid and old_cid in confirmed_ids:
+                    st["last_sent_payload"] = None
+            merged = {}
+            for rec in list(st.get("retired_credentials") or []) + pending:
+                if isinstance(rec, dict) and rec.get("contributor_id") not in confirmed_ids:
+                    merged[rec.get("contributor_id")] = rec
+            st["retired_credentials"] = list(merged.values())
+            if result.get("ok") and not st["retired_credentials"] and not st.get("last_sent_payloads"):
+                st["last_sent_payload"] = None
+                st["last_sent_week"] = None
+
+        status = await storage.async_update_community_internal(_apply)
+    connection.send_result(msg["id"], {"delete_result": result, "community_sharing": status})
 
 
 def async_register_commands(hass: HomeAssistant) -> None:
@@ -1527,6 +1724,10 @@ def async_register_commands(hass: HomeAssistant) -> None:
         _ws_not_a_refill,
         _ws_mark_dirty_emptied,
         _ws_undo_action,
+        _ws_record_panel_open,
+        _ws_get_community_sharing_preview,
+        _ws_set_community_sharing_consent,
+        _ws_delete_community_data,
     ):
         websocket_api.async_register_command(hass, _when_loaded(handler))
     for handler in (

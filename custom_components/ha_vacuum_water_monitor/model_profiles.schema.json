@@ -348,6 +348,7 @@
                   "manufacturer_declared",
                   "review_measured",
                   "family_transfer",
+                  "community_aggregate",
                   "class_prior",
                   "generic_prior"
                 ]
@@ -384,6 +385,11 @@
                     "type": "null"
                   }
                 ]
+              },
+              "uncertainty_percent": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 100
               },
               "sources": {
                 "type": "array",

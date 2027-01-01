@@ -184,11 +184,11 @@ class UncertaintySourceTests(unittest.TestCase):
         return report["uncertainty_percent"], report["uncertainty_source"], report["uncertainty_refills"]
 
     def test_four_places_agree_for_both_modes(self):
-        # Cold start: no refill to full yet, so the band is the prior capped at 40 %.
+        # Cold start: no refill to full yet, so the band reflects the class_prior basis (50 %).
         for mode, method, uimode in (("mop_after_vacuum", "sequential_phase_estimate", "sequential"),
                                      ("vacuum_and_mop", "area", "simultaneous")):
             band, source, refills = self.backend_band(mode)
-            self.assertEqual((band, source, refills), (40, "prior", 0))
+            self.assertEqual((band, source, refills), (50, "prior", 0))
             for lang, label, from_label, cold in (
                     ("pl", "Niepewność szacunku", "Źródło niepewności", "dokładniej po pierwszym dolaniu do pełna"),
                     ("en", "Estimate uncertainty", "Uncertainty from", "more accurate after the first refill to full")):

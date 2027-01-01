@@ -36,9 +36,14 @@ class NumericOutputRuntimeTests(unittest.TestCase):
                 self.assertFalse(state.get('accounting_incomplete'))
 
     def test_unbounded_numeric_enum_does_not_invent_a_band(self):
-        state,_=self.sample(8)
-        self.assertEqual(state['used_ml'],0)
-        self.assertTrue(state.get('accounting_incomplete'))
+        state,device=self.sample(8)
+        # Package C contract for labeled_estimate: keep counting with 1.0x fallback,
+        # mark unmapped_intensity degraded, and block calibration (no band invented).
+        self.assertAlmostEqual(state['used_ml'],2*device['usage_ml_per_m2']['default'],places=2)
+        self.assertEqual(state['intensity_unmapped'],'8')
+        self.assertFalse(state.get('accounting_incomplete'))
+        self.assertTrue(state.get('cycle_degraded_setting'))
+        self.assertIn('unmapped_intensity',state.get('cycle_degraded_reasons') or [])
 
     def test_zero_output_stays_dry(self):
         state,_=self.sample(0, {'min':0,'max':3})
@@ -49,11 +54,17 @@ class NumericOutputRuntimeTests(unittest.TestCase):
         self.assertAlmostEqual(state['used_ml'],2*device['usage_ml_per_m2']['default']*1.1,places=2)
 
     def test_out_of_range_output_is_not_clamped_to_a_supported_level(self):
-        state,_=self.sample(4,{'min':1,'max':3})
-        self.assertEqual(state['used_ml'],0)
-        self.assertTrue(state.get('accounting_incomplete'))
+        state,device=self.sample(4,{'min':1,'max':3})
+        self.assertAlmostEqual(state['used_ml'],2*device['usage_ml_per_m2']['default'],places=2)
+        self.assertEqual(state['intensity_unmapped'],'4')
+        self.assertFalse(state.get('accounting_incomplete'))
+        self.assertTrue(state.get('cycle_degraded_setting'))
+        self.assertIn('unmapped_intensity',state.get('cycle_degraded_reasons') or [])
 
     def test_known_enum_outside_declared_range_remains_unknown(self):
-        state,_=self.sample(3,{"min":1,"max":2})
-        self.assertEqual(state["used_ml"],0)
-        self.assertTrue(state.get("accounting_incomplete"))
+        state,device=self.sample(3,{"min":1,"max":2})
+        self.assertAlmostEqual(state["used_ml"],2*device["usage_ml_per_m2"]["default"],places=2)
+        self.assertEqual(state["intensity_unmapped"],"3")
+        self.assertFalse(state.get("accounting_incomplete"))
+        self.assertTrue(state.get("cycle_degraded_setting"))
+        self.assertIn("unmapped_intensity",state.get("cycle_degraded_reasons") or [])

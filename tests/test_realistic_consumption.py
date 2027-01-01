@@ -55,9 +55,15 @@ class RealisticConsumptionTests(unittest.TestCase):
         for i,err in enumerate(('water_empty','ok'),1):
             state,_=tick.tick_device(hass(dock_err=err),device,state,now_ts=10_000_000+i*60_000)
         result=sc.estimate_water_state(device,state,{})
+        # Package G (5.19.0): clear after a confirmed empty alarm is still NOT
+        # recorded as user-confirmed, but counting continues as an explicit
+        # assumption with a wider band.
         self.assertFalse(state['cycle_full_confirmed'])
-        self.assertIsNone(result['remaining_ml'],result)
-        self.assertIsNone(result['remaining_percent'],result)
+        self.assertTrue(state['cycle_assumed_full_after_empty'])
+        self.assertTrue(result['refill_assumed_full'])
+        self.assertEqual(result['remaining_ml'],4000)
+        self.assertEqual(result['remaining_percent'],100)
+        self.assertGreaterEqual(result['uncertainty_percent'],35)
 
     def test_s8_lid_partial_and_volume_sensor_precedence(self):
         from importlib import import_module

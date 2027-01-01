@@ -214,14 +214,18 @@ class Issue32TaskStartSequence(unittest.TestCase):
         for _ in range(4):
             robot.tick(60_000)
         robot.tick(sensor__saubi_state="washing", sensor__saubi_self_wash_base_status="washing")
-        self.assertFalse(robot.known)
-        self.assertIn("observed_setting_unavailable", robot.reasons)
+        self.assertTrue(robot.known)
+        self.assertTrue(robot.state["cycle_degraded_setting"])
+        self.assertIn("observed_setting_unavailable", robot.state["cycle_degraded_reasons"])
+        self.assertFalse(robot.state["session_accounting_valid"])
 
     def test_prewash_after_an_observation_gap_does_not_start_a_lock(self):
         robot = Robot(x50_device()).refilled_at_dock()
         robot.lock(dt=240_000)  # No settled-dock observation for four minutes.
         robot.tick(sensor__saubi_state="washing", sensor__saubi_self_wash_base_status="washing")
-        self.assertFalse(robot.known)
+        self.assertTrue(robot.state["cycle_degraded_setting"])
+        self.assertIn("observed_setting_unavailable", robot.state["cycle_degraded_reasons"])
+        self.assertFalse(robot.state["session_accounting_valid"])
 
     def test_process_restart_during_prewash_discards_the_cached_settings(self):
         robot = Robot(x50_device()).refilled_at_dock().lock()
@@ -231,17 +235,34 @@ class Issue32TaskStartSequence(unittest.TestCase):
         try:
             tick._DREAME_PROCESS_EPOCH = "restarted"
             robot.tick(30_000)
-            self.assertFalse(robot.known)
+            self.assertTrue(robot.state["cycle_degraded_setting"])
+            self.assertIn("observed_setting_unavailable", robot.state["cycle_degraded_reasons"])
+            self.assertFalse(robot.state["session_accounting_valid"])
         finally:
             tick._DREAME_PROCESS_EPOCH = epoch
 
     def test_area_gap_during_locked_run_is_not_bridged(self):
+        # H2: on a labelled estimate, a brief 10 s gap during a locked Dreame
+        # run bridges using the continuous area counter and marks the cycle
+        # degraded. Strict/user-calibrated profiles keep refusing the bridge.
         robot = start(Robot(x50_device()).refilled_at_dock(), "prewash_vacuum_docked").clean(("0", "2"))
         self.assertTrue(robot.known)
         robot.tick(10_000, sensor__saubi_cleaned_area=U)
         robot.tick(10_000, sensor__saubi_cleaned_area="4")
-        self.assertFalse(robot.known)
-        self.assertEqual(robot.state.get("bridged_gaps", 0), 0)
+        self.assertTrue(robot.known)
+        self.assertEqual(robot.state.get("bridged_gaps", 0), 1)
+        self.assertTrue(robot.state.get("cycle_degraded_setting"))
+        self.assertIn("gap_bridged_locked_settings", robot.state.get("cycle_degraded_reasons") or [])
+        self.assertFalse(robot.state.get("session_accounting_valid"))
+
+        strict_dev = {**x50_device(), "accounting_evidence": "explicit_user_configuration",
+                      "consumption_calibration": {"source": "explicit_user_configuration"}}
+        strict_robot = start(Robot(strict_dev).refilled_at_dock(), "prewash_vacuum_docked").clean(("0", "2"))
+        self.assertTrue(strict_robot.known)
+        strict_robot.tick(10_000, sensor__saubi_cleaned_area=U)
+        strict_robot.tick(10_000, sensor__saubi_cleaned_area="4")
+        self.assertFalse(strict_robot.known)
+        self.assertEqual(strict_robot.state.get("bridged_gaps", 0), 0)
 
     def test_unlocked_setting_change_after_run_is_detected(self):
         robot = start(Robot(x50_device()).refilled_at_dock(), "prewash_vacuum_docked").clean()

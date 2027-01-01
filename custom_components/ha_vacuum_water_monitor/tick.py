@@ -22,6 +22,7 @@ from .profiles import resolve_consumption_profile, CONSUMPTION_SETTINGS, _compat
 from . import profiles as consumption_profiles
 from . import accounting_v2
 from . import dirty_tank
+from . import dreame_shortcut
 from . import estimation
 from . import nominal_time_learning, phase_detection, physical_learning, split_observation
 from .const import VERSION
@@ -31,6 +32,11 @@ _DREAME_PROCESS_EPOCH = uuid.uuid4().hex
 
 _OBSERVED_WASH_ROLES = ("wash_mode_entity", "wash_frequency_entity", "wash_area_threshold_entity",
                         "wash_time_threshold_entity", "wash_temperature_entity")
+_DREAME_MOP_CONTROLS = frozenset({"context_wetness_level_entity", "context_mop_temperature_entity",
+                                  "context_mop_pressure_entity", "mop_intensity_entity"})
+# The numeric threshold that belongs to each Dreame mop-wash frequency type.
+_DREAME_WASH_THRESHOLDS = {"by_area": "wash_area_threshold", "by_time": "wash_time_threshold",
+                           "by_room": None, "intelligent": None}
 from .refill import USER_REFILL_DEDUPE_SECONDS, apply_refill, confirm_same_refill, FULL_CONFIRMATION_SOURCES, anchor_scope_matches
 
 MOP_WASH_STATES = {
@@ -86,6 +92,8 @@ _PASS_SEQ_BUCKET_KEY = "_pass_sequential_bucket"
 # them, so each tank knows its uncalibrated water per setting value.
 _PASS_FEATURES_KEY = "_pass_setting_features"
 _PASS_FACTOR_KEY = "_pass_applied_factor"
+_PASS_SETTINGS_KEY = "_pass_allowlisted_settings"
+_PASS_BASE_RATE_KEY = "_pass_base_rate_ml_per_m2"
 _FLOOR_ACTIONS = frozenset({"floor_mopping", "whole_cycle"})
 # A vacuum-then-mop run is settled this long after the robot stopped cleaning
 # and washing: a dock visit for the mop wash between the phases is shorter.
@@ -339,6 +347,159 @@ def _record_setting_water(state, amount, scaled):
     state["cycle_setting_ml"] = cycle
 
 
+def _dock_telemetry_holder(state: dict[str, Any]) -> dict[str, Any]:
+    reset_ts = state.get("last_reset_ts") or 0
+    holder = state.get("cycle_dock_telemetry")
+    if isinstance(holder, dict) and holder.get("reset_ts") == reset_ts:
+        return holder
+    return {
+        "reset_ts": reset_ts,
+        "wash_count_completed": 0,
+        "wash_count_failed": 0,
+        "assumed_wash_ml": 0.0,
+        "measured_water_ml": 0.0,
+        "other_dock_water_ml": 0.0,
+    }
+
+
+def _record_setting_bucket(state, amount, action, source, evidence, exposure, scaled):
+    """Track allowlisted settings combos, washes, and measured/other water per tank (J2/L1/L3/L4)."""
+    reset_ts = state.get("last_reset_ts") or 0
+    tel = _dock_telemetry_holder(state)
+    is_measured = source == "real_sensor" or evidence == "measured_volume"
+    if action == "mop_wash":
+        if is_measured:
+            tel["measured_water_ml"] = round(float(tel.get("measured_water_ml") or 0.0) + float(amount), 2)
+        else:
+            tel["assumed_wash_ml"] = round(float(tel.get("assumed_wash_ml") or 0.0) + float(amount), 2)
+        tel["wash_count_completed"] = int(tel.get("wash_count_completed") or 0) + 1
+        state["cycle_dock_telemetry"] = tel
+    elif is_measured:
+        tel["measured_water_ml"] = round(float(tel.get("measured_water_ml") or 0.0) + float(amount), 2)
+        state["cycle_dock_telemetry"] = tel
+    elif action not in {"floor_mopping", "whole_cycle"}:
+        tel["other_dock_water_ml"] = round(float(tel.get("other_dock_water_ml") or 0.0) + float(amount), 2)
+        state["cycle_dock_telemetry"] = tel
+
+    raw_settings = state.get(_PASS_SETTINGS_KEY)
+    if not isinstance(raw_settings, dict):
+        return
+    if action not in {"floor_mopping", "mop_wash", "whole_cycle", "reservoir_draw"}:
+        return
+    holder = state.get("cycle_setting_buckets")
+    holder = (deepcopy(holder) if isinstance(holder, dict) and holder.get("reset_ts") == reset_ts
+              and isinstance(holder.get("combos"), dict) else {"reset_ts": reset_ts, "combos": {}})
+    axes = (
+        "cleaning_mode", "passes", "route", "wash_frequency", "wash_mode",
+        "wash_temperature", "water_level", "suction_level", "carpet_policy",
+        "task_scope", "adaptive_mode", "detergent_mode",
+        "wash_area_threshold_m2", "wash_time_threshold_min",
+    )
+    combo = {k: (str(raw_settings[k]).strip().lower().replace(" ", "_") if raw_settings.get(k) is not None else None)
+             for k in axes}
+    combo_key = "|".join(f"{k}={combo[k] or ''}" for k in axes)
+    # M1: attach mop washes to the last active floor-mopping combo of this tank
+    # so transient wash statuses/fan speeds never split a pure tank into mixed.
+    # Pre-wash before the first floor_mopping is buffered and folded into the first floor combo.
+    if action == "mop_wash":
+        last_floor_key = holder.get("last_floor_combo_key")
+        if isinstance(last_floor_key, str) and isinstance(holder["combos"].get(last_floor_key), dict):
+            combo_key = last_floor_key
+        elif not is_measured:
+            pw = dict(holder.get("pending_pre_wash") or {})
+            pw["wash_count_completed"] = int(pw.get("wash_count_completed") or 0) + 1
+            pw["assumed_wash_ml"] = round(float(pw.get("assumed_wash_ml") or 0.0) + float(amount), 2)
+            holder["pending_pre_wash"] = pw
+            state["cycle_setting_buckets"] = holder
+            return
+    rec = holder["combos"].get(combo_key)
+    if not isinstance(rec, dict):
+        rec = {
+            "settings": combo,
+            "area_m2": 0.0,
+            "duration_min": 0.0,
+            "water_ml": 0.0,
+            "assumed_floor_ml": 0.0,
+            "assumed_wash_ml": 0.0,
+            "measured_water_ml": 0.0,
+            "wash_count_completed": 0,
+            "wash_count_failed": 0,
+            "session_ids": [],
+            "base_rate_ml_per_m2": None,
+            "measurement_source": None,
+            "run_mode": None,
+        }
+    if isinstance(exposure, dict):
+        area_m2 = _positive_number(exposure.get("area_m2"))
+        if area_m2 is not None:
+            rec["area_m2"] = round(float(rec.get("area_m2") or 0.0) + area_m2, 3)
+        dur_min = _positive_number(exposure.get("active_minutes"))
+        if dur_min is not None:
+            rec["duration_min"] = round(float(rec.get("duration_min") or 0.0) + dur_min, 3)
+    sess_id = state.get("session_start_ts")
+    if sess_id and isinstance(rec.get("session_ids"), list) and sess_id not in rec["session_ids"] and len(rec["session_ids"]) < 200:
+        rec["session_ids"].append(sess_id)
+    if is_measured:
+        rec["measured_water_ml"] = round(float(rec.get("measured_water_ml") or 0.0) + float(amount), 2)
+        rec["measurement_source"] = "real_sensor" if source == "real_sensor" else "measured_volume"
+    elif action == "mop_wash":
+        rec["assumed_wash_ml"] = round(float(rec.get("assumed_wash_ml") or 0.0) + float(amount), 2)
+        rec["wash_count_completed"] = int(rec.get("wash_count_completed") or 0) + 1
+    elif action == "floor_mopping":
+        rec["water_ml"] = round(float(rec.get("water_ml") or 0.0) + float(amount), 2)
+        rec["assumed_floor_ml"] = round(float(rec.get("assumed_floor_ml") or 0.0) + float(amount), 2)
+        if not rec.get("measurement_source"):
+            rec["measurement_source"] = "nominal_capacity"
+    elif action == "whole_cycle":
+        rec["water_ml"] = round(float(rec.get("water_ml") or 0.0) + float(amount), 2)
+    run_mode = state.get(_PASS_RUN_MODE_KEY)
+    if run_mode in {"simultaneous", "sequential"}:
+        if rec.get("run_mode") in (None, run_mode):
+            rec["run_mode"] = run_mode
+        else:
+            rec["run_mode"] = "mixed"
+    base_rate = _positive_number(state.get(_PASS_BASE_RATE_KEY))
+    if base_rate is not None and action == "floor_mopping":
+        rec["base_rate_ml_per_m2"] = round(base_rate, 3)
+    if action in {"floor_mopping", "whole_cycle", "reservoir_draw"}:
+        pw = holder.pop("pending_pre_wash", None)
+        if isinstance(pw, dict):
+            rec["wash_count_completed"] = int(rec.get("wash_count_completed") or 0) + int(pw.get("wash_count_completed") or 0)
+            rec["assumed_wash_ml"] = round(float(rec.get("assumed_wash_ml") or 0.0) + float(pw.get("assumed_wash_ml") or 0.0), 2)
+        holder["last_floor_combo_key"] = combo_key
+    holder["combos"][combo_key] = rec
+    state["cycle_setting_buckets"] = holder
+
+
+def _record_active_mop_duration(
+    state: dict[str, Any],
+    device: dict[str, Any],
+    curr_duration_seconds: float | None,
+    last_tick: float | None,
+    now_ts: int,
+) -> None:
+    """M9: record active mopping duration once per active tick without double-counting."""
+    if last_tick is None or now_ts <= last_tick:
+        return
+    has_dur_sensor = bool(device.get("duration_sensor") or device.get("duration_attribute"))
+    _prev_dur_s = _float_or_none(state.get("last_duration_seconds"))
+    if has_dur_sensor and curr_duration_seconds is not None and _prev_dur_s is not None:
+        # Never add wall-clock time on flat ticks while a live duration_sensor is reporting.
+        if curr_duration_seconds <= _prev_dur_s:
+            return
+        _step_min = min(MAX_ACTIVE_INTERVAL_SECONDS / 60.0, (curr_duration_seconds - _prev_dur_s) / 60.0)
+    else:
+        _step_min = min(MAX_ACTIVE_INTERVAL_SECONDS / 60.0, (now_ts - last_tick) / 60000.0)
+    if _step_min <= 0:
+        return
+    _bh_d = state.get("cycle_setting_buckets")
+    _reset_d = state.get("last_reset_ts") or 0
+    if isinstance(_bh_d, dict) and _bh_d.get("reset_ts") == _reset_d and isinstance(_bh_d.get("combos"), dict) and _bh_d["combos"]:
+        _dk = _bh_d.get("last_floor_combo_key") if _bh_d.get("last_floor_combo_key") in _bh_d["combos"] else next(reversed(_bh_d["combos"]))
+        _bh_d["combos"][_dk]["duration_min"] = round(float(_bh_d["combos"][_dk].get("duration_min") or 0.0) + _step_min, 3)
+        state["cycle_setting_buckets"] = _bh_d
+
+
 def _charge_consumption(state, amount, action, source, evidence, now_ts, exposure=None, *, scaled=None):
     """Keep doses apart from nominal anchors and preserve their actual context.
 
@@ -361,6 +522,7 @@ def _charge_consumption(state, amount, action, source, evidence, now_ts, exposur
     dirty_tank.add_water(state, amount)
     _record_setting_water(state, amount, False if source == "real_sensor" or evidence == "measured_volume"
                           else scaled)
+    _record_setting_bucket(state, amount, action, source, evidence, exposure, scaled)
     mode = state.get(_PASS_RUN_MODE_KEY)
     if mode in estimation.MODES:
         modes = dict(state.get("cycle_mode_ml") or {"reset_ts": state.get("last_reset_ts") or 0})
@@ -600,8 +762,131 @@ def _only_tick_timestamp_changed(before: dict[str, Any], after: dict[str, Any]) 
     return all(before.get(key) == after.get(key) for key in keys)
 
 
-def _digest(values: Any) -> str:
+def _normalize_digest_numbers(value: Any) -> Any:
+    """Normalize whole floats (7.0 -> 7) so catalog JSON formatting never changes digests."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _normalize_digest_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_digest_numbers(item) for item in value]
+    return value
+
+
+def _raw_digest(values: Any) -> str:
     return hashlib.sha256(json.dumps(canonical_context(values), sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _digest(values: Any) -> str:
+    return hashlib.sha256(json.dumps(_normalize_digest_numbers(canonical_context(values)), sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _number_form_variants(value: Any) -> list[Any]:
+    """Return raw, int-normalized, and float-normalized variants for v5.18.0 digest matching."""
+    out: list[Any] = [value]
+    if isinstance(value, dict):
+        int_v = {k: (int(v) if isinstance(v, float) and not isinstance(v, bool) and v.is_integer() else v) for k, v in value.items()}
+        flt_v = {k: (float(v) if isinstance(v, int) and not isinstance(v, bool) else v) for k, v in value.items()}
+        for cand in (int_v, flt_v):
+            if cand != value and cand not in out:
+                out.append(cand)
+    elif isinstance(value, float) and not isinstance(value, bool) and value.is_integer():
+        out.append(int(value))
+    elif isinstance(value, int) and not isinstance(value, bool):
+        out.append(float(value))
+    return out
+
+
+def _match_catalog_upgrade_context(
+    device: dict[str, Any],
+    state: dict[str, Any],
+    calibration_values: dict[str, Any],
+    old_calibration_context: str | None,
+    *,
+    prev_profile_key: Any = None,
+) -> dict[str, Any] | None:
+    """Return the matched pre-upgrade delta dict if only the shipped catalog changed."""
+    if not old_calibration_context:
+        return None
+    if device.get("profile_locked") or device.get("profile_source") == "locked_override":
+        return None
+    # Fast path: exact match modulo 7 vs 7.0 formatting.
+    if _raw_digest(calibration_values) == old_calibration_context:
+        return {}
+    post_518 = bool(device.get("matched_via_post_518_catalog"))
+    cap_added = bool(device.get("catalog_capacity_added_post_518"))
+    inferred_dock = bool(device.get("inferred_dock_reservoir_post_518"))
+    m12_dropped_dock = bool(
+        calibration_values.get("tracked_reservoir") is None and device.get("dock_error_sensor")
+    )
+    n2_observed_dock = bool(state.get("dock_clean_tank_observed") is True)
+    snap = state.get("learned_base_rates") if isinstance(state.get("learned_base_rates"), dict) else None
+    if not (post_518 or cap_added or inferred_dock or m12_dropped_dock or n2_observed_dock or snap is not None):
+        return None
+
+    pk_opts: list[Any] = [calibration_values.get("profile_key")]
+    for alt_pk in (None, snap.get("profile_key") if snap else None, prev_profile_key):
+        if alt_pk not in pk_opts:
+            pk_opts.append(alt_pk)
+
+    res_opts: list[Any] = [calibration_values.get("tracked_reservoir")]
+    if (post_518 or inferred_dock or n2_observed_dock) and None not in res_opts:
+        res_opts.append(None)
+    if (m12_dropped_dock or post_518) and "dock_clean" not in res_opts:
+        res_opts.append("dock_clean")
+
+    cap_opts: list[Any] = []
+    cur_cap = calibration_values.get("tracked_capacity_ml")
+    for c in _number_form_variants(cur_cap):
+        if c not in cap_opts:
+            cap_opts.append(c)
+    if (cap_added or post_518 or not device.get("_capacity_authored")) and None not in cap_opts:
+        cap_opts.append(None)
+
+    wash_opts: list[Any] = []
+    for w in _number_form_variants(calibration_values.get("wash_volume_ml")):
+        if w not in wash_opts:
+            wash_opts.append(w)
+    if post_518 and not device.get("_wash_volume_authored"):
+        for w in (120, 120.0, None):
+            if w not in wash_opts:
+                wash_opts.append(w)
+
+    usage_opts: list[Any] = list(_number_form_variants(calibration_values.get("usage_ml_per_m2")))
+    if post_518 and device.get("accounting_evidence") == estimation.LABELED_ESTIMATE:
+        for alt_u in ({"default": 7}, {"default": 7.0}):
+            if alt_u not in usage_opts:
+                usage_opts.append(alt_u)
+
+    rate_sig_opts: list[Any] = [calibration_values.get("rate_signal")]
+    if post_518 and None not in rate_sig_opts:
+        rate_sig_opts.append(None)
+
+    for pk in pk_opts:
+        for res in res_opts:
+            for cap in cap_opts:
+                for wash in wash_opts:
+                    for usage in usage_opts:
+                        for rsig in rate_sig_opts:
+                            cand = dict(calibration_values)
+                            cand["profile_key"] = pk
+                            cand["tracked_reservoir"] = res
+                            cand["tracked_capacity_ml"] = cap
+                            cand["wash_volume_ml"] = wash
+                            cand["usage_ml_per_m2"] = usage
+                            cand["rate_signal"] = rsig
+                            if _raw_digest(cand) == old_calibration_context or _digest(cand) == old_calibration_context:
+                                return {
+                                    "profile_key": pk,
+                                    "tracked_reservoir": res,
+                                    "tracked_capacity_ml": cap,
+                                    "wash_volume_ml": wash,
+                                    "usage_ml_per_m2": usage,
+                                    "rate_signal": rsig,
+                                }
+    return None
 
 
 def _physical_profile_identity(record):
@@ -711,6 +996,8 @@ def tick_device(
     new_state.pop(_PASS_SEQ_BUCKET_KEY, None)
     new_state.pop(_PASS_FEATURES_KEY, None)
     new_state.pop(_PASS_FACTOR_KEY, None)
+    new_state.pop(_PASS_SETTINGS_KEY, None)
+    new_state.pop(_PASS_BASE_RATE_KEY, None)
     return new_state, dirty or migrated
 
 
@@ -733,6 +1020,36 @@ def _dreame_clean_tank_advisory(hass: HomeAssistant, device: dict[str, Any]) -> 
     return {"installed": "ok", "not_installed": "missing", "low_water": "low_water"}.get(value, "unknown")
 
 
+_DOCK_CLEAN_EMPTY_STATES = frozenset({
+    "water_empty",
+    "clean_water_empty",
+    "clean_water_tank_empty",
+    "water_tank_empty",
+})
+
+
+def _apply_observed_dock_clean(device: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    """Enable dock_clean tracking when a real clean-water-empty alarm was observed (N2)."""
+    if state.get("dock_clean_tank_observed") is not True:
+        return device
+    if _plumbed_supply(device) or device.get("tracked_reservoir") is not None:
+        return device
+    if device.get("_capacity_authored"):
+        cap = _positive_number(device.get("tracked_capacity_ml")) or _positive_number(device.get("water_total_ml"))
+        if cap is not None and cap <= 800:
+            return device
+    out = dict(device)
+    out["tracked_reservoir"] = "dock_clean"
+    out["tracked_reservoir_inferred"] = True
+    if out.get("water_anchor_reservoir") is None:
+        out["water_anchor_reservoir"] = "dock_clean"
+        out["water_anchor_reservoir_inferred"] = True
+    if out.get("refill_on_clear") is None:
+        out["refill_on_clear"] = True
+        out["refill_on_clear_inferred"] = True
+    return out
+
+
 def _tick_device_pass(
     hass: HomeAssistant,
     device: dict[str, Any],
@@ -743,6 +1060,8 @@ def _tick_device_pass(
     """Translate one v4 `_tickWaterState` pass into Python."""
     state = dict(state)
     plumbed_supply = _plumbed_supply(device)
+    if not plumbed_supply and state.get("dock_clean_tank_observed") is True:
+        device = _apply_observed_dock_clean(device, state)
     if plumbed_supply:
         # Old finite-tank anchors must not stop a mains-supplied balance or
         # become new full/empty learning evidence. Keep historical samples.
@@ -757,6 +1076,8 @@ def _tick_device_pass(
     state.pop(_PASS_SEQ_BUCKET_KEY, None)
     state.pop(_PASS_FEATURES_KEY, None)
     state.pop(_PASS_FACTOR_KEY, None)
+    state.pop(_PASS_SETTINGS_KEY, None)
+    state.pop(_PASS_BASE_RATE_KEY, None)
     if "cycle_full_confirmed" not in state:
         # Migration accepts the saved explicit full gesture, not initialization
         # or a lid/alarm transition. Existing quality vetoes still apply.
@@ -818,7 +1139,18 @@ def _tick_device_pass(
             source_entity=event_sensor,
             now_ms=now_ts)
     if vac is None or _normalized_signal(vac.state) in {None, "unknown", "unavailable"}:
-        _open_observation_gap(state, int(_positive_number(state.get("last_tick_ts")) or now_ts))
+        _shortcut_state = state.get("dreame_shortcut") or {}
+        _preserve_lock = bool(
+            device.get("integration_adapter") == "dreame_vacuum"
+            and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence"))
+            and state.get("last_status") != "shortcut"
+            and not (_shortcut_state.get("id") is not None and _shortcut_state.get("stage") is None)
+        )
+        _open_observation_gap(
+            state,
+            int(_positive_number(state.get("last_tick_ts")) or now_ts),
+            preserve_dreame_lock=_preserve_lock,
+        )
         # The last area is kept so that a change observed after the gap proves
         # unobserved exposure (or bridges it) instead of silently starting a new baseline.
         state.update(last_duration_seconds=None, last_mopped_distance_m=None, last_distance_wet=False, last_tick_ts=0,
@@ -862,7 +1194,22 @@ def _tick_device_pass(
     curr_status = _normalized_signal(curr_status_raw)
 
     if (status_sensor or tapovac) and _is_transient_status(curr_status):
-        _open_observation_gap(state, int(_positive_number(state.get("last_tick_ts")) or now_ts))
+        _shortcut_state = state.get("dreame_shortcut") or {}
+        _preserve_lock = bool(
+            device.get("integration_adapter") == "dreame_vacuum"
+            and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence"))
+            and curr_status != "shortcut"
+            and state.get("last_status") != "shortcut"
+            and not (
+                dreame_shortcut.running(getattr(vac, "attributes", None)) is not None
+                and _shortcut_state.get("stage") is None
+            )
+        )
+        _open_observation_gap(
+            state,
+            int(_positive_number(state.get("last_tick_ts")) or now_ts),
+            preserve_dreame_lock=_preserve_lock,
+        )
         state.update(last_duration_seconds=None, last_mopped_distance_m=None, last_distance_wet=False, area_gap=True,
                      duration_gap=True, last_tick_ts=0, last_water_volume_ml=None, session_exposure_complete=False,
                      verified_wash_active=False, last_completed_wash_count=None)
@@ -953,6 +1300,10 @@ def _tick_device_pass(
     # missing optional setting in the water balance. In particular, a dock
     # can wash while the vacuum entity still says "docked" or "charging".
     docked_states = {"docked", "charging", "charging_complete", "charging_completed"}
+    if device.get("integration_adapter") == "dreame_vacuum":
+        # Dreame reports this robot state while it sits idle at the station;
+        # the vacuum entity must still say "docked" (checked below).
+        docked_states.add("waiting_for_task")
     previous_dock_status = state.get("last_dock_status")
     gap_start = _positive_number(state.get("gap_started_ts"))
     previous_area = _float_or_none(state.get("last_area"))
@@ -994,12 +1345,24 @@ def _tick_device_pass(
     # range/unit are provenance; it is not itself a volumetric measurement.
     observed_settings = {}
     # These Dreame controls are deliberately unavailable while a task is
-    # started (upstream PROPERTY_AVAILABILITY). Cache only actual readings,
-    # tied to the complete binding and vacuum; a missing entity is not a lock.
+    # started, or while its settings are locked (upstream PROPERTY_AVAILABILITY:
+    # ``started`` / ``scheduled_clean``). Cache only actual readings, tied to
+    # the complete binding and vacuum; a missing entity is not a lock.
     locked_roles = {"context_cleaning_route_entity", "context_auto_rewashing_entity",
                     "context_auto_recleaning_entity", "context_cleangenius_entity",
-                    "context_cleangenius_mode_entity", "wash_frequency_entity", "cleaning_mode_entity"}
+                    "context_cleangenius_mode_entity", "wash_frequency_entity", "cleaning_mode_entity",
+                    "context_customized_cleaning_entity", "context_mopping_type_entity",
+                    "context_wider_corner_coverage_switch_entity",
+                    "context_wider_corner_coverage_select_entity"}
     dreame = device.get("integration_adapter") == "dreame_vacuum"
+    # The mop controls have other reasons to be unavailable than a running task.
+    # They count as locked only together with a control that a task always locks;
+    # one that drops out on its own is still a lost reading.
+    if dreame and any(
+            device.get(role) and str(getattr(hass.states.get(device[role]), "state", "")).lower() == "unavailable"
+            for role in ("context_customized_cleaning_entity", "context_cleaning_route_entity",
+                         "context_cleangenius_entity", "wash_frequency_entity")):
+        locked_roles |= _DREAME_MOP_CONTROLS
     vacuum_registry_id = None
     if dreame:
         try:
@@ -1027,9 +1390,31 @@ def _tick_device_pass(
     # the vacuum entity still reports docked. Such a phase starts the lock only
     # right after a settled dock observation; the cached readings must still be
     # fresh and must match when the controls unlock.
+    # A shortcut runs its own stored settings (see dreame_shortcut). An explicit
+    # cleaning state means another task, whatever the flag still says.
+    shortcut_settings = None
+    unproven_dreame_shortcut = False
+    if dreame:
+        shortcut = (dreame_shortcut.running(getattr(vac, "attributes", None))
+                    if curr_status not in _ACTIVE_CLEANING_STATES else None)
+        state["dreame_shortcut"] = dreame_shortcut.follow(
+            state.get("dreame_shortcut"), shortcut, started=(getattr(vac, "attributes", None) or {}).get("started"),
+            area=curr_area, now_ts=now_ts, max_gap_ms=MAX_ACTIVE_INTERVAL_SECONDS * 1000,
+            epoch=_DREAME_PROCESS_EPOCH)
+        if shortcut is not None:
+            shortcut_settings = dreame_shortcut.settings(shortcut[1], state["dreame_shortcut"]["stage"])
+        unproven_dreame_shortcut = (
+            (curr_status == "shortcut" and shortcut_settings is None)
+            or (shortcut is not None and shortcut_settings is None)
+            or (shortcut_settings is not None
+                and shortcut_settings.get("cleaning_mode_entity") != "sweeping"
+                and any(shortcut_settings.get(r) is None for r in dreame_shortcut.SETTING_FIELDS))
+        )
     prerun_phase = bool(curr_status in MOP_WASH_STATES or curr_status == "clean_add_water"
                         or curr_dock_status in DOCK_WASH_STATES
-                        or curr_dock_status in {"adding_water", "clean_add_water"})
+                        or curr_dock_status in {"adding_water", "clean_add_water"}
+                        # A task can also be announced as paused just before it runs.
+                        or curr_status == "paused")
     if dreame and cache.get("started_ts"):
         if curr_status in end_states and not active_task and not prerun_phase:
             if cache.get("ended_ts") and not cache.get("pending"):
@@ -1056,11 +1441,14 @@ def _tick_device_pass(
         cache.setdefault("started_ts", now_ts)
     lock_states = _ACTIVE_CLEANING_STATES | MOP_WASH_STATES | {
         "clean_add_water", "returning", "returning_home", "returning_to_drain",
-        "docking", *end_states}
+        "docking", "paused", "extra_cleaning", "heading_to_extra_cleaning",
+        # Back at the station the controls can unlock a moment after the state.
+        "waiting_for_task", "auto_emptying", *end_states}
+    if shortcut_settings is not None:
+        lock_states = lock_states | {"shortcut"}
     locked_active = bool(dreame and cache.get("started_ts") and curr_status in lock_states
                          and 0 <= now_ts - cache["started_ts"] <= 12 * 3600 * 1000)
     used_locked_value = False
-    locked_cleaning_mode = False
     pending = cache.setdefault("pending", {})
     # With CleanGenius on, Dreame also reports wetness, route and wash controls
     # as unavailable while docked. A control that was already unavailable at the
@@ -1068,8 +1456,16 @@ def _tick_device_pass(
     # slot stays unknown (no learning), but it does not interrupt the balance.
     dock_unavailable = cache.setdefault("dock_unavailable", {})
     hidden_before_task = set()
-    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, "cleaning_mode_entity"):
-        if role == "cleaning_mode_entity" and not dreame:
+    gap_open_ts = _positive_number(state.get("gap_started_ts"))
+    closing_gap = bool(
+        gap_open_ts is not None and 0 <= now_ts - gap_open_ts <= BRIDGE_GAP_MAX_SECONDS * 1000
+    )
+    lock_max_age_ms = BRIDGE_GAP_MAX_SECONDS * 1000 if closing_gap else MAX_ACTIVE_INTERVAL_SECONDS * 1000
+    # Cached through the lock like the others, but not observed settings: they
+    # keep their own place in the rate settings.
+    rate_roles = ("cleaning_mode_entity", "mop_intensity_entity")
+    for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES, *rate_roles):
+        if role in rate_roles and not dreame:
             continue
         entity_id = device.get(role)
         if not entity_id:
@@ -1093,7 +1489,18 @@ def _tick_device_pass(
                                   "min": safe_number("min"), "max": safe_number("max"),
                                   "source": hashlib.sha256(identity.encode()).hexdigest()[:16],
                                   "source_registry_id": registry_id, "source_entity": entity_id}
-        if dreame and role in locked_roles:
+        shortcut_value = (shortcut_settings or {}).get(role)
+        if shortcut_value is not None or (shortcut_settings is not None and role in dreame_shortcut.SETTING_FIELDS
+                                          and shortcut_settings["cleaning_mode_entity"] != "sweeping"):
+            # The selected value does not apply now. Keep it fresh for the
+            # moment after the shortcut, when the control is still locked.
+            item["value"] = shortcut_value
+            if value is not None:
+                cached_values[key] = {**deepcopy(item), "value": value}
+            if key in cached_values and 0 <= now_ts - cache_times.get(key, now_ts) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000:
+                cache_times[key] = now_ts
+            pending.pop(key, None)
+        elif dreame and (role in locked_roles or role in _DREAME_MOP_CONTROLS):
             previous = cached_values.get(key)
             if value is not None:
                 expected = pending.get(key)
@@ -1104,13 +1511,11 @@ def _tick_device_pass(
                 cached_values[key] = deepcopy(item)
                 cache_times[key] = now_ts
             elif (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
-                  and locked_active and isinstance(previous, dict)
+                  and role in locked_roles and locked_active and isinstance(previous, dict)
                   and previous.get("source") == item["source"]
-                  and 0 <= now_ts - cache_times.get(key, 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
+                  and 0 <= now_ts - cache_times.get(key, 0) <= lock_max_age_ms):
                 item = deepcopy(previous)
                 used_locked_value = True
-                if role == "cleaning_mode_entity":
-                    locked_cleaning_mode = True
                 pending.setdefault(key, deepcopy(previous))
                 cache_times[key] = now_ts
             elif not (obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
@@ -1124,7 +1529,7 @@ def _tick_device_pass(
                     pending.pop(key, None)
                 cached_values.pop(key, None)
                 cache_times.pop(key, None)
-        if dreame and role != "cleaning_mode_entity":
+        if dreame and role not in rate_roles:
             unavailable_now = obj is not None and str(getattr(obj, "state", "")).lower() == "unavailable"
             hidden = dock_unavailable.get(key)
             if not unavailable_now or value is not None:
@@ -1139,16 +1544,30 @@ def _tick_device_pass(
                 dock_unavailable[key] = {"source": item["source"], "ts": now_ts}
             elif (isinstance(hidden, dict) and hidden.get("source") == item["source"]
                   and locked_active and item["value"] is None
-                  and 0 <= now_ts - (hidden.get("ts") or 0) <= MAX_ACTIVE_INTERVAL_SECONDS * 1000):
+                  and 0 <= now_ts - (hidden.get("ts") or 0) <= lock_max_age_ms):
                 hidden_before_task.add(key)
                 hidden["ts"] = now_ts
             elif not isinstance(hidden, dict) or hidden.get("source") != item["source"]:
                 dock_unavailable.pop(key, None)
         if role == "cleaning_mode_entity":
             cleaning_mode = item["value"]
+        elif role == "mop_intensity_entity":
+            if item["value"] is not None and (mop_intensity is None or shortcut_value is not None):
+                mop_intensity = mop_intensity_raw = item["value"]
         else:
             observed_settings[key] = item
+    # The counter delta at the dock belongs to the last floor interval.
+    # Keep the observed dock controls below, but use floor rate controls until
+    # cleaning resumes, when a real change is evaluated normally.
+    if curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES:
+        floor_settings = state.get("last_floor_rate_settings")
+        if isinstance(floor_settings, dict):
+            cleaning_mode = floor_settings.get("cleaning_mode")
+            mop_mode = floor_settings.get("mop_mode")
+            mop_intensity = mop_intensity_raw = floor_settings.get("mop_intensity")
     live_settings["cleaning_mode"] = cleaning_mode
+    live_settings["mop_mode"] = mop_mode
+    live_settings["water_level"] = mop_intensity
     # Only CleanGenius explains controls that are unavailable while docked.
     if (observed_settings.get("cleangenius") or {}).get("value") in (None, "off"):
         hidden_before_task.clear()
@@ -1159,6 +1578,25 @@ def _tick_device_pass(
     if (dreame and mode and genius and genius["value"] == "off"
             and mode_obj is not None and str(mode_obj.state).lower() == "unavailable"):
         mode["value"] = "not_applicable"
+    # Dreame hides the mop controls for as long as only vacuuming is selected (or
+    # a shortcut only vacuums). No water depends on them then.
+    if dreame and cleaning_mode == "sweeping":
+        for role in _DREAME_MOP_CONTROLS - {"mop_intensity_entity"}:
+            control = observed_settings.get(role.removeprefix("context_").removesuffix("_entity"))
+            if control and control["value"] is None and str(getattr(
+                    hass.states.get(control["source_entity"]), "state", "")).lower() == "unavailable":
+                control["value"] = "not_applicable"
+    # Dreame offers only the wash threshold of the selected frequency type; the
+    # other one stays unavailable for as long as that type is selected.
+    wash_frequency = (observed_settings.get("wash_frequency") or {}).get("value")
+    if dreame and wash_frequency in _DREAME_WASH_THRESHOLDS:
+        for key in ("wash_area_threshold", "wash_time_threshold"):
+            threshold = observed_settings.get(key)
+            if not threshold or key == _DREAME_WASH_THRESHOLDS[wash_frequency]:
+                continue
+            threshold_obj = hass.states.get(threshold["source_entity"])
+            if threshold_obj is not None and str(threshold_obj.state).lower() == "unavailable":
+                threshold["value"] = "not_applicable"
     # The same bound wash/route control can also appear in the legacy context.
     for role in tuple(live_settings):
         if not role.endswith("_entity") or not device.get(role):
@@ -1168,15 +1606,20 @@ def _tick_device_pass(
                 live_settings[role] = item["value"]
                 break
     if dreame:
+        reset_key = state.get("last_reset_ts") or 0
         if lock_failed:
-            state["dreame_lock_failed_reset"] = state.get("last_reset_ts") or 0
+            state["dreame_lock_failed_reset"] = reset_key
             state.pop("dreame_pending_nominal_sample", None)
             if state.get("nominal_time_learning"):
                 state["nominal_time_learning"] = nominal_time_learning.invalidate(
                     state["nominal_time_learning"], "dreame_lock_unverified")
         if used_locked_value:
-            state["dreame_lock_unverified_reset"] = state.get("last_reset_ts") or 0
-        elif settled_dock:
+            state["dreame_lock_unverified_reset"] = reset_key
+        elif (not pending and not lock_failed
+              and state.get("dreame_lock_failed_reset") != reset_key
+              and state.get("dreame_lock_unverified_reset") == reset_key):
+            state.pop("dreame_lock_unverified_reset", None)
+        if not used_locked_value and settled_dock:
             cache.pop("started_ts", None)
             if not cache.get("pending"):
                 cache.pop("ended_ts", None)  # the previous task is closed
@@ -1194,9 +1637,53 @@ def _tick_device_pass(
         require_evidence=bool(device.get("mop_evidence_required")),
         attachment_is_evidence=device.get("mop_attachment_is_evidence") is not False,
     )
-    if locked_cleaning_mode and curr_status in {"sweeping", "vacuuming"}:
-        # A selected task mode cannot override an explicit dry current phase.
+    # The native Dreame state describes the current action. Its selected mode
+    # can instead describe a stale room or a CleanGenius plan (#48). A mounted
+    # mop or selected wet programme never makes an explicit sweeping pass wet.
+    dreame_dry_override = False
+    dreame_phase_conflict = False
+    if dreame and curr_status in _DRY_PHASE_STATES:
+        dreame_dry_override = mop_active and not _is_sequential_plan(cleaning_mode)
         mop_active = False
+    if (dreame and curr_status in _MOP_PHASE_STATES and cleaning_mode in (None, "sweeping", "vacuuming")
+            and not mop_active and mop_attached is not False and water_box_attached is not False
+            and _intensity_water_state(mop_intensity) is not False
+            and mop_mode not in _MOP_DISABLED_MODES
+            and "vacuum_only" not in (mop_mode or "")):
+        # A wet state is evidence of floor activity, not of the volume or of
+        # the missing selected setting. Charge only a labelled estimate or a
+        # user-configured rate and preserve the incomplete context; no calibration
+        # from this sample.
+        dreame_phase_conflict = True
+        if _is_dreame_degradable_rate_path(device, device.get("accounting_evidence")):
+            mop_active = True
+    # Do not assign an interval that straddles a dry/wet boundary to either
+    # phase. A known counter reset or unchanged counter establishes a new
+    # baseline instead. This also covers a brief sensor gap over the boundary.
+    wet_states = _MOP_PHASE_STATES | {"sweeping_and_mopping"}
+    previous_native_status = state.get("last_status")
+    dreame_phase_boundary = bool(dreame and previous_area is not None and curr_area is not None
+        and curr_area - previous_area > AREA_COUNTER_JITTER_M2
+        and ((previous_native_status in _DRY_PHASE_STATES and curr_status in wet_states)
+             or (previous_native_status in wet_states and curr_status in _DRY_PHASE_STATES)))
+    degradable_dreame_phase = (
+        dreame
+        and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence"))
+    )
+    if (dreame_phase_conflict or dreame_phase_boundary) and not device.get("water_volume_sensor"):
+        if degradable_dreame_phase:
+            phase_reason = "accounting_context_changed" if dreame_phase_boundary else "observed_setting_unavailable"
+            _mark_cycle_degraded(state, phase_reason)
+            state.update(session_accounting_valid=False, session_exposure_complete=False)
+            _record_accounting(
+                state, "context", None, device.get("accounting_evidence"),
+                phase_reason,
+            )
+        else:
+            state.update(accounting_incomplete=True, session_accounting_valid=False,
+                         session_exposure_complete=False)
+            _record_accounting(state, "context", None, None,
+                               "accounting_context_changed" if dreame_phase_boundary else "observed_setting_unavailable")
     if tapovac and curr_status != "cleaning":
         # A retained mode/counter cannot turn mapping or docking into mopping.
         mop_active = False
@@ -1335,6 +1822,11 @@ def _tick_device_pass(
                        and distance_raw >= 0 and distance_factor is not None else None)
     distance_rate = (_positive_number(device.get("usage_ml_per_m"))
                      if not isinstance(device.get("usage_ml_per_m"), bool) else None)
+    labeled_estimate_device = (
+        _is_labeled_estimate_path(device, device.get("accounting_evidence"))
+        and not device.get("consumption_calibration")
+        and device.get("calibration_scope") != "whole_cycle"
+    )
     rate_signal = str(device.get("rate_signal") or "mop_mode")
     rate_key = mop_intensity if rate_signal == "mop_intensity" else mop_mode
     if rate_signal == "mop_intensity":
@@ -1346,14 +1838,75 @@ def _tick_device_pass(
         )
     if rate_signal == "cleaning_mode":
         rate_key = cleaning_mode
-    usage_per_m2 = _mapping_number(device.get("usage_ml_per_m2"), rate_key)
+    device, _created_learned_guard = estimation.apply_learned_base_rate_guard(device, state)
+    if _created_learned_guard:
+        state["learned_base_rates"] = {
+            "usage_ml_per_m2": dict(device.get("usage_ml_per_m2") or {}),
+            "usage_ml_per_active_minute": dict(device.get("usage_ml_per_active_minute") or {}),
+            "wash_volume_ml": device.get("wash_volume_ml"),
+            "intensity_factor": dict(device.get("intensity_factor") or {}),
+            "community_setting_rates": dict(device.get("community_setting_rates") or {}),
+            "rate_signal": device.get("rate_signal") or "mop_mode",
+            "estimate_basis": device.get("estimate_basis"),
+            "uncertainty_percent": device.get("uncertainty_percent"),
+            "mop_system": device.get("mop_system"),
+            "profile_key": device.get("profile_key"),
+        }
+        dirty = True
+    usage_map = device.get("usage_ml_per_m2")
+    usage_per_m2 = _mapping_number(usage_map, rate_key)
+    rate_entity_id = (
+        device.get("mop_intensity_entity") if rate_signal == "mop_intensity"
+        else device.get("cleaning_mode_entity") if rate_signal == "cleaning_mode"
+        else device.get("mop_mode_entity")
+    )
+    rate_attr = device.get("mop_intensity_attribute") if rate_signal == "mop_intensity" else None
+    rate_entity_obj = hass.states.get(rate_entity_id) if rate_entity_id else None
+    multi_rate_map = isinstance(usage_map, dict) and any(k != "default" for k in usage_map)
+    if rate_key is not None:
+        state["rate_signal_seen"] = True
+    missing_rate_signal = bool(
+        (rate_entity_id or rate_attr)
+        and multi_rate_map
+        and rate_key is None
+        and (
+            rate_entity_obj is not None
+            or state.get("task_last_rate_usage_per_m2") is not None
+            or bool(state.get("rate_signal_seen"))
+        )
+    )
     intensity_map = device.get("intensity_factor")
+    intensity_entity_id = device.get("mop_intensity_entity")
+    intensity_attr = device.get("mop_intensity_attribute")
+    intensity_entity_obj = hass.states.get(intensity_entity_id) if intensity_entity_id else None
     intensity_key = _intensity_rate_key(
-        hass, device.get("mop_intensity_entity"), mop_intensity_raw, mop_intensity)
+        hass, intensity_entity_id, mop_intensity_raw, mop_intensity)
     # An authored exact numeric coefficient is stronger than a ranged prior.
     if intensity_key is not None and isinstance(intensity_map, dict) and _positive_number(intensity_map.get(mop_intensity)) is not None:
         intensity_key = mop_intensity
     intensity_factor = _mapping_number(intensity_map, intensity_key)
+    # Regression may measure non-separable route/level combinations. Preserve
+    # those exact coefficients instead of multiplying independent estimates.
+    if rate_signal == "mop_mode" and mop_mode and intensity_key:
+        exact = (device.get("community_setting_rates") or {}).get(f"{mop_mode}:{intensity_key}")
+        exact = _positive_number(exact)
+        if exact is not None:
+            usage_per_m2 = exact
+            intensity_factor = 1.0
+    if mop_intensity is not None:
+        state["intensity_signal_seen"] = True
+    missing_intensity_signal = bool(
+        (intensity_entity_id or intensity_attr)
+        and isinstance(intensity_map, dict)
+        and mop_intensity is None
+        and (
+            intensity_entity_obj is not None
+            or state.get("task_last_intensity_factor") is not None
+            or bool(state.get("intensity_signal_seen"))
+        )
+    )
+    if missing_intensity_signal and (labeled_estimate_device or (dreame and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence")))):
+        intensity_factor = None
     unmapped_intensity = (
         mop_intensity
         if mop_intensity is not None
@@ -1369,6 +1922,20 @@ def _tick_device_pass(
         intensity_factor = None
     if state.get("intensity_unmapped") != unmapped_intensity:
         state["intensity_unmapped"] = unmapped_intensity
+    if settled_dock or (not state.get("session_start_ts") and not _is_cleaning(vac_state, curr_status, cleaning_active)):
+        state.pop("task_last_observed_settings", None)
+        state.pop("session_task_scope", None)
+        state.pop("task_last_intensity_factor", None)
+        state.pop("task_last_rate_usage_per_m2", None)
+    else:
+        if unmapped_intensity is None and not missing_intensity_signal and intensity_factor is not None:
+            state["task_last_intensity_factor"] = intensity_factor
+        if not missing_rate_signal and usage_per_m2 is not None and rate_key is not None:
+            state["task_last_rate_usage_per_m2"] = usage_per_m2
+    if missing_rate_signal and (labeled_estimate_device or (dreame and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence")))):
+        fallback_rate = _positive_number(state.get("task_last_rate_usage_per_m2"))
+        if fallback_rate is not None:
+            usage_per_m2 = fallback_rate
     # An older saved scalar with no context cannot be attributed to the new
     # independently observed settings. Preserve it in history, not in this bank.
     has_observed_controls = any(device.get(role) for role in (*CONTEXT_SETTING_ROLES, *_OBSERVED_WASH_ROLES))
@@ -1412,11 +1979,112 @@ def _tick_device_pass(
         if key.endswith("_entity"):
             setting_entities.add(device.get(key))
         setting_values[key.removesuffix("_entity")] = value
+    _task_obs_cache = state.get("task_last_observed_settings") if not settled_dock else None
+    _degraded_features_ok = (
+        _is_labeled_estimate_path(device, device.get("accounting_evidence"))
+        and not unproven_dreame_shortcut and shortcut_settings is None and not settled_dock
+    )
     for key, item in observed_settings.items():
         if isinstance(item, dict) and item.get("source_entity") not in setting_entities:
-            setting_values.setdefault(key, item.get("value"))
+            value = item.get("value")
+            if value is None and _degraded_features_ok and isinstance(_task_obs_cache, dict):
+                prev_item = _task_obs_cache.get(key)
+                if isinstance(prev_item, dict) and prev_item.get("value") is not None:
+                    value = prev_item.get("value")
+            if setting_values.get(key) is None:
+                setting_values[key] = value
     run_features = estimation.setting_features(setting_values)
     state[_PASS_FEATURES_KEY] = run_features
+    def _sv_on(val: Any) -> bool:
+        return val in (True, "on", "true", "On", "TRUE")
+
+    def _sv_off(val: Any) -> bool:
+        return val in (False, "off", "false", "Off", "FALSE")
+
+    _vac_attrs = getattr(vac, "attributes", None) or {}
+    _task_scope = setting_values.get("task_scope")
+    if _task_scope is None:
+        if curr_status in {"segment_cleaning", "room_cleaning"}:
+            _task_scope = "room"
+            state["session_task_scope"] = _task_scope
+        elif curr_status == "zone_cleaning":
+            _task_scope = "zone"
+            state["session_task_scope"] = _task_scope
+        elif curr_status == "spot_cleaning":
+            _task_scope = "spot"
+            state["session_task_scope"] = _task_scope
+        elif curr_status in {"cleaning", "mopping"}:
+            _existing_scope = state.get("session_task_scope")
+            if _existing_scope in {"room", "zone", "spot"}:
+                _task_scope = _existing_scope
+            else:
+                _task_scope = "full"
+                state["session_task_scope"] = _task_scope
+        elif state.get("session_task_scope"):
+            _task_scope = state["session_task_scope"]
+    _carpet_policy = setting_values.get("carpet_policy")
+    if _carpet_policy is None:
+        _ca = setting_values.get("carpet_avoidance")
+        if _sv_on(_ca):
+            _carpet_policy = "avoid"
+        elif _sv_off(_ca):
+            _carpet_policy = "ignore"
+        elif _ca is not None:
+            _carpet_policy = _ca
+    _det_mode = setting_values.get("detergent_mode")
+    if _det_mode is None:
+        _d_wash = _sv_on(setting_values.get("mop_washing_with_detergent"))
+        _d_mop = _sv_on(setting_values.get("mopping_with_detergent"))
+        _d_auto = setting_values.get("auto_add_detergent")
+        if _d_wash and _d_mop:
+            _det_mode = "both"
+        elif _d_wash:
+            _det_mode = "wash_only"
+        elif _d_mop:
+            _det_mode = "mop_only"
+        elif _sv_on(_d_auto):
+            _det_mode = "auto"
+        elif _sv_off(_d_auto):
+            _det_mode = "off"
+    _wash_temp = (
+        setting_values.get("wash_temperature")
+        or setting_values.get("mop_temperature")
+        or ("hot" if _sv_on(setting_values.get("hot_washing")) else None)
+    )
+    _adaptive_mode = (
+        setting_values.get("adaptive_mode")
+        or setting_values.get("cleangenius_mode")
+        or setting_values.get("cleangenius")
+        or ("smart" if _sv_on(setting_values.get("smart_mop_washing")) else None)
+    )
+    state[_PASS_SETTINGS_KEY] = {
+        "water_level": mop_intensity,
+        "route": mop_mode or setting_values.get("cleaning_route") or setting_values.get("custom_mopping_route"),
+        "passes": setting_values.get("passes") or setting_values.get("cleaning_cycles") or setting_values.get("clean_passes"),
+        "cleaning_mode": cleaning_mode,
+        "wash_frequency": setting_values.get("wash_frequency"),
+        "wash_mode": setting_values.get("wash_mode"),
+        "wash_temperature": _wash_temp,
+        "suction_level": setting_values.get("suction_level") or _vac_attrs.get("fan_speed"),
+        "carpet_policy": _carpet_policy,
+        "task_scope": _task_scope,
+        "adaptive_mode": _adaptive_mode,
+        "detergent_mode": _det_mode,
+        "wash_area_threshold_m2": setting_values.get("wash_area_threshold") or setting_values.get("wash_area_threshold_m2"),
+        "wash_time_threshold_min": (
+            setting_values.get("wash_time_threshold")
+            or setting_values.get("wash_time_threshold_min")
+            or setting_values.get("mop_wash_interval")
+        ),
+    }
+    # Area arriving on entry to the wash describes the preceding floor interval;
+    # wash-only changes to settings must not create a new floor bucket.
+    if curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES:
+        holder = state.get("cycle_setting_buckets") or {}
+        previous_combo = (holder.get("combos") or {}).get(holder.get("last_floor_combo_key"))
+        if isinstance(previous_combo, dict) and isinstance(previous_combo.get("settings"), dict):
+            for key in ("water_level", "route", "cleaning_mode"):
+                state[_PASS_SETTINGS_KEY][key] = previous_combo["settings"].get(key)
     state["setting_model_unseen"] = False
     if run_mode != "sequential" and not plumbed_supply:
         model_log, all_seen = estimation.setting_log_factor(estimation.active_setting_model(state), run_features)
@@ -1425,12 +2093,23 @@ def _tick_device_pass(
             state["setting_model_unseen"] = not all_seen
         elif (not int(state.get("calibration_samples") or 0)
               and device.get("accounting_evidence") == estimation.LABELED_ESTIMATE):
-            # Before the first tank of a labelled estimate: the structural prior
-            # of the settings (two passes, a deep route) on top of the robot's
-            # scale. A rate of your own, or a combination with tanks of its own,
-            # already includes it.
-            calibration_factor = _clamp(calibration_factor * math.exp(estimation.prior_log_factor(run_features)),
-                                        MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            # G2: use the unconfirmed repeatability scale once 3 agreeing
+            # empty-to-empty cycles established it (never overriding confirmed
+            # calibration, robot_pooled, firmware_carried or a setting model).
+            unconf = (
+                estimation.unconfirmed_factor(state)
+                if state.get("calibration_basis") not in {"robot_pooled", "firmware_carried"}
+                else None
+            )
+            if unconf is not None:
+                calibration_factor = _clamp(unconf, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            else:
+                # Before the first tank of a labelled estimate: the structural prior
+                # of the settings (two passes, a deep route) on top of the robot's
+                # scale. A rate of your own, or a combination with tanks of its own,
+                # already includes it.
+                calibration_factor = _clamp(calibration_factor * math.exp(estimation.prior_log_factor(run_features)),
+                                            MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
     # The scale charges are multiplied by, unless a later rule forces a rate.
     model_scale = None if plumbed_supply or run_mode == "sequential" else calibration_factor
     usage_per_minute = _mapping_number(
@@ -1465,14 +2144,19 @@ def _tick_device_pass(
         and not state.get("area_gap") and not state.get("gap_started_ts")
         and state.get("last_status") in {"docked", "charging", "charging_complete", "charging_completed"}
         and 0 <= now_ts - reset_ts <= MAX_ACTIVE_INTERVAL_SECONDS * 1000)
+    _preserve_dreame_lock = bool(
+        dreame
+        and _is_dreame_degradable_rate_path(device, device.get("accounting_evidence"))
+        and not unproven_dreame_shortcut
+    )
     if last_tick is not None and (now_ts < last_tick or now_ts - last_tick > MAX_ACTIVE_INTERVAL_SECONDS * 1000):
-        _open_observation_gap(state, min(last_tick, now_ts))
+        _open_observation_gap(state, min(last_tick, now_ts), preserve_dreame_lock=_preserve_dreame_lock)
         state.update(last_duration_seconds=None, last_mopped_distance_m=None, last_distance_wet=False, area_gap=True,
                      duration_gap=True, last_water_volume_ml=None, session_exposure_complete=False,
                      verified_wash_active=False, last_completed_wash_count=None)
     if curr_area is None and (device.get("area_sensor") or device.get("area_attribute")):
         if not (tapovac and usage_per_m2 is None and curr_duration_seconds is not None):
-            _open_observation_gap(state, int(last_tick or now_ts))
+            _open_observation_gap(state, int(last_tick or now_ts), preserve_dreame_lock=_preserve_dreame_lock)
 
     # A short gap with the same settings and a continuous area counter keeps the
     # tank complete: the cumulative counter still carries the cleaned area.
@@ -1514,31 +2198,71 @@ def _tick_device_pass(
     # The area counter proves only exposure, not the setting in effect across
     # the gap. Dreame locked selects need a complete, matching snapshot at both
     # ends; equal unknowns are not confirmation.
+    labeled_estimate_path = _is_labeled_estimate_path(device, evidence)
+    dreame_degradable_rate_path = dreame and _is_dreame_degradable_rate_path(device, evidence)
     if bridge_area and dreame:
         known = all(item.get("value") is not None for item in observed_settings.values())
         prior = state.get("dreame_gap_observed_digest")
+        prior_vals = state.get("dreame_gap_observed_values")
         if used_locked_value or not known or prior is None or prior != _digest(observed_settings):
-            bridge_area = False
-            state.update(accounting_incomplete=True, session_accounting_valid=False, session_water_broken=True)
-            _record_accounting(state, "unknown", None, None, "gap_not_bridged")
+            # Reject bridging if any known control actually changed compared to the
+            # pre-gap snapshot, or if controls were already unknown without a lock.
+            if isinstance(prior_vals, dict):
+                real_change = any(
+                    k in prior_vals and item.get("value") is not None and item.get("value") != prior_vals[k]
+                    for k, item in observed_settings.items()
+                )
+            else:
+                real_change = (
+                    not used_locked_value
+                    and known
+                    and prior is not None
+                    and prior != _digest(observed_settings)
+                )
+            can_bridge_locked = (
+                dreame_degradable_rate_path
+                and not unproven_dreame_shortcut
+                and not real_change
+                and (prior is not None or bool(prior_vals))
+            )
+            if can_bridge_locked:
+                _mark_cycle_degraded(state, "gap_bridged_locked_settings")
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
+            else:
+                bridge_area = False
+                state.update(accounting_incomplete=True, session_accounting_valid=False, session_water_broken=True)
+                _record_accounting(state, "unknown", None, None, "gap_not_bridged")
     if gap_started is not None and curr_area is not None:
         state.pop("dreame_gap_observed_digest", None)
+        state.pop("dreame_gap_observed_values", None)
     if bridge_area:
         state["bridged_gaps"] = int(state.get("bridged_gaps") or 0) + 1
         _record_accounting(state, "area", None, evidence, "gap_bridged")
     if observed_settings:
         state["observed_setting_keys"] = sorted(previous_keys | current_keys)
 
+        if not settled_dock:
+            task_obs = dict(state.get("task_last_observed_settings") or {})
+            for key, item in observed_settings.items():
+                if item.get("value") is not None:
+                    task_obs[key] = deepcopy(item)
+            state["task_last_observed_settings"] = task_obs
+
         live_settings["observed_settings"] = observed_settings
         # A bound control that disappears is not the same as "off". Until it
         # returns, a full-to-empty cycle cannot be used to learn a rate.
-        if any(item["value"] is None for key, item in observed_settings.items()
-               if key not in hidden_before_task):
+        missing_obs = [key for key, item in observed_settings.items()
+                       if item["value"] is None and key not in hidden_before_task]
+        if missing_obs:
             if settled_dock:
                 # This is not a usable learning context, but no water exposure
                 # was observed in this interval. Do not invalidate the balance.
                 if state.get("nominal_time_start_pending"):
                     state["nominal_time_waiting_for_settings"] = True
+            elif (labeled_estimate_path or dreame_degradable_rate_path) and not unproven_dreame_shortcut:
+                _mark_cycle_degraded(state, "observed_setting_unavailable")
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
+                _record_accounting(state, "context", None, evidence, "observed_setting_unavailable")
             else:
                 state.update(accounting_incomplete=True, session_accounting_valid=False,
                              session_exposure_complete=False, session_water_broken=True)
@@ -1587,6 +2311,7 @@ def _tick_device_pass(
                                   ("cleaning_mode", "cleaning_mode_entity")):
                 if device.get(role):
                     settings_context[setting] = (cleaning_mode if setting == "cleaning_mode" else
+                                                 mop_intensity if setting == "water_level" else
                                                  _normalized_signal(_state_value(hass, device[role])))
             if device.get("mop_intensity_attribute"):
                 settings_context["water_level"] = mop_intensity
@@ -1754,8 +2479,15 @@ def _tick_device_pass(
     nominal_time_context = None
     nominal_time_elapsed = None
     nominal_time_applied = False
+    nominal_to_area_fallback = False
     nominal_identity_aliases = set(device.get("measurement_identity_aliases") or [])
     nominal_capacity = _device_capacity_ml(device)
+    dreame_generic_prior = bool(
+        dreame
+        and device.get("estimate_basis") == "generic_prior"
+        and device.get("accounting_evidence") == estimation.LABELED_ESTIMATE
+        and evidence in {estimation.LABELED_ESTIMATE, "device_calibrated"}
+    )
     nominal_eligible = bool(
         consumption_context and nominal_capacity and reservoir_matches
         and device.get("tracked_reservoir") not in {"robot_dirty", "dock_dirty", "detergent"}
@@ -1763,7 +2495,8 @@ def _tick_device_pass(
         and not device.get("water_volume_sensor")
         and (tapovac or not any(device.get(key) for key in ("duration_sensor", "duration_attribute")))
         and not (distance_sensor and distance_rate is not None)
-        and (usage_per_m2 is None or (not tapovac and not (device.get("area_sensor") or device.get("area_attribute"))))
+        and (usage_per_m2 is None or dreame_generic_prior
+             or (not tapovac and not (device.get("area_sensor") or device.get("area_attribute"))))
         and usage_per_minute is None and whole_cycle_calibration is None)
     if nominal_eligible:
         nominal_time_context = deepcopy(consumption_context)
@@ -1796,14 +2529,15 @@ def _tick_device_pass(
             state.pop("nominal_time_start_pending", None)
             state.pop("nominal_time_waiting_for_settings", None)
         if start_pending and (not waiting or (settled_dock and known_mode)):
-            learning = nominal_time_learning.start_full(learning,
-                context=nominal_time_context, capacity_ml=nominal_capacity, now_ts=now_ts,
-                residual_percent=_nominal_residual_percent(device))
-            initial = nominal_time_learning.resolve(learning, context=nominal_time_context,
-                capacity_ml=nominal_capacity, residual_percent=_nominal_residual_percent(device),
-                identity_aliases=nominal_identity_aliases)
-            state["nominal_time_cycle_rate"] = initial["usage_ml_per_active_minute"]
-            state["nominal_time_rate_context"] = _digest(nominal_time_context)
+            if not dreame_generic_prior or _number(state.get("used_ml"), 0) == 0:
+                learning = nominal_time_learning.start_full(learning,
+                    context=nominal_time_context, capacity_ml=nominal_capacity, now_ts=now_ts,
+                    residual_percent=_nominal_residual_percent(device))
+                initial = nominal_time_learning.resolve(learning, context=nominal_time_context,
+                    capacity_ml=nominal_capacity, residual_percent=_nominal_residual_percent(device),
+                    identity_aliases=nominal_identity_aliases)
+                state["nominal_time_cycle_rate"] = initial["usage_ml_per_active_minute"]
+                state["nominal_time_rate_context"] = _digest(nominal_time_context)
         previous_minutes = _number((learning.get("cycle") or {}).get("active_minutes"), 0)
         learning = nominal_time_learning.observe(learning, context=nominal_time_context,
             capacity_ml=nominal_capacity, now_ts=now_ts,
@@ -1826,8 +2560,47 @@ def _tick_device_pass(
         context_matches = (rate_context == _digest(nominal_time_context) or (
             nominal_time_learning.same_context(previous_context, nominal_time_context, nominal_identity_aliases)
             and rate_context == _digest(previous_context)))
-        if (learned_rate and known_mode and context_matches
-                and state["nominal_time_resolution"]["status"] == "active"):
+        tank_reset_ts = state.get("last_reset_ts") or 0
+        nominal_tank_mode = state.get("nominal_time_tank_mode")
+        if not isinstance(nominal_tank_mode, dict) or nominal_tank_mode.get("reset_ts") != tank_reset_ts:
+            nominal_tank_mode = None
+        nominal_ready = bool(learned_rate and known_mode and context_matches
+                             and state["nominal_time_resolution"]["status"] == "active")
+        if dreame_generic_prior and nominal_tank_mode is None:
+            if _number(state.get("used_ml"), 0) == 0 and nominal_ready:
+                nominal_tank_mode = {"reset_ts": tank_reset_ts, "mode": "nominal"}
+                state["nominal_time_tank_mode"] = nominal_tank_mode
+            elif _number(state.get("used_ml"), 0) > 0:
+                # A tank that already charged water without a recorded nominal mode
+                # stays on its starting method: keep active 5.18.0 nominal tanks
+                # on nominal, and area tanks on area.
+                prior_nominal = (
+                    (state.get("last_accounting_evidence") == "nominal_full_to_empty_time"
+                     or state.get("last_accounting_source") == "active_time")
+                    and learned_rate is not None
+                    and state["nominal_time_resolution"]["status"] == "active"
+                )
+                nominal_tank_mode = {"reset_ts": tank_reset_ts, "mode": "nominal" if prior_nominal else "area"}
+                state["nominal_time_tank_mode"] = nominal_tank_mode
+        locked_mode = nominal_tank_mode.get("mode") if dreame_generic_prior and nominal_tank_mode else None
+        if (dreame_generic_prior and locked_mode == "nominal" and not nominal_ready
+                and not settled_dock and mop_active
+                and (_is_cleaning(vac_state, curr_status, cleaning_active)
+                     or _is_cleaning(None, state.get("last_status"), None))):
+            # Mode/context changed during active mopping after starting on nominal
+            # full-to-empty time: keep prior usage, fall back to area/time estimate
+            # for new intervals, widen uncertainty, and refuse to teach calibration.
+            nominal_tank_mode = {"reset_ts": tank_reset_ts, "mode": "area", "from_nominal": True}
+            state["nominal_time_tank_mode"] = nominal_tank_mode
+            locked_mode = "area"
+            nominal_to_area_fallback = True
+            _mark_cycle_degraded(state, "nominal_time_context_changed")
+            state.update(session_accounting_valid=False, session_exposure_complete=False)
+            if isinstance(state.get("nominal_time_learning"), dict) and state["nominal_time_learning"].get("cycle"):
+                state["nominal_time_learning"] = nominal_time_learning.invalidate(
+                    state["nominal_time_learning"], "context_changed")
+        if nominal_ready and locked_mode != "area":
+            usage_per_m2 = None
             usage_per_minute = learned_rate
             time_evidence = "nominal_full_to_empty_time"
             calibration_factor = 1
@@ -1858,6 +2631,7 @@ def _tick_device_pass(
     if not nominal_eligible:
         state.pop("nominal_time_start_pending", None)
         state.pop("nominal_time_waiting_for_settings", None)
+    prev_consumption_context = deepcopy(state.get("last_consumption_context"))
     state["last_consumption_context"] = deepcopy(consumption_context)
     context_values = {key: device.get(key) for key in (
         "profile_key", "model_id", "integration_adapter", "tracked_reservoir", "tracked_capacity_ml",
@@ -1865,6 +2639,8 @@ def _tick_device_pass(
         "area_sensor", "duration_sensor", "mopped_distance_sensor", "usage_ml_per_m", "water_volume_sensor", "rate_signal",
         "usage_ml_per_m2", "usage_ml_per_active_minute", "wash_volume_ml", "calibration_scope", "water_volume_reservoir"
     )}
+    if device.get("community_setting_rates"):
+        context_values["community_setting_rates"] = device["community_setting_rates"]
     context_values["live_settings"] = live_settings
     context_values["consumption_context"] = consumption_context
     context_values["consumption_calibration"] = device.get("consumption_calibration")
@@ -1932,6 +2708,8 @@ def _tick_device_pass(
             mop_active = sequential_estimate = True
     calibration_values = {key: device.get(key) for key in _CALIBRATION_IDENTITY_KEYS}
     calibration_values["intensity_factor"] = device.get("intensity_factor")
+    if device.get("community_setting_rates"):
+        calibration_values["community_setting_rates"] = device["community_setting_rates"]
     if consumption_context:
         calibration_values["identity"] = {key: consumption_context.get(key) for key in
             ("sku", "dock_variant", "firmware", "integration_version")}
@@ -1946,10 +2724,84 @@ def _tick_device_pass(
     # identity may share what the robot learned (5.17.0), others never do.
     calibration_identity = _digest({key: calibration_values.get(key) for key in
                                     (*_CALIBRATION_IDENTITY_KEYS, "intensity_factor", "identity")})
+    if device.get("community_setting_rates"):
+        calibration_identity = _digest({"identity": calibration_identity,
+                                        "community_setting_rates": device["community_setting_rates"]})
+    hw_identity_values = {key: calibration_values.get(key) for key in
+                          (*_CALIBRATION_IDENTITY_KEYS, "intensity_factor")}
+    if isinstance(calibration_values.get("identity"), dict):
+        hw_identity_values["identity"] = {
+            k: v for k, v in calibration_values["identity"].items() if k != "firmware"
+        }
+    calibration_hardware_identity = _digest(hw_identity_values)
     old_calibration_identity = state.get("accounting_calibration_identity")
+    old_calibration_hardware_identity = state.get("accounting_calibration_hardware_identity")
+    if old_calibration_hardware_identity is None and old_calibration_identity is not None:
+        # Upgrade from 5.18.0: reconstruct previous identity (including its old
+        # firmware) and strip firmware only if the digest matches exactly, proving
+        # nothing other than firmware changed since 5.18.0.
+        prev_id = {key: calibration_values.get(key) for key in
+                   (*_CALIBRATION_IDENTITY_KEYS, "intensity_factor")}
+        if isinstance(prev_consumption_context, dict):
+            prev_id["identity"] = {
+                k: prev_consumption_context.get(k) for k in ("sku", "dock_variant", "firmware", "integration_version")
+            }
+        if _digest(prev_id) == old_calibration_identity:
+            prev_hw = dict(prev_id)
+            if isinstance(prev_id.get("identity"), dict):
+                prev_hw["identity"] = {k: v for k, v in prev_id["identity"].items() if k != "firmware"}
+            old_calibration_hardware_identity = _digest(prev_hw)
+    prev_profile_key = state.get("accounting_calibration_profile_key")
     state["accounting_calibration_identity"] = calibration_identity
+    state["accounting_calibration_hardware_identity"] = calibration_hardware_identity
+    state["accounting_calibration_profile_key"] = calibration_values.get("profile_key")
     old_interval_context = state.get("accounting_interval_context")
     old_calibration_context = state.get("accounting_calibration_context")
+    if old_calibration_context is not None and old_calibration_context != calibration_context:
+        catalog_delta = _match_catalog_upgrade_context(
+            device, state, calibration_values, old_calibration_context, prev_profile_key=prev_profile_key
+        )
+        if catalog_delta is not None:
+            # K1: only the shipped catalog changed (e.g. model newly matched or 7 vs 7.0).
+            # Migrate the calibration identity in place without resetting learned scale or
+            # invalidating the current tank.
+            bank = state.get("nominal_calibration_contexts")
+            if isinstance(bank, dict):
+                new_bank: dict[str, Any] = {}
+                for bkey, bval in bank.items():
+                    target_key = calibration_context if bkey == old_calibration_context else bkey
+                    if isinstance(bval, dict) and bval.get("identity") == old_calibration_identity:
+                        bval = {**bval, "identity": calibration_identity, "hardware_identity": calibration_hardware_identity}
+                    new_bank[target_key] = bval
+                state["nominal_calibration_contexts"] = new_bank
+            for ctx_field in ("calibration_pending_context", "calibration_partial_refill_context"):
+                if state.get(ctx_field) == old_calibration_context:
+                    state[ctx_field] = calibration_context
+            seq_cal = state.get("calibration_sequential")
+            if isinstance(seq_cal, dict) and seq_cal.get("pending_context") == old_calibration_context:
+                state["calibration_sequential"] = {**seq_cal, "pending_context": calibration_context}
+            old_calibration_context = calibration_context
+            old_calibration_identity = calibration_identity
+            old_calibration_hardware_identity = calibration_hardware_identity
+            # Also migrate the open interval context when only those catalog fields changed.
+            if old_interval_context is not None and old_interval_context not in (context, legacy_context):
+                cand_iv = deepcopy(interval_values)
+                for k, v in catalog_delta.items():
+                    cand_iv[k] = v
+                if _raw_digest(cand_iv) == old_interval_context or _digest(cand_iv) == old_interval_context:
+                    old_interval_context = context
+                elif isinstance(cand_iv.get("consumption_context"), dict):
+                    cand_iv_legacy = deepcopy(cand_iv)
+                    if _raw_digest(cand_iv_legacy) == old_interval_context:
+                        old_interval_context = context
+        elif (device.get("profile_locked") or device.get("profile_source") == "locked_override") and isinstance(
+            state.get("learned_base_rates"), dict
+        ) and state["learned_base_rates"].get("profile_key") != device.get("profile_key"):
+            # K1: user explicitly switched locked profile — drop snapshot from the old profile.
+            state.pop("learned_base_rates", None)
+    elif old_interval_context is not None and old_interval_context not in (context, legacy_context):
+        if _raw_digest(interval_values) == old_interval_context or _raw_digest(context_values) == old_interval_context:
+            old_interval_context = context
     # The rates of this context, kept so that a later setting change can bound
     # the interval it splits (see the context change below).
     previous_crossing_rates = state.get("last_floor_crossing_rates")
@@ -1963,9 +2815,31 @@ def _tick_device_pass(
         # The labelled time estimate charged further down (robots without an
         # area counter, e.g. over Matter) also bounds a setting change (5.17.0).
         crossing_per_minute = estimation.time_prior_ml_per_minute(usage_per_m2)
+    crossing_intensity_factor = intensity_factor
+    was_or_is_cleaning_now = (
+        _is_cleaning(vac_state, curr_status, cleaning_active)
+        or _is_cleaning(None, state.get("last_status"), None)
+    )
+    if (crossing_intensity_factor is None and (unmapped_intensity is not None or missing_intensity_signal)
+            and isinstance(device.get("intensity_factor"), dict)
+            and (_is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+                 or (dreame and _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration)))):
+        fallback_intensity = _positive_number(state.get("task_last_intensity_factor"))
+        crossing_intensity_factor = fallback_intensity if fallback_intensity is not None else 1.0
+        if mop_active and was_or_is_cleaning_now:
+            _mark_cycle_degraded(
+                state,
+                "unmapped_intensity" if unmapped_intensity is not None else "observed_setting_unavailable",
+            )
+            state.update(session_accounting_valid=False, session_exposure_complete=False)
+    if (missing_rate_signal and (_is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+                                 or (dreame and _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration)))
+            and mop_active and was_or_is_cleaning_now):
+        _mark_cycle_degraded(state, "observed_setting_unavailable")
+        state.update(session_accounting_valid=False, session_exposure_complete=False)
     crossing_area_rate, crossing_time_rate = _crossing_rates(
         device, mop_active=mop_active, usage_per_m2=usage_per_m2, usage_per_minute=crossing_per_minute,
-        calibration_factor=calibration_factor, intensity_factor=intensity_factor,
+        calibration_factor=calibration_factor, intensity_factor=crossing_intensity_factor,
         whole_cycle=whole_cycle_calibration, nominal_time=nominal_time_applied)
     state["last_floor_crossing_rates"] = {"context": context, "binding": crossing_binding,
                                           "area": crossing_area_rate, "time": crossing_time_rate}
@@ -2020,20 +2894,70 @@ def _tick_device_pass(
                 and old_calibration_identity in (None, calibration_identity)
                 and isinstance(previous_crossing_rates, dict)
                 and previous_crossing_rates.get("binding") == crossing_binding
-                and _settings_known(device, rate_settings, observed_settings, hidden_before_task)):
+                and (_settings_known(device, rate_settings, observed_settings, hidden_before_task)
+                     or (labeled_estimate_path and not unproven_dreame_shortcut))):
             # 5.17.0: an ordinary setting change during a run (same robot, same
             # sensors) must not blank the level until the next refill. Estimate
             # the interval instead.
             crossing = _estimated_crossing(
                 state, device, previous_crossing_rates, curr_area=curr_area, previous_area=previous_area,
                 curr_duration_seconds=curr_duration_seconds, previous_duration=previous_duration, now_ts=now_ts)
+        if lost_exposure and crossing is None and nominal_to_area_fallback:
+            current_rates = state.get("last_floor_crossing_rates") or {}
+            if curr_area is not None and previous_area is not None and not state.get("area_gap"):
+                delta = curr_area - previous_area
+                ceiling = _positive_number(device.get("area_anomaly_ceiling_m2")) or DEFAULT_AREA_ANOMALY_CEILING_M2
+                area_rate = current_rates.get("area")
+                if (0 < delta <= ceiling
+                        and isinstance(area_rate, (int, float))
+                        and not isinstance(area_rate, bool)
+                        and area_rate >= 0):
+                    crossing = {
+                        "source": "area", "quantity": round(delta, 3), "unit": "area_m2",
+                        "rate_before": float(area_rate), "rate_after": float(area_rate),
+                        "rate": float(area_rate), "amount_ml": round(delta * float(area_rate), 2),
+                        "spread_ml": 0.0, "estimated": True,
+                    }
+            elif curr_area is None and not (device.get("area_sensor") or device.get("area_attribute")):
+                time_rate = current_rates.get("time")
+                seconds = None
+                if curr_duration_seconds is not None and previous_duration is not None and not state.get("duration_gap"):
+                    seconds = curr_duration_seconds - previous_duration
+                elif not (device.get("duration_sensor") or device.get("duration_attribute")):
+                    last_tick_fb = _positive_number(state.get("last_tick_ts"))
+                    seconds = (now_ts - last_tick_fb) / 1000 if last_tick_fb is not None else None
+                if (seconds is not None and 0 < seconds <= MAX_ACTIVE_INTERVAL_SECONDS
+                        and isinstance(time_rate, (int, float))
+                        and not isinstance(time_rate, bool)
+                        and time_rate >= 0):
+                    minutes = seconds / 60
+                    crossing = {
+                        "source": "active_time", "quantity": round(minutes, 3), "unit": "active_minutes",
+                        "rate_before": float(time_rate), "rate_after": float(time_rate),
+                        "rate": float(time_rate), "amount_ml": round(minutes * float(time_rate), 2),
+                        "spread_ml": 0.0, "estimated": True,
+                    }
         if lost_exposure and crossing is None:
             state.update(accounting_incomplete=True, session_water_broken=True)
+        # Keep a proven in-progress wash across a settings rebase only for
+        # the same bound completion sensor and a continuous observation.
+        preserve_wash = bool(
+            state.get("verified_wash_active")
+            and state.get("verified_wash_binding") == [device.get(key) for key in (
+                "wash_completed_sensor", "tracked_reservoir", "water_volume_sensor", "calibration_scope")]
+            and device.get("wash_completed_sensor")
+            and isinstance(state.get("verified_wash_resolution"), dict)
+            and (state.get("last_status") in MOP_WASH_STATES
+                 or state.get("last_dock_status") in DOCK_WASH_STATES)
+            and last_tick is not None
+            and 0 <= now_ts - last_tick <= MAX_ACTIVE_INTERVAL_SECONDS * 1000
+        )
         updates: dict[str, Any] = dict(
             last_area=curr_area, last_duration_seconds=curr_duration_seconds,
             last_mopped_distance_m=curr_distance_m, last_distance_wet=observed_distance_wet,
             last_tick_ts=now_ts, last_water_volume_ml=None,
-            verified_wash_active=False, last_completed_wash_count=None)
+            verified_wash_active=preserve_wash,
+            last_completed_wash_count=state.get("last_completed_wash_count") if preserve_wash else None)
         if lost_exposure and crossing is None:
             updates.update(session_accounting_valid=False, session_exposure_complete=False)
         elif crossing is not None and crossing.get("estimated"):
@@ -2048,9 +2972,17 @@ def _tick_device_pass(
             # settings when the run ends, before the session closes (often
             # during the final, already charged wash). Nothing was dispensed
             # under the new settings yet: invalidate only if exposure follows.
-            updates["session_settled_context_change"] = {
-                "ts": now_ts, "area": previous_area,
-                "washing": bool(curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES)}
+            washing = bool(curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES)
+            settled = state.get("session_settled_context_change")
+            if isinstance(settled, dict):
+                if washing and not settled.get("washing"):
+                    updates["session_accounting_valid"] = False
+                    state.pop("session_settled_context_change", None)
+                else:
+                    updates["session_settled_context_change"] = {**settled, "washing": washing}
+            else:
+                updates["session_settled_context_change"] = {
+                    "ts": now_ts, "area": previous_area, "washing": washing}
         if old_calibration_context is not None and old_calibration_context != calibration_context:
             # Keep useful nominal learning under its exact rate/settings identity.
             # A different context starts independently; history remains a shared audit.
@@ -2059,8 +2991,12 @@ def _tick_device_pass(
             fields = ("calibration_factor", "calibration_samples", "calibration_log_factors",
                       "calibration_basis", "calibration_pending_log_factor", "calibration_pending_context")
             bank[old_calibration_context] = {**{key: deepcopy(state.get(key)) for key in fields},
-                                             "identity": old_calibration_identity}
+                                             "identity": old_calibration_identity,
+                                             "hardware_identity": old_calibration_hardware_identity}
             state["nominal_calibration_contexts"] = bank
+            if old_calibration_hardware_identity != calibration_hardware_identity:
+                state.pop("unconfirmed_calibration", None)
+                state.pop("relative_empty_calibration", None)
             restored = bank.get(calibration_context)
             defaults = dict(calibration_factor=1, calibration_samples=0, calibration_log_factors=[],
                             calibration_basis="nominal_capacity", calibration_pending_log_factor=None,
@@ -2079,6 +3015,13 @@ def _tick_device_pass(
                     if isinstance(entry, dict) and entry.get("identity") == calibration_identity)
                 if pooled is not None and MIN_CALIBRATION_FACTOR <= math.exp(pooled) <= MAX_CALIBRATION_FACTOR:
                     defaults.update(calibration_factor=round(math.exp(pooled), 4), calibration_basis="robot_pooled")
+                elif _is_labeled_estimate_path(device, evidence, whole_cycle_calibration):
+                    fw_pooled = estimation.pooled_log_factor(
+                        entry for entry in bank.values()
+                        if isinstance(entry, dict) and entry.get("hardware_identity") == calibration_hardware_identity)
+                    if fw_pooled is not None and MIN_CALIBRATION_FACTOR <= math.exp(fw_pooled) <= MAX_CALIBRATION_FACTOR:
+                        defaults.update(calibration_factor=round(math.exp(fw_pooled), 4),
+                                        calibration_basis="firmware_carried")
             updates.update(defaults, session_accounting_valid=False, session_exposure_complete=False)
             restored_factor = _clamp(_positive_number(defaults.get("calibration_factor")) or 1,
                                      MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
@@ -2130,8 +3073,17 @@ def _tick_device_pass(
                                "setting_change_estimated" if crossing.get("estimated") else "setting_change_upper_bound")
         else:
             _record_accounting(state, "unknown", None, None, "accounting_context_changed")
-        return state, True
-
+        # A new wash can start in this same sample. Its dose has not been
+        # handled by floor rebaselining; process the wash transition now.
+        entering_wash = (
+            (curr_status in MOP_WASH_STATES or curr_dock_status in DOCK_WASH_STATES)
+            and not state.get("wash_sequence_active")
+            and state.get("last_status") not in MOP_WASH_STATES
+            and state.get("last_dock_status") not in DOCK_WASH_STATES
+        )
+        if not entering_wash and not preserve_wash:
+            return state, True
+        dirty = True
 
     session_running = _is_cleaning(vac_state, curr_status, cleaning_active)
     had_open_session = bool(state.get("session_start_ts"))
@@ -2191,16 +3143,29 @@ def _tick_device_pass(
                     or device.get("estimate_basis") == "generic_prior")):
                 wash_resolution = {"scope": "wash_only", "method": "action",
                                    "coefficient": split_wash, "source": "split_learning"}
-        if wash_resolution.get("scope") == "wash_only" and wash_resolution.get("method") == "action":
+        current_wash_rate = (wash_resolution.get("scope") == "wash_only"
+                             and wash_resolution.get("method") == "action")
+        tracked_wash_rate = (state.get("verified_wash_active")
+                             and isinstance(state.get("verified_wash_resolution"), dict)
+                             and state.get("verified_wash_binding") == [device.get(key) for key in (
+                                 "wash_completed_sensor", "tracked_reservoir", "water_volume_sensor", "calibration_scope")])
+        if current_wash_rate or tracked_wash_rate:
             # A phase ending or a command does not prove completion. A bound
             # completed-action counter must advance exactly once without a gap.
             completed = _float_or_none(_state_value(hass, device.get("wash_completed_sensor")))
             before_completed = _float_or_none(state.get("last_completed_wash_count"))
+            if (state.get("verified_wash_active") and state.get("verified_wash_sensor")
+                    and state["verified_wash_sensor"] != device.get("wash_completed_sensor")):
+                state["verified_wash_active"] = False
+                before_completed = None
             state["last_completed_wash_count"] = completed
             actual_wash = wash_now and curr_status != "going_to_wash_the_mop"
             if (completed is not None and before_completed is not None
                     and completed >= 0 and completed.is_integer()
                     and completed - before_completed == 1 and state.get("verified_wash_active")):
+                # The completion belongs to the settings under which the
+                # verified wash started, even if those settings changed later.
+                wash_resolution = state.get("verified_wash_resolution") or wash_resolution
                 amount = wash_resolution["coefficient"]
                 _charge_consumption(state, amount, "mop_wash", "wash", wash_resolution["source"],
                                     now_ts, {"completed_wash_count": 1}, scaled=False)
@@ -2210,7 +3175,20 @@ def _tick_device_pass(
                 completed_wash_resolution = wash_resolution
                 state["verified_wash_active"] = False
                 dirty = True
-            if actual_wash and before_completed == completed and completed is not None:
+            # A fresh entry with a valid counter is itself a baseline even
+            # when a setting change just discarded the previous baseline.
+            # Only a later increment can prove that this wash completed.
+            entry_baseline = (before_completed is None and not wash_active
+                              and previous_status is not None and completed is not None
+                              and completed >= 0 and completed.is_integer())
+            if (current_wash_rate and actual_wash and completed is not None
+                    and (state.get("verified_wash_active") or not wash_active)
+                    and (before_completed == completed or entry_baseline)):
+                if not state.get("verified_wash_active"):
+                    state["verified_wash_sensor"] = device.get("wash_completed_sensor")
+                    state["verified_wash_binding"] = [device.get(key) for key in (
+                        "wash_completed_sensor", "tracked_reservoir", "water_volume_sensor", "calibration_scope")]
+                    state["verified_wash_resolution"] = deepcopy(wash_resolution)
                 state["verified_wash_active"] = True
             if completed is None or (before_completed is not None and completed != before_completed):
                 state["verified_wash_active"] = False
@@ -2247,7 +3225,7 @@ def _tick_device_pass(
                                          if _float_or_none(state.get("last_area")) is not None
                                          and curr_area is not None and _float_or_none(state.get("last_area")) <= curr_area
                                          else curr_area),
-                     session_accounting_valid=True, session_water_broken=False,
+                     session_accounting_valid=not bool(state.get("cycle_degraded_setting")), session_water_broken=False,
                      session_area_carry=0.0,
                      session_action_totals={}, session_exposures={}, session_forecast_interrupted=False,
                      session_context=deepcopy(consumption_context),
@@ -2262,7 +3240,8 @@ def _tick_device_pass(
             _record_accounting(state, "area", None, evidence, "initial_area_exposure_unobserved")
     if used_locked_value and state.get("session_start_ts"):
         state["session_exposure_complete"] = False
-    if sequential_estimate and state.get("session_start_ts"):
+    if (sequential_estimate or ((dreame_phase_conflict or dreame_phase_boundary)
+            and not device.get("water_volume_sensor"))) and state.get("session_start_ts"):
         state.update(session_accounting_valid=False, session_exposure_complete=False)
     split_volume = split_resolution = None
     split_sensor = device.get("water_volume_sensor")
@@ -2299,6 +3278,42 @@ def _tick_device_pass(
     # failures/cancellations seen during the task even if it later docks.
     if state.get("session_start_ts") and curr_status in {"error", "cancelled", "canceled", "canceling", "cancelling", "aborted", "abort", "stopped"}:
         state["session_forecast_interrupted"] = True
+        _wash_in_flight = bool(
+            wash_now
+            or previous_status in MOP_WASH_STATES
+            or (state.get("last_wash_seen_ts") is not None and last_tick is not None and state.get("last_wash_seen_ts") == last_tick)
+        )
+        if state.get("wash_sequence_active") and _wash_in_flight:
+            tel = _dock_telemetry_holder(state)
+            _fw_marker = state.get("last_wash_seen_ts") or state.get("last_wash_charged_ts") or state.get("session_start_ts") or now_ts
+            if tel.get("last_failed_wash_ts") != _fw_marker:
+                tel["last_failed_wash_ts"] = _fw_marker
+                tel["wash_count_failed"] = int(tel.get("wash_count_failed") or 0) + 1
+                # M9: if this interrupted wash was already counted as completed,
+                # convert it to failed (0 completed, 1 failed) instead of 1+1.
+                _lw_charged_ts = state.get("last_wash_charged_ts")
+                _lw_charged_ml = float(state.get("last_wash_charged_ml") or 0.0)
+                _had_completed = bool(
+                    _lw_charged_ts is not None
+                    and (_lw_charged_ts == _fw_marker or (tel.get("last_completed_wash_ts") == _lw_charged_ts))
+                    and int(tel.get("wash_count_completed") or 0) > 0
+                )
+                if _had_completed:
+                    tel["wash_count_completed"] = max(0, int(tel.get("wash_count_completed") or 0) - 1)
+                    if not device.get("water_volume_sensor") and _lw_charged_ml > 0:
+                        tel["assumed_wash_ml"] = round(max(0.0, float(tel.get("assumed_wash_ml") or 0.0) - _lw_charged_ml), 2)
+                    tel["last_completed_wash_ts"] = None
+                state["cycle_dock_telemetry"] = tel
+                _bh = state.get("cycle_setting_buckets")
+                if isinstance(_bh, dict) and _bh.get("reset_ts") == (state.get("last_reset_ts") or 0) and isinstance(_bh.get("combos"), dict) and _bh["combos"]:
+                    _last_ck = _bh.get("last_floor_combo_key") if _bh.get("last_floor_combo_key") in _bh["combos"] else next(reversed(_bh["combos"]))
+                    _cb = _bh["combos"][_last_ck]
+                    _cb["wash_count_failed"] = int(_cb.get("wash_count_failed") or 0) + 1
+                    if _had_completed:
+                        _cb["wash_count_completed"] = max(0, int(_cb.get("wash_count_completed") or 0) - 1)
+                        if not device.get("water_volume_sensor") and _lw_charged_ml > 0:
+                            _cb["assumed_wash_ml"] = round(max(0.0, float(_cb.get("assumed_wash_ml") or 0.0) - _lw_charged_ml), 2)
+                    state["cycle_setting_buckets"] = _bh
     if wash_now:
         state["last_wash_seen_ts"] = now_ts
         if wash_other_reservoir:
@@ -2313,6 +3328,9 @@ def _tick_device_pass(
             )
         elif wash_volume is None and (wash_covered_by_cycle_rate or whole_cycle_calibration is not None):
             # A whole-cycle area/time rate already includes the dock washes.
+            tel = _dock_telemetry_holder(state)
+            tel["wash_count_completed"] = int(tel.get("wash_count_completed") or 0) + 1
+            state["cycle_dock_telemetry"] = tel
             dirty |= _record_accounting(state, "wash", None, evidence, "wash_included_in_cycle_rate")
         elif wash_volume is None:
             if whole_cycle_calibration is None and curr_status != "going_to_wash_the_mop" and not state.get("verified_wash_active"):
@@ -2322,8 +3340,20 @@ def _tick_device_pass(
             if not device.get("water_volume_sensor"):
                 _charge_consumption(state, wash_volume, "mop_wash", "wash", evidence,
                                     now_ts, {"wash_attempt_count": 1})
+            else:
+                tel = _dock_telemetry_holder(state)
+                tel["wash_count_completed"] = int(tel.get("wash_count_completed") or 0) + 1
+                state["cycle_dock_telemetry"] = tel
+                _bh = state.get("cycle_setting_buckets")
+                if isinstance(_bh, dict) and _bh.get("reset_ts") == (state.get("last_reset_ts") or 0) and isinstance(_bh.get("combos"), dict) and _bh["combos"]:
+                    _last_ck = _bh.get("last_floor_combo_key") if _bh.get("last_floor_combo_key") in _bh["combos"] else next(reversed(_bh["combos"]))
+                    _bh["combos"][_last_ck]["wash_count_completed"] = int(_bh["combos"][_last_ck].get("wash_count_completed") or 0) + 1
+                    state["cycle_setting_buckets"] = _bh
             state["last_wash_charged_ts"] = now_ts
             state["last_wash_charged_ml"] = round(wash_volume, 2)
+            _tel_c = _dock_telemetry_holder(state)
+            _tel_c["last_completed_wash_ts"] = now_ts
+            state["cycle_dock_telemetry"] = _tel_c
             dirty = True
             dirty |= _record_accounting(state, "wash", wash_volume, evidence, None)
         if not state.get("wash_sequence_active"):
@@ -2343,7 +3373,12 @@ def _tick_device_pass(
             # floor cleaning resumed.
             resumed = _is_cleaning(vac_state, curr_status, None if status_sensor else cleaning_active)
             quiet_ms = now_ts - int(state.get("last_wash_seen_ts") or 0)
-            if resumed or quiet_ms > WASH_SEQUENCE_GAP_SECONDS * 1000:
+            # Dreame may report generic vacuum=cleaning throughout a single
+            # washing -> clean_add_water -> washing sequence (#48). Water
+            # transfer isn't a new wash or proof of a floor restart, even if
+            # it outlasts the usual quiet threshold.
+            dreame_water_transfer = dreame and "clean_add_water" in {curr_status, curr_dock_status}
+            if not dreame_water_transfer and (resumed or quiet_ms > WASH_SEQUENCE_GAP_SECONDS * 1000):
                 state["wash_sequence_active"] = False
                 dirty = True
 
@@ -2396,8 +3431,12 @@ def _tick_device_pass(
                 # A rise proves added volume, not a completely full reservoir.
                 state["used_ml"] = max(0, _number(state.get("used_ml"), 0) - (volume - previous_volume))
             else:
+                _rs_exp: dict[str, float] = {}
+                _prev_a = _float_or_none(state.get("last_area"))
+                if curr_area is not None and _prev_a is not None and curr_area > _prev_a:
+                    _rs_exp["area_m2"] = round(curr_area - _prev_a, 3)
                 _charge_consumption(state, previous_volume - volume, "reservoir_draw",
-                                    "real_sensor", "measured_volume", now_ts)
+                                    "real_sensor", "measured_volume", now_ts, _rs_exp or None)
         area_binding = device.get("area_sensor")
         area_sample = hass.states.get(area_binding) if area_binding else None
         area_unit = ((getattr(area_sample, "attributes", {}) or {}).get("unit_of_measurement")
@@ -2425,6 +3464,8 @@ def _tick_device_pass(
             context=physical_context, binding=binding, reservoir=device.get("tracked_reservoir"))
         state["consumption_resolution"] = {"source": "real_sensor", "method": "volume", "reason": reason, "profile_id": None}
         _record_accounting(state, "real_sensor", None, "measured_volume", reason)
+        if really_cleaning and mop_active and not wash_now:
+            _record_active_mop_duration(state, device, curr_duration_seconds, last_tick, now_ts)
         state.update(last_area=curr_area, last_duration_seconds=curr_duration_seconds,
                      last_status=curr_status, last_dock_status=curr_dock_status, last_tick_ts=now_ts)
         _finish_session(state, session_running or wash_now, curr_status, now_ts, curr_area)
@@ -2435,6 +3476,7 @@ def _tick_device_pass(
         state["area_gap"] = False
     hold_area_baseline = False
     unobserved_exposure = False
+    phase_boundary_reset = False
     area_baseline: float | None = None
     if curr_area is None:
         state["session_exposure_complete"] = False
@@ -2495,6 +3537,21 @@ def _tick_device_pass(
                 # History must use the same zero as the accepted dose of this
                 # new task, including its first nonzero observation.
                 state["session_start_area"] = 0.0
+        elif (
+            delta < 0
+            and dreame
+            and _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration)
+            and 0 < curr_area <= ceiling
+            and mop_active
+            and _is_cleaning(vac_state, curr_status, cleaning_active)
+            and (wash_now or wash_active or previous_native_status in _DRY_PHASE_STATES)
+            and not (state.get("session_exposures") or {}).get("area_m2")
+        ):
+            area_baseline = 0.0
+            delta = curr_area
+            phase_boundary_reset = True
+            state["session_start_area"] = 0.0
+            state.update(session_accounting_valid=False, session_exposure_complete=False)
         last_area_ts = _positive_number(state.get("last_area_ts"))
         if delta < 0 or delta > ceiling:
             # Retain just the numeric evidence at the first interruption.
@@ -2517,7 +3574,8 @@ def _tick_device_pass(
                 "cleaning": _is_cleaning(vac_state, curr_status, cleaning_active),
                 "duration_seconds": curr_duration_seconds, "version": VERSION,
             }
-        if (AREA_MIN_DELTA <= delta <= ceiling and not bridge_area and last_area_ts is not None
+        if (AREA_MIN_DELTA <= delta <= ceiling and not bridge_area and not phase_boundary_reset
+                and last_area_ts is not None
                 and _is_cleaning(None, state.get("last_status"), None)
                 and _is_cleaning(vac_state, curr_status, cleaning_active)):
             interval_seconds = (now_ts - last_area_ts) / 1000
@@ -2547,23 +3605,80 @@ def _tick_device_pass(
             # heading to wash or dock still carries the area cleaned since the
             # previous observation, so it is charged when that one was cleaning.
             dirty |= _record_accounting(state, "area", None, evidence, "not_cleaning")
-        elif not mop_active:
-            dirty |= _record_accounting(state, "area", None, evidence, "mop_off")
         elif floor_other_reservoir:
             dirty |= _record_accounting(state, "area", None, evidence, "floor_other_reservoir")
+        elif dreame_phase_boundary or phase_boundary_reset:
+            if _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration):
+                prev_wet_rate = _positive_number((previous_crossing_rates or {}).get("area"))
+                if curr_status in _DRY_PHASE_STATES:
+                    wet_rate = prev_wet_rate
+                else:
+                    effective_intensity = intensity_factor
+                    if isinstance(device.get("intensity_factor"), dict) and effective_intensity is None:
+                        fallback_intensity = _positive_number(state.get("task_last_intensity_factor"))
+                        effective_intensity = fallback_intensity if fallback_intensity is not None else 1.0
+                        _mark_cycle_degraded(
+                            state,
+                            "unmapped_intensity" if unmapped_intensity is not None else "observed_setting_unavailable",
+                        )
+                        state.update(session_accounting_valid=False, session_exposure_complete=False)
+                    curr_wet_rate = (
+                        usage_per_m2 * calibration_factor * (effective_intensity if effective_intensity is not None else 1)
+                        if usage_per_m2 is not None else None
+                    )
+                    wet_rate = curr_wet_rate if curr_wet_rate is not None else prev_wet_rate
+                if wet_rate is not None:
+                    added = delta * wet_rate
+                    _charge_consumption(state, added, "floor_mopping", "area", evidence,
+                                        now_ts, {"area_m2": delta})
+                    state["cycle_crossing_spread_ml"] = round(
+                        _number(state.get("cycle_crossing_spread_ml"), 0) + added, 2
+                    )
+                    state.update(session_accounting_valid=False, session_exposure_complete=False)
+                    dirty = True
+                    dirty |= _record_accounting(state, "area", wet_rate, evidence, "phase_boundary_upper_bound")
+                else:
+                    state.update(accounting_incomplete=True, session_accounting_valid=False,
+                                 session_exposure_complete=False)
+                    dirty |= _record_accounting(state, "area", None, evidence, "missing_area_rate")
+            else:
+                state.update(accounting_incomplete=True, session_accounting_valid=False,
+                             session_exposure_complete=False)
+                dirty |= _record_accounting(state, "area", None, None, "accounting_context_changed")
+        elif not mop_active:
+            dirty |= _record_accounting(state, "area", None, evidence, "mop_off")
         elif usage_per_m2 is None and whole_cycle_calibration is not None:
             dirty |= _record_accounting(state, "whole_cycle", None, "device_calibration", "whole_cycle_pending")
         elif usage_per_m2 is None:
             dirty |= _record_accounting(state, "area", None, evidence, "missing_area_rate")
-        elif isinstance(device.get("intensity_factor"), dict) and intensity_factor is None:
+        elif (isinstance(device.get("intensity_factor"), dict) and intensity_factor is None
+              and not (_is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+                       or (dreame and _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration)))):
             dirty |= _record_accounting(state, "area", None, evidence, "missing_intensity_factor")
         else:
+            effective_intensity = intensity_factor
+            if isinstance(device.get("intensity_factor"), dict) and effective_intensity is None:
+                fallback_intensity = _positive_number(state.get("task_last_intensity_factor"))
+                effective_intensity = fallback_intensity if fallback_intensity is not None else 1.0
+                _mark_cycle_degraded(
+                    state,
+                    "unmapped_intensity" if unmapped_intensity is not None else "observed_setting_unavailable",
+                )
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
+            if missing_rate_signal and (_is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+                                        or (dreame and _is_dreame_degradable_rate_path(device, evidence, whole_cycle_calibration))):
+                _mark_cycle_degraded(state, "observed_setting_unavailable")
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
             effective_area_rate = usage_per_m2 * calibration_factor
-            added = delta * effective_area_rate * (
-                intensity_factor if intensity_factor is not None else 1
+            state[_PASS_BASE_RATE_KEY] = round(
+                usage_per_m2 * (effective_intensity if effective_intensity is not None else 1), 3
             )
+            added = delta * effective_area_rate * (
+                effective_intensity if effective_intensity is not None else 1
+            )
+            _area_exp: dict[str, float] = {"area_m2": delta}
             _charge_consumption(state, added, "floor_mopping", "area", evidence,
-                                now_ts, {"area_m2": delta})
+                                now_ts, _area_exp)
             dirty = True
             dirty |= _record_accounting(
                 state, "area", effective_area_rate, evidence, None
@@ -2679,7 +3794,9 @@ def _tick_device_pass(
             dirty |= _record_accounting(
                 state, "active_time", None, time_evidence, "floor_other_reservoir"
             )
-        elif isinstance(device.get("intensity_factor"), dict) and intensity_factor is None:
+        elif (isinstance(device.get("intensity_factor"), dict) and intensity_factor is None
+              and not (_is_labeled_estimate_path(device, time_evidence, whole_cycle_calibration)
+                       or (dreame and _is_dreame_degradable_rate_path(device, time_evidence, whole_cycle_calibration)))):
             dirty |= _record_accounting(
                 state, "active_time", None, time_evidence, "missing_intensity_factor"
             )
@@ -2689,9 +3806,22 @@ def _tick_device_pass(
             )
         else:
             time_interval_counted = True
+            effective_intensity = intensity_factor
+            if isinstance(device.get("intensity_factor"), dict) and effective_intensity is None:
+                fallback_intensity = _positive_number(state.get("task_last_intensity_factor"))
+                effective_intensity = fallback_intensity if fallback_intensity is not None else 1.0
+                _mark_cycle_degraded(
+                    state,
+                    "unmapped_intensity" if unmapped_intensity is not None else "observed_setting_unavailable",
+                )
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
+            if missing_rate_signal and (_is_labeled_estimate_path(device, time_evidence, whole_cycle_calibration)
+                                        or (dreame and _is_dreame_degradable_rate_path(device, time_evidence, whole_cycle_calibration))):
+                _mark_cycle_degraded(state, "observed_setting_unavailable")
+                state.update(session_accounting_valid=False, session_exposure_complete=False)
             effective_minute_rate = usage_per_minute * calibration_factor
             added = (elapsed_seconds / 60) * effective_minute_rate * (
-                intensity_factor if intensity_factor is not None else 1
+                effective_intensity if effective_intensity is not None else 1
             )
             _charge_consumption(state, added, "whole_cycle" if nominal_time_applied else "floor_mopping", "active_time", time_evidence,
                                 now_ts, {"active_minutes": elapsed_seconds / 60})
@@ -2699,6 +3829,11 @@ def _tick_device_pass(
             dirty |= _record_accounting(
                 state, "active_time", effective_minute_rate, time_evidence, None
             )
+
+    # M9: record active mopping duration on EVERY active mopping tick not already
+    # recorded via active_time (avoids 2x duration on active_time robots).
+    if not time_interval_counted and really_cleaning and mop_active and not wash_now:
+        _record_active_mop_duration(state, device, curr_duration_seconds, last_tick, now_ts)
 
     if (time_interval_counted or distance_counted) and curr_area is None and (device.get("area_sensor") or device.get("area_attribute")):
         # This interval was already charged by time. Drop the stale area
@@ -2737,7 +3872,7 @@ def _tick_device_pass(
     exact_empty_reset = False
     if (
         not plumbed_supply and
-        state.get("last_dock_err") == "water_empty"
+        state.get("last_dock_err") in _DOCK_CLEAN_EMPTY_STATES
         and curr_dock_err in _DOCK_OK_STATES
         and anchor_scope_matches(device, "dock_error")
     ):
@@ -2745,6 +3880,19 @@ def _tick_device_pass(
         exact_empty_reset = True
 
     water_anchor_states = {} if plumbed_supply else _water_anchor_states(hass, device, curr_dock_err, state, now_ts)
+    if not plumbed_supply and device.get("tracked_reservoir") is None:
+        observed_empty = any(
+            water_anchor_states.get(src) == (True, "empty")
+            for src in ("dock_error", "water_error", "dock_clean_water")
+        )
+        authored_small_cap = False
+        if device.get("_capacity_authored"):
+            _acap = _positive_number(device.get("tracked_capacity_ml")) or _positive_number(device.get("water_total_ml"))
+            authored_small_cap = _acap is not None and _acap <= 800
+        if observed_empty and not authored_small_cap:
+            state["dock_clean_tank_observed"] = True
+            dirty = True
+            device = _apply_observed_dock_clean(device, state)
     active_anchors = [
         (source, kind)
         for source, (is_empty, kind) in water_anchor_states.items()
@@ -2913,15 +4061,23 @@ def _tick_device_pass(
                     MIN_CALIBRATION_USAGE_FRACTION, estimation.MIN_CALIBRATION_CYCLE_FRACTION)
             )
             accepted = False
+            unconf_accepted = False
+            unconfirmed_repeatability_fed = False
+            confirmed_before = int(state.get("calibration_samples") or 0)
+            unconf_before = int((state.get("unconfirmed_calibration") or {}).get("samples") or 0) if isinstance(state.get("unconfirmed_calibration"), dict) else 0
             reason = "calibration_sample_full_unconfirmed"
             learn_mode = estimation.tank_mode(state)
             # The scale each mode's water was charged with in this tank.
-            simultaneous_factor = (_clamp(_positive_number(state.get("calibration_factor")) or 1,
-                                          MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
-                                   if run_mode == "sequential" and learned_sequential is not None
-                                   and calibration_factor == _clamp(learned_sequential, MIN_CALIBRATION_FACTOR,
-                                                                    MAX_CALIBRATION_FACTOR)
-                                   else calibration_factor)
+            if (run_mode == "sequential" and learned_sequential is not None
+                    and calibration_factor == _clamp(learned_sequential, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)):
+                sim_raw = _positive_number(state.get("calibration_factor"))
+                if not int(state.get("calibration_samples") or 0) and state.get("calibration_basis") not in {"robot_pooled", "firmware_carried"}:
+                    unconf_sim = estimation.unconfirmed_factor(state)
+                    if unconf_sim is not None:
+                        sim_raw = unconf_sim
+                simultaneous_factor = _clamp(sim_raw or 1, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
+            else:
+                simultaneous_factor = calibration_factor
             sequential_applied = (_clamp(learned_sequential, MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR)
                                   if learned_sequential is not None else simultaneous_factor)
             factor_before = sequential_applied if learn_mode == "sequential" else simultaneous_factor
@@ -2930,10 +4086,36 @@ def _tick_device_pass(
             calibrated_prediction = bool(estimation.sequential_window(state)["log_factors"]
                                          if learn_mode == "sequential" else
                                          estimation.seed_log_factors(state) or state.get("setting_model"))
+            reset_key = state.get("last_reset_ts") or 0
+            strict_incomplete = bool(
+                state.get("accounting_incomplete")
+                or state.get("cycle_uncounted_interval")
+                or state.get("cycle_unmeasured_tray_cleaning")
+                or state.get("dreame_lock_failed_reset") == reset_key
+            )
+            degraded_reasons = set(state.get("cycle_degraded_reasons") or [])
+            only_obs_setting_unavailable = (
+                not state.get("cycle_degraded_setting")
+                or (bool(degraded_reasons) and degraded_reasons <= {"observed_setting_unavailable"})
+            )
+            auto_repeatability_eligible = bool(
+                estimation.is_assumed_full_after_empty(state)
+                and learn_mode == "simultaneous"
+                and anchor_kind == "empty"
+                and not int(state.get("calibration_samples") or 0)
+                and not state.get("setting_model")
+                and state.get("calibration_basis") not in {"robot_pooled", "firmware_carried"}
+                and _is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+            )
+            degraded_blocks = bool(
+                state.get("cycle_degraded_setting")
+                or state.get("dreame_lock_unverified_reset") == reset_key
+            )
             if not refilled_since_last_anchor:
                 reason = "calibration_sample_no_refill_since_empty"
-            elif (state.get("accounting_incomplete") or state.get("cycle_uncounted_interval") or
-                  state.get("dreame_lock_unverified_reset") == (state.get("last_reset_ts") or 0)):
+            elif strict_incomplete or (
+                degraded_blocks and not (auto_repeatability_eligible and only_obs_setting_unavailable)
+            ):
                 reason = "calibration_sample_incomplete_cycle"
             elif state.get("cycle_sequential_estimate") and (
                     not isinstance(state.get("cycle_mode_ml"), dict)
@@ -2980,10 +4162,11 @@ def _tick_device_pass(
                 # One confirmed full-to-empty cycle fits the effective balance
                 # against nominal usable capacity. It is NOT a measured volume.
                 window = estimation.seed_log_factors(state)
+                basis_before = state.get("calibration_basis")
                 pending = _float_or_none(state.get("calibration_pending_log_factor"))
                 if state.get("calibration_pending_context") != calibration_context:
                     pending = None
-                observed_factor = calibration_factor * calibration_target / predicted_used
+                observed_factor = simultaneous_factor * calibration_target / predicted_used
                 held = _float_or_none(state.get("calibration_partial_refill_log_factor"))
                 if state.get("calibration_partial_refill_context") != calibration_context:
                     held = None
@@ -2994,12 +4177,12 @@ def _tick_device_pass(
                 # factor. One such tank waits for a second to confirm it; a tank
                 # that used more than predicted is never explained that way.
                 inferred_full = state.get("cycle_full_confirmation_source") not in FULL_CONFIRMATION_SOURCES
-                lower = observed_factor < calibration_factor
+                lower = observed_factor < simultaneous_factor
                 state["calibration_partial_refill_log_factor"] = None
                 state["calibration_partial_refill_context"] = None
                 if inferred_full and lower and len(window) >= 3 and (
                         held is None or abs(math.log(observed_factor) - held) > estimation.CONFIRMATION_LOG_RATIO):
-                    learned, accepted, reason = calibration_factor, False, "calibration_sample_partial_refill_possible"
+                    learned, accepted, reason = simultaneous_factor, False, "calibration_sample_partial_refill_possible"
                     if MIN_CALIBRATION_FACTOR <= observed_factor <= MAX_CALIBRATION_FACTOR:
                         state["calibration_partial_refill_log_factor"] = round(math.log(observed_factor), 6)
                         state["calibration_partial_refill_context"] = calibration_context
@@ -3012,26 +4195,114 @@ def _tick_device_pass(
                         pending=pending,
                         # A combination without its own tanks is gated around the
                         # robot's pooled scale it was charged with (5.17.0).
-                        prior_log=math.log(calibration_factor) if calibration_factor and calibration_factor > 0 else None)
+                        prior_log=math.log(simultaneous_factor) if simultaneous_factor and simultaneous_factor > 0 else None)
                 watched_refills = bool(device.get("reset_door_sensor") or str(
                     device.get("dock_clean_water_sensor") or "").startswith("binary_sensor.")) and not state.get(
                     "cycle_unobserved_refill_possible")
                 overshoot_limit = capacity * (1 + OVER_CAPACITY_OBSERVED_TOLERANCE) if watched_refills else capacity
+                over_capacity_rejected = False
                 if predicted_used > overshoot_limit and reason != "calibration_sample_out_of_range":
                     # Full at the start does not prove no later unreported top-up.
                     # With a lid or dock tank signal a top-up starts a new cycle,
                     # so a small overshoot is the estimate's own error to learn.
-                    window, learned = estimation.seed_log_factors(state), calibration_factor
+                    window, learned = estimation.seed_log_factors(state), simultaneous_factor
                     accepted, reason, pending = False, "calibration_sample_over_capacity", None
+                    over_capacity_rejected = True
+                if not accepted and len(window) == 0:
+                    # Never leak temporary unconfirmed scale or structural priors
+                    # into confirmed calibration keys when no confirmed sample exists.
+                    learned = _positive_number(state.get("calibration_factor")) or 1
+                next_basis = (
+                    "confirmed_full_nominal_empty"
+                    if accepted or basis_before not in {"robot_pooled", "firmware_carried"}
+                    else basis_before
+                )
                 state.update(calibration_log_factors=[round(value,6) for value in window],
                              calibration_factor=round(learned,4), calibration_samples=len(window),
                              calibration_pending_log_factor=round(pending,6) if pending is not None else None,
                              calibration_pending_context=calibration_context if pending is not None else None,
-                             calibration_basis="confirmed_full_nominal_empty")
+                             calibration_basis=next_basis)
+                if (
+                    over_capacity_rejected
+                    and len(window) == 0
+                    and learn_mode == "simultaneous"
+                    and anchor_kind == "empty"
+                    and not state.get("setting_model")
+                    and basis_before not in {"robot_pooled", "firmware_carried"}
+                    and _is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+                ):
+                    # Point 2: a confirmed tank rejected solely for over_capacity
+                    # on a robot with zero accepted samples feeds the isolated
+                    # repeatability learner so an overestimated prior can converge.
+                    unconf_rec, _, _ = estimation.update_unconfirmed_calibration(
+                        state.get("unconfirmed_calibration"),
+                        observed_factor,
+                        predicted_ml=predicted_used,
+                        target_ml=calibration_target,
+                        basis=device.get("estimate_basis"),
+                        uncertainty=device.get("uncertainty_percent"),
+                        ts=now_ts,
+                    )
+                    state["unconfirmed_calibration"] = unconf_rec
+                    unconfirmed_repeatability_fed = True
+            elif (
+                estimation.is_assumed_full_after_empty(state)
+                and learn_mode == "simultaneous"
+                and anchor_kind == "empty"
+                and not int(state.get("calibration_samples") or 0)
+                and not state.get("setting_model")
+                and state.get("calibration_basis") not in {"robot_pooled", "firmware_carried"}
+                and _is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+            ):
+                # G2: isolated repeatability learning from unconfirmed
+                # empty-to-empty cycles. Never writes to confirmed calibration keys.
+                observed_factor = simultaneous_factor * calibration_target / predicted_used
+                unconf_rec, unconf_accepted, unconf_reason = estimation.update_unconfirmed_calibration(
+                    state.get("unconfirmed_calibration"),
+                    observed_factor,
+                    predicted_ml=predicted_used,
+                    target_ml=calibration_target,
+                    basis=device.get("estimate_basis"),
+                    uncertainty=device.get("uncertainty_percent"),
+                    ts=now_ts,
+                )
+                state["unconfirmed_calibration"] = unconf_rec
+                # Keep accepted=False in calibration_history so unconfirmed cycles
+                # are never treated as user-confirmed tanks.
+                accepted = False
+                reason = unconf_reason
+            if unconf_accepted:
+                state["total_accepted_tanks"] = max(int(state.get("total_accepted_tanks") or 0), unconf_before) + 1
             if predicted_used is not None and cycle_long_enough:
+                if accepted:
+                    state["total_accepted_tanks"] = max(int(state.get("total_accepted_tanks") or 0), confirmed_before) + 1
+                if (
+                    device.get("accounting_evidence") == estimation.LABELED_ESTIMATE
+                    and not isinstance(state.get("learned_base_rates"), dict)
+                    and estimation.has_learned_calibration(state)
+                ):
+                    state["learned_base_rates"] = {
+                        "usage_ml_per_m2": dict(device.get("usage_ml_per_m2") or {}),
+                        "usage_ml_per_active_minute": dict(device.get("usage_ml_per_active_minute") or {}),
+                        "wash_volume_ml": device.get("wash_volume_ml"),
+                        "intensity_factor": dict(device.get("intensity_factor") or {}),
+                        "community_setting_rates": dict(device.get("community_setting_rates") or {}),
+                        "rate_signal": device.get("rate_signal") or "mop_mode",
+                        "estimate_basis": device.get("estimate_basis"),
+                        "uncertainty_percent": device.get("uncertainty_percent"),
+                        "mop_system": device.get("mop_system"),
+                        "profile_key": device.get("profile_key"),
+                    }
                 _append_calibration_history(state, now_ts, predicted_used, calibration_target,
                                             factor_before, accepted, reason, mode=learn_mode,
-                                            calibrated=calibrated_prediction)
+                                            calibrated=calibrated_prediction,
+                                            unconfirmed_repeatability=(
+                                                unconfirmed_repeatability_fed
+                                                or bool(reason and reason.startswith("unconfirmed_repeatability_"))
+                                            ),
+                                            unconfirmed_accepted=(
+                                                reason in {"unconfirmed_repeatability_learned", "unconfirmed_repeatability_confirmed_shift"}
+                                            ))
                 if accepted and calibrated_prediction:
                     # What the estimate missed before learning from this tank
                     # sizes the band of the next ones (same mode).
@@ -3056,6 +4327,26 @@ def _tick_device_pass(
             dirty |= _record_accounting(state, "low_water", None,
                                        "device_calibrated" if accepted else evidence,
                                        "low_water_calibrated" if accepted else reason)
+        elif (
+            capacity is None
+            and initialized
+            and anchor_kind == "empty"
+            and refilled_since_last_anchor
+            and predicted_used is not None
+            and not (state.get("accounting_incomplete") or state.get("cycle_uncounted_interval") or
+                     state.get("cycle_degraded_setting") or state.get("cycle_unmeasured_tray_cleaning"))
+            and estimation.tank_mode(state) == "simultaneous"
+            and (state.get("cycle_full_confirmed") is True or estimation.is_assumed_full_after_empty(state))
+            and _is_labeled_estimate_path(device, evidence, whole_cycle_calibration)
+        ):
+            # G3: dimensionless empty-to-empty repeatability learning without guessing ml.
+            rel_rec, _rel_accepted, rel_reason = estimation.update_relative_empty_calibration(
+                state.get("relative_empty_calibration"),
+                predicted_used,
+                ts=now_ts,
+            )
+            state["relative_empty_calibration"] = rel_rec
+            dirty |= _record_accounting(state, "low_water", None, evidence, rel_reason)
         else:
             dirty |= _record_accounting(
                 state,
@@ -3203,11 +4494,18 @@ def _tick_device_pass(
         state.update(session_idle_closed=True, session_idle_since_ts=None)
         dirty = True
     if _is_cleaning(vac_state, curr_status, None):
+        effective_floor_intensity = intensity_factor
+        if (effective_floor_intensity is None
+                and (missing_intensity_signal or unmapped_intensity is not None)
+                and isinstance(device.get("intensity_factor"), dict)
+                and _is_labeled_estimate_path(device, evidence, whole_cycle_calibration)):
+            fallback_intensity = _positive_number(state.get("task_last_intensity_factor"))
+            effective_floor_intensity = fallback_intensity if fallback_intensity is not None else 1.0
         state.update(last_floor_ts=now_ts, last_floor_identity=floor_identity,
                      last_floor_rate_settings=deepcopy(rate_settings),
                      last_floor_usage_per_m2=usage_per_m2,
                      last_floor_split_identity=split_floor_identity,
-                     last_floor_intensity_factor=intensity_factor, last_floor_evidence=evidence,
+                     last_floor_intensity_factor=effective_floor_intensity, last_floor_evidence=evidence,
                      last_floor_sequential_estimate=sequential_estimate)
         if curr_area == state.get("session_start_area"):
             state["session_context"] = deepcopy(consumption_context)
@@ -3221,14 +4519,57 @@ def _tick_device_pass(
     }), None)
     if dock_activity:
         is_transfer = dock_activity in {"refilling_robot_tank", "robot_tank_refilling", "transferring_water_to_robot"}
-        affected = ({"dock_clean", "robot_clean"} if is_transfer else {"dock_clean", "dock_dirty"})
-        if device.get("tracked_reservoir") in affected | {None}:
-            state["last_unmeasured_dock_activity"] = {"status": dock_activity, "ts": now_ts,
-                                                        "reason": "dock_activity_volume_unmeasured"}
-            if not device.get("water_volume_sensor") and (state.get("accounting_v2") or {}).get("status") != "known":
-                state.update(accounting_incomplete=True, session_accounting_valid=False)
-            _record_accounting(state, "dock_activity", None, None, "dock_activity_volume_unmeasured")
-            dirty = True
+        tracked = device.get("tracked_reservoir")
+        has_live_volume = bool(device.get("water_volume_sensor")) or (state.get("accounting_v2") or {}).get("status") == "known"
+        if is_transfer:
+            if tracked == "robot_clean" and not has_live_volume and device.get("refill_on_dock_clear") is not False:
+                # Never overwrite refill_revert or duplicate refill_history while
+                # the tank is still at 0 ml from the same unconsumed transfer.
+                already_refilled_transfer = (
+                    state.get("last_reset_source") == "dock_cleared"
+                    and (state.get("last_dock_transfer") or {}).get("action") == "refill"
+                    and _number(state.get("used_ml"), 0) == 0
+                )
+                if not state.get("dock_transfer_active") and not already_refilled_transfer:
+                    apply_refill(
+                        state, now_ts, "dock_cleared", rebaseline=False,
+                        full_practice_confirmed=device.get("full_refill_practice_confirmed") is True,
+                        allow_assumed_full=False,
+                    )
+                    state["last_dock_transfer"] = {"status": dock_activity, "ts": now_ts,
+                                                   "reservoir": "robot_clean", "action": "refill"}
+                    _record_accounting(state, "refill", None, evidence, "robot_tank_refilled_by_dock")
+                state["dock_transfer_active"] = True
+                dirty = True
+            elif tracked in {"dock_clean", None}:
+                # Water moved from the dock to the robot is accounted for via floor usage;
+                # never double-count or invalidate the dock balance.
+                state["last_dock_transfer"] = {"status": dock_activity, "ts": now_ts,
+                                               "reservoir": tracked, "action": "tracked_via_floor"}
+                state["dock_transfer_active"] = True
+                dirty = True
+        else:
+            if state.get("dock_transfer_active"):
+                state["dock_transfer_active"] = False
+                dirty = True
+            if tracked in {"dock_clean", "dock_dirty", None}:
+                state["last_unmeasured_dock_activity"] = {"status": dock_activity, "ts": now_ts,
+                                                          "reason": "dock_activity_volume_unmeasured"}
+                if not has_live_volume:
+                    if _is_labeled_estimate_path(device, evidence, whole_cycle_calibration):
+                        state["cycle_unmeasured_tray_cleaning"] = True
+                        state["session_accounting_valid"] = False
+                    else:
+                        state.update(accounting_incomplete=True, session_accounting_valid=False)
+                _record_accounting(
+                    state, "dock_activity", None,
+                    evidence if _is_labeled_estimate_path(device, evidence, whole_cycle_calibration) else None,
+                    "dock_activity_volume_unmeasured",
+                )
+                dirty = True
+    elif state.get("dock_transfer_active"):
+        state["dock_transfer_active"] = False
+        dirty = True
     return state, dirty
 
 
@@ -3246,6 +4587,50 @@ def _idle_close_ts(state: dict[str, Any], vac_state: str | None, status: str | N
     since = int(state.get("session_idle_since_ts") or now_ts)
     state["session_idle_since_ts"] = since
     return since if now_ts - since >= SESSION_IDLE_CLOSE_SECONDS * 1000 else None
+
+
+_USER_RATE_EVIDENCE = frozenset({"user_calibration", "explicit_user_configuration"})
+
+
+def _is_labeled_estimate_path(
+    device: dict[str, Any],
+    evidence: Any,
+    whole_cycle_calibration: Any = None,
+) -> bool:
+    """True only when accounting runs on a labelled estimate (never verified/physical/user)."""
+    return bool(
+        device.get("estimate_basis") in estimation.ESTIMATE_BASES
+        and device.get("accounting_evidence") == estimation.LABELED_ESTIMATE
+        and evidence in {estimation.LABELED_ESTIMATE, "device_calibrated"}
+        and not device.get("water_volume_sensor")
+        and not device.get("consumption_calibration")
+        and whole_cycle_calibration is None
+    )
+
+
+def _is_dreame_degradable_rate_path(
+    device: dict[str, Any],
+    evidence: Any,
+    whole_cycle_calibration: Any = None,
+) -> bool:
+    """True for labelled estimates and user-configured rates (never physical sensors)."""
+    if _is_labeled_estimate_path(device, evidence, whole_cycle_calibration):
+        return True
+    return bool(
+        device.get("accounting_evidence") in _USER_RATE_EVIDENCE
+        and evidence in (_USER_RATE_EVIDENCE | {"device_calibrated"})
+        and not device.get("water_volume_sensor")
+        and not device.get("consumption_calibration")
+        and whole_cycle_calibration is None
+    )
+
+
+def _mark_cycle_degraded(state: dict[str, Any], reason: str) -> None:
+    state["cycle_degraded_setting"] = True
+    reasons = list(state.get("cycle_degraded_reasons") or [])
+    if reason not in reasons:
+        reasons.append(reason)
+    state["cycle_degraded_reasons"] = reasons
 
 
 def _nominal_residual_percent(device: dict[str, Any]) -> float:
@@ -3270,7 +4655,8 @@ def _empty_residual_percent(device: dict[str, Any]) -> float:
 
 
 def _append_calibration_history(state, now_ts, predicted, target, factor_before, accepted, reason, wash_refund=0.0,
-                                mode=None, calibrated=None):
+                                mode=None, calibrated=None, unconfirmed_repeatability=False,
+                                unconfirmed_accepted=False):
     """Keep a prequential record: the prediction was made before learning from this tank."""
     error = (predicted - target) / target * 100 if target else None
     record = {"ts": now_ts, "predicted_ml": round(predicted, 1), "target_ml": round(target, 1),
@@ -3280,10 +4666,79 @@ def _append_calibration_history(state, now_ts, predicted, target, factor_before,
         record["failed_wash_refund_ml"] = round(wash_refund, 1)
     record["basis"] = "nominal_capacity"
     record["measurement_confirmed"] = False
+    if unconfirmed_repeatability:
+        record["unconfirmed_repeatability"] = True
+    if unconfirmed_accepted:
+        record["unconfirmed_accepted"] = True
     if mode is not None:
         record["mode"] = mode
     if calibrated is not None:
         record["calibrated"] = bool(calibrated)
+    # L1: attach per-tank wash counts, assumed vs measured water, and other dock uses.
+    tel = state.get("cycle_dock_telemetry")
+    if isinstance(tel, dict) and tel.get("reset_ts") == (state.get("last_reset_ts") or 0):
+        record["wash_count_completed"] = int(tel.get("wash_count_completed") or 0)
+        record["wash_count_failed"] = int(tel.get("wash_count_failed") or 0)
+        record["assumed_wash_ml"] = round(float(tel.get("assumed_wash_ml") or 0.0), 1)
+        record["measured_water_ml"] = round(float(tel.get("measured_water_ml") or 0.0), 1)
+        record["other_dock_water_ml"] = round(float(tel.get("other_dock_water_ml") or 0.0), 1)
+    if wash_refund and not (isinstance(tel, dict) and tel.get("reset_ts") == (state.get("last_reset_ts") or 0)):
+        # Legacy states may have a refund but no per-wash telemetry. Newer
+        # telemetry already records the failure and any successful retry.
+        record["wash_count_failed"] = 1
+    # J2/L2/L3/L4: attach per-tank allowlisted settings combo or full tank composition.
+    reset_ts = state.get("last_reset_ts") or 0
+    buckets_holder = state.get("cycle_setting_buckets")
+    cycle_groups = (state.get("cycle_setting_ml") or {}).get("groups") if isinstance(state.get("cycle_setting_ml"), dict) else {}
+    if isinstance(buckets_holder, dict) and buckets_holder.get("reset_ts") == reset_ts and isinstance(buckets_holder.get("combos"), dict):
+        combos = list(buckets_holder["combos"].values())
+        total_area = sum(float(c.get("area_m2") or 0.0) for c in combos if isinstance(c, dict))
+        total_dur = sum(float(c.get("duration_min") or 0.0) for c in combos if isinstance(c, dict))
+        total_water = sum(float(c.get("water_ml") or 0.0) for c in combos if isinstance(c, dict))
+        all_sessions = {sid for c in combos if isinstance(c, dict) for sid in (c.get("session_ids") or [])}
+        if total_area > 0:
+            record["area_m2"] = round(total_area, 2)
+        if total_dur > 0:
+            record["duration_min"] = round(total_dur, 2)
+        if total_water > 0:
+            record["water_ml"] = round(total_water, 2)
+        if all_sessions:
+            record["session_count"] = len(all_sessions)
+        active_modes = {c.get("run_mode") for c in combos if isinstance(c, dict) and c.get("run_mode")}
+        if len(active_modes) == 1:
+            record["run_mode"] = next(iter(active_modes))
+        elif len(active_modes) > 1:
+            record["run_mode"] = "mixed"
+        if any(float(c.get("measured_water_ml") or 0.0) > 0 for c in combos if isinstance(c, dict)):
+            record["measurement_source"] = "real_sensor"
+        elif len(combos) == 1 and isinstance(combos[0], dict) and combos[0].get("measurement_source"):
+            record["measurement_source"] = combos[0]["measurement_source"]
+        if len(combos) == 1 and len(cycle_groups or {}) <= 1 and isinstance(combos[0], dict):
+            record["settings_combo"] = deepcopy(combos[0].get("settings"))
+            record["mixed_settings"] = False
+            if _positive_number(combos[0].get("base_rate_ml_per_m2")) is not None:
+                record["base_rate_ml_per_m2"] = round(float(combos[0]["base_rate_ml_per_m2"]), 3)
+        elif len(combos) >= 2 or len(cycle_groups or {}) >= 2:
+            record["settings_combo"] = None
+            record["mixed_settings"] = True
+            # L2: store full per-combo tank composition for mixed-tank regression.
+            record["tank_composition"] = [
+                {
+                    "settings": deepcopy(c.get("settings")),
+                    "area_m2": round(float(c.get("area_m2") or 0.0), 2),
+                    "duration_min": round(float(c.get("duration_min") or 0.0), 2),
+                    "wash_count_completed": int(c.get("wash_count_completed") or 0),
+                    "wash_count_failed": int(c.get("wash_count_failed") or 0),
+                    "session_count": len(c.get("session_ids") or []),
+                    "assumed_floor_ml": round(float(c.get("assumed_floor_ml") or 0.0), 1),
+                    "assumed_wash_ml": round(float(c.get("assumed_wash_ml") or 0.0), 1),
+                }
+                for c in combos
+                if isinstance(c, dict)
+            ]
+    elif isinstance(cycle_groups, dict) and len(cycle_groups) >= 2:
+        record["settings_combo"] = None
+        record["mixed_settings"] = True
     state["calibration_history"] = [record, *(state.get("calibration_history") or [])][:12]
 
 
@@ -3363,6 +4818,10 @@ def _finish_session(state, running, status, now_ts, area):
     state["session_start_ts"] = None
     state.pop("session_settled_context_change", None)
     state["session_whole_calibration"] = None
+    state.pop("task_last_observed_settings", None)
+    state.pop("session_task_scope", None)
+    state.pop("task_last_intensity_factor", None)
+    state.pop("task_last_rate_usage_per_m2", None)
 
 
 def list_vacuums(hass: HomeAssistant) -> list[dict[str, Any]]:
@@ -3784,7 +5243,6 @@ def _water_anchor_states(
             _state_value(hass, device.get("water_error_sensor"))
         )
         if water_error in {
-            "water_tank_empty",
             "clean_water_tank_empty",
             "clean_water_empty",
         }:
@@ -3858,18 +5316,36 @@ def _clean_box_empty(device: dict[str, Any], state: dict[str, Any], now_ts: int)
     return True
 
 
-def _open_observation_gap(state: dict[str, Any], started_ts: int) -> None:
+def _open_observation_gap(
+    state: dict[str, Any],
+    started_ts: int,
+    *,
+    preserve_dreame_lock: bool = False,
+) -> None:
     """Remember when observation stopped and whether water could flow meanwhile."""
     state.pop("nominal_time_waiting_for_settings", None)
     if not _positive_number(state.get("gap_started_ts")):
         context = state.get("last_consumption_context") or {}
         if context.get("integration_id") == "dreame_vacuum":
             observed = context.get("observed_settings") or {}
+            known_vals = {
+                k: item.get("value")
+                for k, item in observed.items()
+                if isinstance(item, dict) and item.get("value") is not None
+            }
+            if known_vals:
+                state["dreame_gap_observed_values"] = known_vals
+            else:
+                state.pop("dreame_gap_observed_values", None)
             if all(isinstance(item, dict) and item.get("value") is not None for item in observed.values()):
                 state["dreame_gap_observed_digest"] = _digest(observed)
             else:
                 state.pop("dreame_gap_observed_digest", None)
-    state.pop("dreame_locked_settings", None)
+    locked_cache = state.get("dreame_locked_settings")
+    if isinstance(locked_cache, dict) and locked_cache.get("pending"):
+        state["dreame_lock_failed_reset"] = state.get("last_reset_ts") or 0
+    if not preserve_dreame_lock:
+        state.pop("dreame_locked_settings", None)
     state.pop("dreame_pending_nominal_sample", None)
     if isinstance(state.get("split_session_observation"), dict):
         state["split_session_observation"]["valid"] = False

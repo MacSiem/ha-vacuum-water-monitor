@@ -90,7 +90,13 @@ class RoborockModeChangeTests(unittest.TestCase):
     def test_signal_loss_is_not_a_setting_change(self):
         changed = run(self.device, stale(self.first),
                       [dict(status="cleaning", vac="cleaning", area="7", intensity="unavailable")], ts=10_120_000)
-        self.assertTrue(changed["accounting_incomplete"])
+        # Package C + Review Fix 1 contract for labeled_estimate: keep counting with
+        # task's last known intensity, mark cycle degraded with observed_setting_unavailable,
+        # and block calibration (no accounting_incomplete pause).
+        self.assertFalse(changed.get("accounting_incomplete", False))
+        self.assertTrue(changed.get("cycle_degraded_setting"))
+        self.assertIn("observed_setting_unavailable", changed.get("cycle_degraded_reasons") or [])
+        self.assertFalse(changed.get("session_accounting_valid"))
 
     def test_refill_clears_the_uncounted_interval(self):
         refill = importlib.import_module("vwmruntimepkg.refill")

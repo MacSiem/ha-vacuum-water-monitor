@@ -1,4 +1,4 @@
-/* HA Vacuum Water Monitor v5.18.0 (2026-12-22) — HACS integration bundled card */
+/* HA Vacuum Water Monitor v5.20.0 (2026-12-31) — HACS integration bundled card */
 (function() {
 'use strict';
 
@@ -251,12 +251,12 @@ const VWM_INTEGRATION_INFO_KEY = 'ha-vacuum-water-monitor-integration-info-close
 const VWM_INTEGRATION_NOTICE_KEY = 'ha-vacuum-water-monitor-integration-notified';
 const VWM_INTEGRATION_NOTIFICATION_ID = 'ha_vacuum_water_monitor_integration_available';
 let vwmIntegrationNoticePending = null;
-const VWM_VERSION = '5.18.0';
+const VWM_VERSION = '5.20.0';
 const vwmMinorVersion = () => VWM_VERSION.split('.').slice(0, 2).join('.');
 const VWM_SHARE_SCHEMA = 'vwm-calibration-share/1';
 const VWM_SHARE_ISSUE_URL = 'https://github.com/MacSiem/ha-vacuum-water-monitor/issues/new';
 // Mirrors estimation.py: deterministic uncertainty per estimate basis.
-const VWM_BASIS_UNCERTAINTY = { fleet_posterior: 15, owner_device: 20, manufacturer_declared: 20, review_measured: 25, family_transfer: 35, class_prior: 50, generic_prior: 65 };
+const VWM_BASIS_UNCERTAINTY = { fleet_posterior: 15, owner_device: 20, manufacturer_declared: 20, review_measured: 25, family_transfer: 35, community_aggregate: 35, class_prior: 50, generic_prior: 65 };
 // Interruption reason codes in words, shared by the unknown-balance note, the
 // Diagnostics and the integration's Repair (repairs.py REASON_GROUPS).
 const VWM_INTERRUPTION_GROUPS = [
@@ -277,6 +277,7 @@ const VWM_BASIS_LABEL = {
   manufacturer_declared: 'Based on manufacturer-declared quantities',
   review_measured: 'Based on an independent review measurement',
   family_transfer: 'Based on a closely related model',
+  community_aggregate: 'Aggregated from community-calibrated robots',
   class_prior: 'Typical for this mop system',
   generic_prior: 'Generic estimate for an unknown model — calibrates after “The tank is empty now”',
 };
@@ -542,6 +543,7 @@ const VWM_WATER_TEXT_PL = {
   "Based on manufacturer-declared quantities": "Na podstawie ilości deklarowanych przez producenta",
   "Based on an independent review measurement": "Na podstawie niezależnego pomiaru w recenzji",
   "Based on a closely related model": "Na podstawie podobnego modelu",
+  "Aggregated from community-calibrated robots": "Zbiorcza stawka z robotów skalibrowanych przez społeczność",
   "Learned from calibrated robots of this model": "Wyuczone na skalibrowanych robotach tego modelu",
   "Labelled estimate": "Oznaczony szacunek",
   "Recorded": "Zapisane",
@@ -1145,6 +1147,7 @@ const VWM_WATER_TEXT_IT = {
   "Based on manufacturer-declared quantities": "Basata su quantità dichiarate dal produttore",
   "Based on an independent review measurement": "Basata su una misura da una recensione indipendente",
   "Based on a closely related model": "Basata su un modello molto simile",
+  "Aggregated from community-calibrated robots": "Aggregato da robot calibrati dalla comunità",
   "Learned from calibrated robots of this model": "Appresa da robot calibrati di questo modello",
   "Labelled estimate": "Stima dichiarata",
   "Recorded": "Registrato",
@@ -1551,6 +1554,8 @@ const VWM_SETUP_TEXT = {
     fullAuto: 'Yes: tracking starts now. After a refill at the dock, confirm it once, or turn on "I always refill to full"; later dock refills are then counted automatically.',
     refillQ: 'Refill detected — is the tank full?',
     refillHint: 'A refill can be partial, so the level stays unknown until you confirm it. With "I always refill to full", later dock refills count as full automatically.',
+    refillAssumedQ: 'Refill after empty alarm — assumed full',
+    refillAssumedHint: 'Counting continues assuming a full tank with a wider range (an assumption, not a measurement). Confirming is optional: choose "Yes, it is full", "I always refill to full", or "That was not a refill".',
     refillYes: 'Yes, it is full',
     refillEntityMissing: entity => `The refill sensor or button (${_esc(entity)}) does not exist. Choose it again in Settings → Refilling; until then refills are not detected.`,
     notRefill: 'That was not a refill',
@@ -1589,6 +1594,7 @@ const VWM_SETUP_TEXT = {
       manual_refill: 'Tip: the robot\u2019s device page has a Refilled button you can put on a dashboard or an NFC tag.',
       no_empty_signal: 'This robot does not report an empty tank. When it runs out of water, press The tank is empty now at the top of the water card (or the same button on the robot\u2019s device page) so the estimate learns.',
       signal_unavailable: 'A robot signal is unavailable right now; counting resumes when it is back.',
+      unknown_capacity_relative: 'The tank size in ml is unknown, so percentage comes from repeated empty-to-empty cycles. Enter the usable tank size to also see litres.',
       not_tracked: 'This robot does not report mopping. If it has a water tank, enter its size to start tracking.',
     },
     dirty: {
@@ -1631,6 +1637,8 @@ const VWM_SETUP_TEXT = {
     fullAuto: 'Tak: liczenie startuje teraz. Po dolaniu w stacji potwierdź je raz albo włącz „Zawsze dolewam do pełna”, a kolejne dolania ze stacji będą liczone automatycznie.',
     refillQ: 'Wykryto dolanie — czy zbiornik jest pełny?',
     refillHint: 'Dolanie może być częściowe, więc poziom pozostaje nieznany do potwierdzenia. Z „Zawsze dolewam do pełna” kolejne dolania ze stacji liczą się jako pełne automatycznie.',
+    refillAssumedQ: 'Dolanie po alarmie pustego zbiornika — przyjęto pełny',
+    refillAssumedHint: 'Liczenie trwa dalej z założeniem pełnego zbiornika i szerszym zakresem (to założenie, nie pomiar). Potwierdzenie jest opcjonalne: wybierz „Tak, pełny”, „Zawsze dolewam do pełna” albo „To nie było dolanie”.',
     refillYes: 'Tak, pełny',
     refillEntityMissing: entity => `Przypisany czujnik/przycisk dolania (${_esc(entity)}) nie istnieje — wybierz go ponownie w Ustawieniach → Dolewanie. Do tego czasu dolania nie są wykrywane.`,
     notRefill: 'To nie było dolanie',
@@ -1669,6 +1677,7 @@ const VWM_SETUP_TEXT = {
       manual_refill: 'Wskaz\u00F3wka: strona urz\u0105dzenia robota ma przycisk Dolano, kt\u00F3ry mo\u017Cesz doda\u0107 do panelu albo tagu NFC.',
       no_empty_signal: 'Ten robot nie zg\u0142asza pustego zbiornika. Gdy sko\u0144czy mu si\u0119 woda, naci\u015Bnij Zbiornik jest teraz pusty u g\u00F3ry karty wody (albo ten sam przycisk na stronie urz\u0105dzenia robota), a szacunek si\u0119 nauczy.',
       signal_unavailable: 'Sygna\u0142 robota jest chwilowo niedost\u0119pny; liczenie wr\u00F3ci, gdy si\u0119 pojawi.',
+      unknown_capacity_relative: 'Pojemno\u015B\u0107 zbiornika w ml jest nieznana, wi\u0119c procent pochodzi z powtarzalnych cykli od pustego do pustego. Wpisz pojemno\u015B\u0107, aby zobaczy\u0107 r\u00F3wnie\u017C litry.',
       not_tracked: 'Ten robot nie zg\u0142asza mopowania. Je\u015Bli ma zbiornik wody, wpisz jego pojemno\u015B\u0107, aby zacz\u0105\u0107 liczenie.',
     },
     dirty: {
@@ -1711,6 +1720,8 @@ const VWM_SETUP_TEXT = {
     fullAuto: 'Sì: il monitoraggio inizia ora. Dopo un rabbocco nella base confermalo una volta, oppure attiva «Riempio sempre fino in fondo»; i rabbocchi successivi nella base vengono poi contati da soli.',
     refillQ: 'Rabbocco rilevato: il serbatoio è pieno?',
     refillHint: 'Un rabbocco può essere parziale, quindi il livello resta sconosciuto finché non confermi. Con «Riempio sempre fino in fondo» i rabbocchi successivi nella base valgono da soli come pieno.',
+    refillAssumedQ: 'Rabbocco dopo allarme di vuoto — presunto pieno',
+    refillAssumedHint: 'Il conteggio continua assumendo il serbatoio pieno con un intervallo più ampio (un’ipotesi, non una misura). La conferma è facoltativa: scegli «Sì, è pieno», «Riempio sempre fino in fondo» o «Non era un rabbocco».',
     refillYes: 'Sì, è pieno',
     refillEntityMissing: entity => `Il sensore o il pulsante di rabbocco (${_esc(entity)}) non esiste. Sceglilo di nuovo in Impostazioni → Rabbocco; fino ad allora i rabbocchi non vengono rilevati.`,
     notRefill: 'Non era un rabbocco',
@@ -1749,6 +1760,7 @@ const VWM_SETUP_TEXT = {
       manual_refill: 'Suggerimento: la pagina del dispositivo del robot ha un pulsante Riempito che puoi mettere su una plancia o associare a un tag NFC.',
       no_empty_signal: "Questo robot non segnala il serbatoio vuoto. Quando finisce l'acqua, premi Il serbatoio ora è vuoto in alto nella scheda dell'acqua (o lo stesso pulsante nella pagina del dispositivo), così la stima impara.",
       signal_unavailable: 'Un segnale del robot al momento non è disponibile; il conteggio riprende quando torna.',
+      unknown_capacity_relative: 'La capacità in ml non è nota, quindi la percentuale deriva da cicli ripetuti da vuoto a vuoto. Inserisci la capacità utile per vedere anche i litri.',
       not_tracked: "Questo robot non segnala il lavaggio. Se ha un serbatoio dell'acqua, inserisci la capacità per iniziare il monitoraggio.",
     },
     dirty: {
@@ -1784,6 +1796,13 @@ const VWM_TANK_REASON_LABEL = {
   calibration_sample_mixed_modes: 'not learned: this tank mixed vacuum-then-mop and vacuum-and-mop',
   calibration_sample_setting_crossing: 'not learned: settings changed too often in this tank',
   calibration_sample_partial_refill_possible: 'waiting: the tank may have been only partly refilled',
+  unconfirmed_repeatability_learned: 'learned from repeated unconfirmed empty-to-empty cycles (assumed full)',
+  unconfirmed_repeatability_pending: 'waiting for agreeing unconfirmed empty-to-empty cycles',
+  unconfirmed_repeatability_held_partial: 'waiting: possible partial refill (held without changing the scale)',
+  unconfirmed_repeatability_held_topup: 'waiting: possible unreported top-up (held without changing the scale)',
+  unconfirmed_repeatability_confirmed_shift: 'updated after two agreeing shifted unconfirmed cycles',
+  unconfirmed_repeatability_outlier: 'not learned: far from the usual unconfirmed cycles',
+  unconfirmed_repeatability_out_of_band: 'not learned: outside the starting plausible range',
 };
 const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_unconfirmed: 'nietypowy, czeka na potwierdzenie przy nast\u0119pnym zbiorniku',
@@ -1796,6 +1815,13 @@ const VWM_TANK_REASON_LABEL_PL = {
   calibration_sample_mixed_modes: 'nienauczony: w tym zbiorniku mieszano tryby sprzątania',
   calibration_sample_setting_crossing: 'nienauczony: ustawienia zbyt często zmieniały się w tym zbiorniku',
   calibration_sample_partial_refill_possible: 'czeka: zbiornik mógł być dolany tylko częściowo',
+  unconfirmed_repeatability_learned: 'nauczono z powtarzalnych niepotwierdzonych cykli (założono pełny)',
+  unconfirmed_repeatability_pending: 'czeka na zgodne niepotwierdzone cykle od pustego do pustego',
+  unconfirmed_repeatability_held_partial: 'czeka: możliwe częściowe dolanie (wstrzymano bez zmiany skali)',
+  unconfirmed_repeatability_held_topup: 'czeka: możliwe niezauważone dolanie w trakcie (wstrzymano bez zmiany skali)',
+  unconfirmed_repeatability_confirmed_shift: 'zaktualizowano po dwóch zgodnych przesuniętych cyklach',
+  unconfirmed_repeatability_outlier: 'nienauczony: daleko od zwykłych niepotwierdzonych cykli',
+  unconfirmed_repeatability_out_of_band: 'nienauczony: poza początkowym zakresem wiarygodności',
 };
 const VWM_TANK_REASON_LABEL_IT = {
   calibration_sample_unconfirmed: 'insolito, in attesa di conferma dal prossimo serbatoio',
@@ -1808,6 +1834,13 @@ const VWM_TANK_REASON_LABEL_IT = {
   calibration_sample_mixed_modes: 'non appreso: in questo serbatoio sono state usate modalità di pulizia diverse',
   calibration_sample_setting_crossing: 'non appreso: in questo serbatoio le impostazioni sono cambiate troppo spesso',
   calibration_sample_partial_refill_possible: 'in attesa: il serbatoio potrebbe essere stato riempito solo in parte',
+  unconfirmed_repeatability_learned: 'appreso da cicli ripetuti non confermati da vuoto a vuoto (presunto pieno)',
+  unconfirmed_repeatability_pending: 'in attesa di cicli concordi non confermati da vuoto a vuoto',
+  unconfirmed_repeatability_held_partial: 'in attesa: possibile rabbocco parziale (scala invariata)',
+  unconfirmed_repeatability_held_topup: 'in attesa: possibile rabbocco intermedio non rilevato (scala invariata)',
+  unconfirmed_repeatability_confirmed_shift: 'aggiornato dopo due cicli spostati concordi',
+  unconfirmed_repeatability_outlier: 'non appreso: lontano dai soliti cicli non confermati',
+  unconfirmed_repeatability_out_of_band: "non appreso: fuori dall'intervallo iniziale plausibile",
 };
 const VWM_EVENT = 'ha_vacuum_water_monitor_state_changed';
 
@@ -3129,6 +3162,203 @@ class HAVacuumWaterMonitor extends HTMLElement {
     };
   }
 
+  _communityText() {
+    return this._lang === 'pl' ? {
+      title: 'Czy chcesz pomagać ulepszać szacunki zużycia wody?',
+      body: 'Po jednorazowej zgodzie integracja wysyła najwyżej raz w tygodniu (i tylko po nowym zbiorniku) zaokrąglone podsumowanie zużycia wody: ustawienia, mycia, powierzchnię i czas, skład zbiorników mieszanych (dla ≥2 sprzątań) oraz sumy narastające — bez pojedynczych sprzątań i konta; dane są pseudonimowe; publicznie pokazujemy tylko wyniki zbiorcze (co najmniej 5 różnych pseudonimów robotów). GitHub Action chwilowo odczytuje w pamięci pseudonimowe rekordy poszczególnych robotów z Cloudflare, także rzadkie konfiguracje. Publiczne są tylko statystyki grup co najmniej 5 różnych pseudonimów robotów (CC BY 4.0); próg dotyczy pseudonimów; po ponownej zgodzie lub usunięciu wcześniejsza próba blokuje nowy wkład tego wpisu, chyba że utracono stan lub utworzono nowy wpis. Wyłączenie zatrzymuje wysyłkę; osobny przycisk usuwa dane z serwera po udanym żądaniu. Rekordy wygasają po 52 tygodniach ISO od początku tygodnia ostatniej aktualizacji. Po usunięciu bezterminowo pozostaje skrót pseudonimu, a po wygaśnięciu także tydzień pierwszego odbioru. Administratorem jest Maciej Siemiński.',
+      noPromise: 'Odmowa niczego nie ogranicza. Wcześniejszy wybór „Chcę dowiedzieć się więcej” ani stara zgoda nie włączają nowego wysyłania.',
+      previewLabel: 'Podgląd dokładnego pakietu (JSON)',
+      yes: 'Tak, udostępniaj',
+      no: 'Nie',
+      skip: 'Pomiń (zapytamy przy 10. otwarciu)',
+      privacy: 'Polityka prywatności',
+      settingsTitle: 'Wspólna baza danych o zużyciu (opcjonalnie)',
+      statusOn: 'Włączone (CC BY 4.0)',
+      statusOff: 'Wyłączone (nic nie jest wysyłane)',
+      statusStopped: 'Wstrzymane przez serwer',
+      disableBtn: 'Wyłącz udostępnianie',
+      enableBtn: 'Włącz udostępnianie',
+      deleteBtn: 'Usuń moje dane z serwera',
+      lastSent: 'Ostatnio wysłane pakiety',
+      noSentYet: 'Jeszcze nic nie wysłano.',
+      deleted: 'Wysłano żądanie usunięcia danych i wymieniono identyfikator.',
+      saved: 'Zapisano wybór.',
+      error: 'Nie udało się zapisać wyboru. Spróbuj ponownie.',
+      consentMeta: 'Wersja zgody',
+    } : this._lang === 'it' ? {
+      title: 'Vuoi aiutare a migliorare le stime del consumo di acqua?',
+      body: 'Con un consenso esplicito, l’integrazione invia al massimo una volta a settimana (solo dopo un nuovo serbatoio) un riepilogo arrotondato dei consumi: impostazioni, lavaggi, area e durata, composizione dei serbatoi misti (≥2 cicli) e totali cumulativi — senza singoli cicli né account; i dati sono pseudonimizzati; pubblichiamo solo risultati aggregati (almeno 5 pseudonimi distinti di robot). GitHub Action legge temporaneamente in memoria i record pseudonimizzati dei singoli robot da Cloudflare, incluse configurazioni rare. Sono pubbliche solo statistiche di gruppi di almeno 5 pseudonimi distinti di robot (CC BY 4.0); la soglia conta pseudonimi; dopo nuovo consenso o eliminazione un precedente tentativo blocca nuovi contributi della stessa voce, salvo perdita dello stato o nuova voce. Disattivare interrompe gli invii; un pulsante separato elimina i dati dal server dopo una richiesta riuscita. I record scadono 52 settimane ISO dopo l’inizio della settimana dell’ultimo aggiornamento. Dopo la cancellazione resta a tempo indeterminato un hash dello pseudonimo; dopo la scadenza resta anche la settimana del primo invio. Titolare: Maciej Siemiński.',
+      noPromise: 'Rifiutare non limita nulla. Scelte precedenti o vecchi consensi non attivano il nuovo invio.',
+      previewLabel: 'Anteprima del pacchetto esatto (JSON)',
+      yes: 'Sì, condividi',
+      no: 'No',
+      skip: 'Salta (lo chiederemo alla 10ª apertura)',
+      privacy: 'Informativa sulla privacy',
+      settingsTitle: 'Archivio comune dei consumi (facoltativo)',
+      statusOn: 'Attivo (CC BY 4.0)',
+      statusOff: 'Disattivo (nulla viene inviato)',
+      statusStopped: 'Sospeso dal server',
+      disableBtn: 'Disattiva condivisione',
+      enableBtn: 'Attiva condivisione',
+      deleteBtn: 'Elimina i miei dati dal server',
+      lastSent: 'Ultimi pacchetti inviati',
+      noSentYet: 'Nessun pacchetto inviato finora.',
+      deleted: 'Richiesta di eliminazione inviata e identificativo sostituito.',
+      saved: 'Scelta salvata.',
+      error: 'Impossibile salvare la scelta. Riprova.',
+      consentMeta: 'Versione consenso',
+    } : {
+      title: 'Help improve water consumption estimates?',
+      body: 'With your one-time consent, the integration sends a rounded summary at most once a week (only after a new tank cycle): settings, wash counts, area and duration, mixed-tank composition (≥2 runs only), and cumulative totals — no individual runs or account; the data is pseudonymous; publicly only aggregated results are shown (at least 5 distinct robot pseudonyms). GitHub Action temporarily reads pseudonymous records for individual robots from Cloudflare in memory, including rare configurations. Only statistics for groups of at least 5 distinct robot pseudonyms are public (CC BY 4.0); the threshold counts pseudonyms; after renewed consent or deletion a previous attempt blocks new contributions from the same entry, unless state is lost or a new entry is created. Turning sharing off stops uploads; a separate button deletes server data after a successful request. Records expire after 52 ISO weeks from the start of the last update week. After deletion, a hash of the pseudonym remains indefinitely; after expiry, the first receipt week also remains. Controller: Maciej Siemiński.',
+      noPromise: 'Declining limits nothing. Older choices or "learn more" do not enable automatic submission.',
+      previewLabel: 'Preview exact packet (JSON)',
+      yes: 'Yes, share',
+      no: 'No',
+      skip: 'Skip (ask once more at open #10)',
+      privacy: 'Privacy policy',
+      settingsTitle: 'Shared consumption database (optional)',
+      statusOn: 'Enabled (CC BY 4.0)',
+      statusOff: 'Disabled (nothing is sent)',
+      statusStopped: 'Paused by server',
+      disableBtn: 'Turn off sharing',
+      enableBtn: 'Turn on sharing',
+      deleteBtn: 'Delete my data from the server',
+      lastSent: 'Last sent packets',
+      noSentYet: 'Nothing has been sent yet.',
+      deleted: 'Deletion requested and contributor ID rotated.',
+      saved: 'Choice saved.',
+      error: 'Could not save choice. Please try again.',
+      consentMeta: 'Consent version',
+    };
+  }
+
+  _communitySharingState() {
+    return this._serverState?.community_sharing || this._serverState?.settings?.community_sharing || null;
+  }
+
+  _isFullPanelEligible(cfg, cardOnly) {
+    const standalone = Boolean(this.hasAttribute?.('data-vwm-panel') || this._isStandalonePanel === true || cfg?.panel_mode === true);
+    return Boolean(standalone && !cardOnly && !(cfg?.compact && !this._compactExpanded) && this._variant() === 'full' && !cfg?.dashboard_card);
+  }
+
+  async _recordCommunityOpenOnce(cfg, cardOnly) {
+    if (this._communityOpenRecorded || !this._serverReady || !this._hass?.user?.is_admin) return;
+    if (!this._isFullPanelEligible(cfg, cardOnly)) return;
+    this._communityOpenRecorded = true;
+    try {
+      const res = await this._hass.callWS({ type: 'ha_vacuum_water_monitor/record_panel_open', context: 'full_panel' });
+      if (res?.community_sharing && this._serverState) {
+        this._serverState.community_sharing = res.community_sharing;
+        if (res.community_sharing.prompt_due) {
+          this._loadCommunityPreview();
+          this._lastHtml = '';
+          this._render();
+        }
+      }
+    } catch (_err) { /* ignore non-critical telemetry prompt bookkeeping */ }
+  }
+
+  async _loadCommunityPreview() {
+    if (!this._hass?.user?.is_admin || !this._hass?.callWS) return;
+    try {
+      const res = await this._hass.callWS({ type: 'ha_vacuum_water_monitor/get_community_sharing_preview' });
+      if (res?.payloads) {
+        this._communityPreviewJson = JSON.stringify(res.payloads, null, 2);
+        this._lastHtml = '';
+        this._render();
+      }
+    } catch (_err) { /* preview remains empty on offline error */ }
+  }
+
+  _buildCommunityConsentPrompt(cfg, cardOnly) {
+    if (!this._serverReady || !this._hass?.user?.is_admin) return '';
+    if (!this._isFullPanelEligible(cfg, cardOnly)) return '';
+    const cs = this._communitySharingState();
+    if (!cs || cs.prompt_due !== true) return '';
+    const L = this._communityText();
+    const preview = this._communityPreviewJson || '';
+    const policyUrl = cs.privacy_policy_url || 'https://macsiem.dev/privacy/vacuum-water-monitor/';
+    return `<section id="vwm-community-consent" class="section-block" role="dialog" aria-label="${_esc(L.title)}" style="box-sizing:border-box;max-width:100%;overflow:hidden;overflow-wrap:break-word;border:1px solid var(--divider-color,#cbd5e1);border-radius:12px;padding:16px;margin:12px 0;background:var(--card-background-color,#fff);color:var(--primary-text-color,#111827)">
+      <div class="section-title" style="font-size:16px;font-weight:600;margin-bottom:8px">${_esc(L.title)}</div>
+      <p style="font-size:14px;line-height:1.45;margin:0 0 8px">${_esc(L.body)}</p>
+      <p style="font-size:13px;line-height:1.4;margin:0 0 10px;opacity:.9">${_esc(L.noPromise)} <a href="${_esc(policyUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary-color,#38bdf8)">${_esc(L.privacy)}</a></p>
+      <details id="vwm-community-preview" style="margin:0 0 12px;max-width:100%"><summary style="cursor:pointer;font-size:13px">${_esc(L.previewLabel)}</summary>
+        <pre style="box-sizing:border-box;max-width:100%;max-height:200px;overflow:auto;white-space:pre-wrap;font-size:12px;padding:10px;border-radius:8px;background:var(--secondary-background-color,#f3f4f6);margin:8px 0 0">${_esc(preview || '{ ... }')}</pre>
+      </details>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:8px">
+        <button type="button" class="vwm-setup-btn" data-community-decision="granted" style="min-height:44px;font-size:14px;font-weight:600;border-radius:8px;border:1px solid var(--primary-color,#03a9f4);background:var(--card-background-color,#fff);color:var(--primary-text-color,#111827);cursor:pointer">${_esc(L.yes)}</button>
+        <button type="button" class="vwm-setup-btn" data-community-decision="declined" style="min-height:44px;font-size:14px;font-weight:600;border-radius:8px;border:1px solid var(--primary-color,#03a9f4);background:var(--card-background-color,#fff);color:var(--primary-text-color,#111827);cursor:pointer">${_esc(L.no)}</button>
+      </div>
+      ${cs.full_panel_opens === 1 ? `<button type="button" data-community-decision="skipped_first" style="background:none;border:none;color:var(--secondary-text-color,#4b5563);text-decoration:underline;font-size:13px;cursor:pointer;padding:6px 0">${_esc(L.skip)}</button>` : ''}
+      <p id="vwm-community-status" role="status" aria-live="polite" style="font-size:13px;margin:4px 0 0"></p>
+    </section>`;
+  }
+
+  _buildCommunitySettingsSection() {
+    if (!this._serverReady || !this._hass?.user?.is_admin) return '';
+    const cs = this._communitySharingState();
+    if (!cs) return '';
+    const L = this._communityText();
+    const statusText = cs.server_stopped ? L.statusStopped : (cs.consent_granted ? L.statusOn : L.statusOff);
+    const sentList = Array.isArray(cs.last_sent_payloads) && cs.last_sent_payloads.length
+      ? cs.last_sent_payloads
+      : (cs.last_sent_payload ? [cs.last_sent_payload] : null);
+    const lastJson = sentList ? JSON.stringify(sentList, null, 2) : L.noSentYet;
+    return `<section id="vwm-community-settings" class="section-block" style="margin-bottom:12px">
+      <div class="section-title">${_esc(L.settingsTitle)}</div>
+      <p>${_esc(statusText)}${cs.consent_date ? ` · ${_esc(L.consentMeta)}: ${_esc(cs.consent_version || '')} (${_esc(cs.consent_date)})` : ''}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+        ${cs.consent_granted
+          ? `<button type="button" class="vwm-setup-btn" data-community-decision="declined">${_esc(L.disableBtn)}</button>`
+          : `<button type="button" class="vwm-setup-btn" data-community-decision="granted">${_esc(L.enableBtn)}</button>`}
+        <button type="button" class="vwm-setup-btn" id="vwm-community-delete">${_esc(L.deleteBtn)}</button>
+      </div>
+      <details><summary>${_esc(L.lastSent)}</summary><pre style="max-height:180px;overflow:auto;font-size:12px">${_esc(lastJson)}</pre></details>
+      <p id="vwm-community-settings-status" role="status" aria-live="polite"></p>
+    </section>`;
+  }
+
+  async _submitCommunityDecision(decision) {
+    if (!['granted', 'declined', 'skipped_first'].includes(decision) || !this._hass?.callWS) return false;
+    const L = this._communityText();
+    try {
+      const res = await this._hass.callWS({ type: 'ha_vacuum_water_monitor/set_community_sharing_consent', decision });
+      if (res?.community_sharing && this._serverState) {
+        this._serverState.community_sharing = res.community_sharing;
+      }
+      this._lastHtml = '';
+      this._render();
+      const s = this.shadowRoot.getElementById('vwm-community-settings-status') || this.shadowRoot.getElementById('vwm-community-status');
+      if (s) s.textContent = L.saved;
+      return true;
+    } catch (_err) {
+      const s = this.shadowRoot.getElementById('vwm-community-settings-status') || this.shadowRoot.getElementById('vwm-community-status');
+      if (s) s.textContent = L.error;
+      return false;
+    }
+  }
+
+  async _deleteCommunityData() {
+    if (!this._hass?.callWS) return false;
+    const L = this._communityText();
+    try {
+      const res = await this._hass.callWS({ type: 'ha_vacuum_water_monitor/delete_community_data' });
+      if (res?.community_sharing && this._serverState) {
+        this._serverState.community_sharing = res.community_sharing;
+      }
+      this._lastHtml = '';
+      this._render();
+      const ok = res?.delete_result?.ok === true;
+      const s = this.shadowRoot.getElementById('vwm-community-settings-status');
+      if (s) s.textContent = ok ? L.deleted : L.error;
+      return ok;
+    } catch (_err) {
+      const s = this.shadowRoot.getElementById('vwm-community-settings-status');
+      if (s) s.textContent = L.error;
+      return false;
+    }
+  }
+
   _buildSharingIntro(inSettings = false) {
     if (!this._serverReady) return '';
     const choice = this._serverState?.settings?.sharing_intro_choice;
@@ -4213,15 +4443,34 @@ class HAVacuumWaterMonitor extends HTMLElement {
       stateReason = 'mop_signal_unbound';
     }
 
+    const assumedFull = tankState.cycle_assumed_full_after_empty === true
+      && tankState.cycle_full_confirmed !== true
+      && tankState.last_reset_source === 'dock_cleared';
     const refillUnconfirmed = tankState.refill_full_unconfirmed === true
       || (['lid', 'dock_cleared', 'tank_reinserted'].includes(tankState.last_reset_source) && tankState.cycle_full_confirmed !== true);
-    if (tankState.accounting_incomplete || (refillUnconfirmed && !tankState.water_empty_active)) {
+    if (tankState.accounting_incomplete || (refillUnconfirmed && !assumedFull && !tankState.water_empty_active)) {
       remainingL = percentRemaining = usedMl = null;
       stateReason = 'accounting_incomplete';
       // Empty proves remaining usable water; historical consumption stays unknown.
       if (initialized && tankState.water_empty_active && tankState.water_anchor_kind === 'empty') {
         remainingL = percentRemaining = 0;
         stateReason = 'water_empty';
+      }
+    } else {
+      if (assumedFull && !tankState.water_empty_active && (!stateReason || stateReason === 'refill_detected')) {
+        stateReason = 'assumed_full_after_empty';
+      }
+      const relTarget = Number(tankState.relative_empty_calibration?.target_units);
+      if (!(totalMl > 0) && initialized && stateReason !== 'mop_signal_unbound' && !isPlumbed && Number.isFinite(relTarget) && relTarget > 0) {
+        const usedRel = Math.max(0, Number(tankState.used_ml) || 0);
+        remainingL = null;
+        if (tankState.water_empty_active && tankState.water_anchor_kind === 'empty') {
+          percentRemaining = 0;
+          stateReason = 'water_empty';
+        } else {
+          percentRemaining = Math.max(0, Math.min(100, (1 - usedRel / relTarget) * 100));
+          stateReason = assumedFull ? 'assumed_full_after_empty' : 'unknown_capacity_relative';
+        }
       }
     }
 
@@ -4357,6 +4606,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
       lastAccountingInterruption: tankState.last_accounting_interruption || null,
       sequentialEstimate: tankState.cycle_sequential_estimate === true,
       refillUnconfirmed: refillUnconfirmed && !tankState.accounting_incomplete,
+      refillAssumedFull: assumedFull && !tankState.accounting_incomplete,
       refillRevertable: Boolean(tankState.refill_revert && tankState.refill_revert.ts === tankState.last_reset_ts && tankState.refill_full_unconfirmed === true),
       lastUnmeasuredDockActivity: tankState.last_unmeasured_dock_activity || null,
       accountingSource: tankState.last_accounting_source || null,
@@ -4418,12 +4668,17 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return texts && typeof value === 'string' && Object.hasOwn(texts, value) ? texts[value] : value;
   }
 
-  // Mirrors sensor_calculations.conservative_remaining_percent.
+  // Mirrors sensor_calculations.conservative_remaining_percent (and G3 relative % bound).
   _conservativePercent(percent, usedMl, totalMl, uncertainty) {
     if (percent == null || !Number.isFinite(Number(percent))) return null;
     const spread = Number(uncertainty);
-    if (!(Number(totalMl) > 0) || !(Number(usedMl) >= 0) || !Number.isFinite(spread) || spread <= 0) return Number(percent);
-    const used = Number(usedMl) * (1 + Math.min(spread, 100) / 100);
+    if (!Number.isFinite(spread) || spread <= 0) return Number(percent);
+    const clampedSpread = Math.min(spread, 100) / 100;
+    if (!(Number(totalMl) > 0) || !(Number(usedMl) >= 0)) {
+      const usedShare = Math.max(0, 100 - Number(percent));
+      return Math.min(Number(percent), Math.max(0, Math.round((100 - usedShare * (1 + clampedSpread)) * 10) / 10));
+    }
+    const used = Number(usedMl) * (1 + clampedSpread);
     return Math.min(Number(percent), Math.max(0, Math.round((Number(totalMl) - used) / Number(totalMl) * 1000) / 10));
   }
 
@@ -4435,7 +4690,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     if (data.waterEmpty) return { label: this._waterText('EMPTY'), color: '#ef4444', icon: 'alert-outline' };
     if (data.vacUnavailable) return { label: this._lang === 'pl' ? 'Robot niedostępny' : this._lang === 'it' ? 'Robot non disponibile' : 'Robot unavailable', color: '#f59e0b', icon: 'alert-outline' };
     if (data.waterLow || data.waterShortage) return { label: this._waterText('LOW WATER'), color: '#f59e0b', icon: 'alert-outline' };
-    if (data.totalMl === 0 || data.percentRemaining === null) return { label: this._waterText('Unknown'), color: '#6b7280', icon: 'help-circle-outline' };
+    const relativeKnown = data.percentRemaining !== null && (data.stateReason === 'unknown_capacity_relative' || data.stateReason === 'assumed_full_after_empty' || data.uncertaintySource === 'relative_empty');
+    if ((data.totalMl === 0 && !relativeKnown) || data.percentRemaining === null) return { label: this._waterText('Unknown'), color: '#6b7280', icon: 'help-circle-outline' };
     if (this._warnPercent(data) <= (cfg.critical_threshold || 10)) return { label: this._waterText('Critical'), color: '#ef4444', icon: 'alarm-light-outline' };
     if (this._warnPercent(data) <= (cfg.warning_threshold || 20)) return { label: this._waterText('Low'), color: '#f59e0b', icon: 'alert-outline' };
     return { label: 'OK', color: '#22c55e', icon: 'check-circle-outline' };
@@ -4633,20 +4889,45 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   // 5.17.0: the range in litres and the refills it rests on; the band in % is in Diagnostics.
   _bandSource(device, data, p = this._supplyPresentation(device, data)) {
+    const pl = this._lang === 'pl', it = this._lang === 'it', n = data.uncertaintyRefills, f = this._formatUi();
+    if (data.uncertaintySource === 'relative_empty') {
+      const note = pl ? ' Procent z powtarzalnych cykli od pustego do pustego (pojemność w ml nieznana).' : it ? ' Percentuale da cicli ripetuti da vuoto a vuoto (capacità in ml sconosciuta).' : ' Percentage from repeated empty-to-empty cycles (tank size in ml unknown).';
+      return {line: pl ? 'Z powtarzalnych cykli · pojemność w ml nieznana' : it ? 'Da cicli ripetuti · capacità in ml sconosciuta' : 'From repeated cycles · ml size unknown', note};
+    }
     const water = p.known && !data.waterEmpty ? p.waterRange(data.remainingL, data.totalMl / 1000) : null;
     if (!water) return null;
-    const pl = this._lang === 'pl', it = this._lang === 'it', n = data.uncertaintyRefills, f = this._formatUi();
-    if (data.uncertaintySource !== 'refills' || !(n >= 1)) return {line: pl ? `Szacunek ${water} L · dokładniej po pierwszym dolaniu do pełna` : it ? `Stima ${water} L · più precisa dopo il primo riempimento completo` : `Estimate ${water} L · more accurate after the first refill to full`,
-      note: pl ? ' Dokładniej po pierwszym dolaniu do pełna.' : it ? ' Più precisa dopo il primo riempimento completo.' : ' More accurate after the first refill to full.'};
+    const assumedTag = data.refillAssumedFull ? (pl ? ' · założono pełny' : it ? ' · presunto pieno' : ' · assumed full') : '';
+    const assumedNote = data.refillAssumedFull ? (pl ? ' Przyjęto pełny zbiornik po alarmie (założenie).' : it ? ' Serbatoio presunto pieno dopo allarme (ipotesi).' : ' Full tank assumed after empty alarm.') : '';
+    if (data.uncertaintySource === 'unconfirmed_repeatability') {
+      const count = Math.max(0, n || 0);
+      const cycles = count > 0
+        ? (pl ? `z ${f.number(count)} ${count === 1 ? 'niepotwierdzonego cyklu' : 'niepotwierdzonych cykli'}`
+          : it ? `da ${f.number(count)} ${count === 1 ? 'ciclo non confermato' : 'cicli non confermati'}`
+          : `from ${f.number(count)} unconfirmed ${count === 1 ? 'cycle' : 'cycles'}`)
+        : (pl ? 'z 3 zgodnych niepotwierdzonych cykli' : it ? 'da 3 cicli concordi non confermati' : 'from 3 agreeing unconfirmed cycles');
+      return {line: `${water} L · ${cycles}${assumedTag}`, note: ` ${pl ? 'Zakres' : it ? 'Intervallo' : 'Range'} ${cycles}.${assumedNote}`};
+    }
+    if (data.uncertaintySource !== 'refills' || !(n >= 1)) return {line: (pl ? `Szacunek ${water} L · dokładniej po pierwszym dolaniu do pełna` : it ? `Stima ${water} L · più precisa dopo il primo riempimento completo` : `Estimate ${water} L · more accurate after the first refill to full`) + assumedTag,
+      note: (pl ? ' Dokładniej po pierwszym dolaniu do pełna.' : it ? ' Più precisa dopo il primo riempimento completo.' : ' More accurate after the first refill to full.') + assumedNote};
     const count = `${pl ? 'z' : it ? 'da' : 'from'} ${f.number(n)} ${pl ? (n === 1 ? 'dolania' : 'dolań') : it ? (n === 1 ? 'rabbocco' : 'rabbocchi') : n === 1 ? 'refill' : 'refills'}`;
     const last = data.uncertaintyLastTs ? `${pl ? 'ostatnie' : it ? 'ultimo' : 'last'} ${f.date(data.uncertaintyLastTs, true)}` : '';
-    return {line: [`${water} L`, count, last].filter(Boolean).join(' · '), note: ` ${pl ? 'Zakres' : it ? 'Intervallo' : 'Range'} ${count} ${pl ? 'do pełna' : it ? 'fino al pieno' : 'to full'}${last ? ` (${last})` : ''}.`};
+    return {line: [`${water} L`, count, last].filter(Boolean).join(' · ') + assumedTag, note: ` ${pl ? 'Zakres' : it ? 'Intervallo' : 'Range'} ${count} ${pl ? 'do pełna' : it ? 'fino al pieno' : 'to full'}${last ? ` (${last})` : ''}.${assumedNote}`};
   }
 
   _bandSourceDiagnostic(d) {
     const pl = this._lang === 'pl', it = this._lang === 'it', n = d.uncertaintyRefills, f = this._formatUi();
     const mode = {sequential: pl ? 'najpierw odkurzanie, potem mop' : it ? 'prima aspirazione, poi lavaggio' : 'vacuum then mop', simultaneous: pl ? 'odkurzanie i mop razem' : it ? 'aspirazione e lavaggio insieme' : 'vacuum and mop together'}[d.uncertaintyMode];
     const tail = (mode ? ` (${mode})` : '') + (d.uncertaintyLastTs && n >= 1 ? `, ${pl ? 'ostatnie' : it ? 'ultimo' : 'last'} ${f.date(d.uncertaintyLastTs, true)}` : '');
+    if (d.uncertaintySource === 'unconfirmed_repeatability') {
+      const count = Math.max(0, n || 0);
+      const countText = count > 0 ? String(count) : (pl ? '3 zgodne, bez historii błędów' : it ? '3 concordi, senza cronologia errori' : '3 agreeing, no error history yet');
+      return (pl ? `powtarzalne niepotwierdzone cykle od pustego do pustego (${countText}${d.refillAssumedFull ? ', założono pełny' : ''})`
+        : it ? `cicli ripetuti non confermati da vuoto a vuoto (${countText}${d.refillAssumedFull ? ', presunto pieno' : ''})`
+        : `repeated unconfirmed empty-to-empty cycles (${countText}${d.refillAssumedFull ? ', assumed full' : ''})`) + tail;
+    }
+    if (d.uncertaintySource === 'relative_empty') {
+      return pl ? 'powtarzalne cykle od pustego do pustego (pojemność w ml nieznana)' : it ? 'cicli ripetuti da vuoto a vuoto (capacità in ml sconosciuta)' : 'repeated empty-to-empty cycles (tank size in ml unknown)';
+    }
     if (d.uncertaintySource === 'refills' && n >= 1) return f.count(n, pl ? {one:'dolanie', few:'dolania', many:'dolań', other:'dolania'} : it ? {one:'rabbocco', many:'rabbocchi', other:'rabbocchi'} : {one:'refill', other:'refills'}) + (pl ? ' do pełna' : it ? ' fino al pieno' : ' to full') + tail;
     return d.uncertaintySource === 'prior' ? (pl ? 'wstępny szacunek, jeszcze bez dolania do pełna' : it ? 'stima iniziale, ancora nessun riempimento completo' : 'initial estimate, no refill to full yet') + tail : null;
   }
@@ -4846,7 +5127,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     // Hidden, not greyed out, for people who may not change settings.
     const always = this._featureAllowed('settings', 'execute', device)
       ? `<button type="button" class="vwm-act" data-vwm-act="always-full" data-vacuum="${vacuum}"${busy ? ' disabled' : ''}>${_esc(L.alwaysFull)}</button>` : '';
-    return `<section class="refill-confirm section-block" role="status" data-refill-confirm><b>${_esc(L.refillQ)}</b><p>${_esc(L.refillHint)}</p>
+    const qTitle = data.refillAssumedFull ? L.refillAssumedQ : L.refillQ;
+    const qHint = data.refillAssumedFull ? L.refillAssumedHint : L.refillHint;
+    return `<section class="refill-confirm section-block" role="status" data-refill-confirm${data.refillAssumedFull ? ' data-assumed-full' : ''}><b>${_esc(qTitle)}</b><p>${_esc(qHint)}</p>
       <div class="vwm-action-buttons"><button type="button" class="vwm-act refill-btn" data-vwm-act="refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_vwmIcon('water-check')}<span>${_esc(L.refillYes)}</span></button>${always}${data.refillRevertable
       ? `<button type="button" class="vwm-act" data-vwm-act="not-refill" data-vacuum="${vacuum}"${busy || !water ? ' disabled' : ''}>${_esc(L.notRefill)}</button>` : ''}</div></section>`;
   }
@@ -4939,8 +5222,8 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const status = this._getStatus(data, cfg);
     // After a confirmed empty tank (button or station signal) the ring shows 0 % and
     // the state says what to do; no "unknown" next to the EMPTY badge.
-    const gaugePercent = data.waterEmpty ? (data.totalMl > 0 ? 0 : null)
-      : data.totalMl > 0 && data.percentRemaining != null ? this._gaugePercent(device, data) : null;
+    const gaugePercent = data.waterEmpty ? (data.totalMl > 0 || data.percentRemaining != null ? 0 : null)
+      : data.percentRemaining != null && (data.totalMl > 0 || data.stateReason === 'unknown_capacity_relative' || data.stateReason === 'assumed_full_after_empty') ? this._gaugePercent(device, data) : null;
     const gaugeSvg = gaugePercent != null ? this._buildGaugeSVG(gaugePercent, status.color, 110) : '';
     const emptyNote = data.waterEmpty ? `<p class="tank-empty" role="status" data-tank-empty>${this._waterText('Tank empty — press Refilled after filling')}</p>` : '';
 
@@ -4970,14 +5253,39 @@ class HAVacuumWaterMonitor extends HTMLElement {
     }
     if (data.lastReset) {
       const automaticEvent = ['lid', 'dock_cleared', 'tank_reinserted'].includes(data.lastResetSource);
-      const sourceLabel = data.lastResetSource && VWM_REFILL_SOURCE_LABEL[data.lastResetSource] ? this._waterText(VWM_REFILL_SOURCE_LABEL[data.lastResetSource]) : '';
       const confirmation = data.lastResetConfirmationSource;
+      const latestRefill = (data.refillHistory || [])[0];
+      const bothLidAndTank = automaticEvent && (confirmation === 'lid_and_clean_tank_removed'
+        || (!confirmation && latestRefill && latestRefill.full_reason === 'lid_and_clean_tank_removed'));
+      const sourceLabel = (bothLidAndTank && ['lid', 'tank_reinserted'].includes(data.lastResetSource))
+        ? '' : (data.lastResetSource && VWM_REFILL_SOURCE_LABEL[data.lastResetSource] ? this._waterText(VWM_REFILL_SOURCE_LABEL[data.lastResetSource]) : '');
       const confirmedLabel = !automaticEvent || !confirmation ? '' : confirmation === 'declared_full_refill_practice'
         ? this._waterText('full-refill practice enabled') : confirmation === 'lid_and_clean_tank_removed'
           ? this._waterText('full: lid opened and clean tank taken out') : confirmation === 'refill_after_empty'
           ? this._waterText('full: refilled after the empty alarm') : confirmation === 'service'
           ? this._waterText('full confirmed by automation') : this._waterText('full confirmed by user');
-      const refillSource = [sourceLabel, confirmedLabel, this._refillEvidence((data.refillHistory || [])[0])].filter(Boolean).map(text => ` \u00B7 ${text}`).join('');
+      const omitEvidence = new Set();
+      if (bothLidAndTank) {
+        omitEvidence.add('lid');
+        omitEvidence.add('clean_tank_removed');
+        omitEvidence.add('lid_and_clean_tank_removed');
+      } else if (data.lastResetSource === 'lid') {
+        omitEvidence.add('lid');
+      } else if (data.lastResetSource === 'tank_reinserted') {
+        omitEvidence.add('clean_tank_removed');
+      } else if (data.lastResetSource === 'dock_cleared') {
+        omitEvidence.add('dock_cleared');
+      } else if (['card', 'button', 'service'].includes(data.lastResetSource)) {
+        omitEvidence.add(data.lastResetSource);
+      }
+      if (automaticEvent && confirmation && ['card', 'service', 'refill_after_empty', 'declared_full_refill_practice'].includes(confirmation)) {
+        omitEvidence.add(confirmation);
+      }
+      const omitReason = Boolean(confirmedLabel || (latestRefill && latestRefill.full_reason && (
+        latestRefill.full_reason === data.lastResetSource
+        || (bothLidAndTank && latestRefill.full_reason === 'lid_and_clean_tank_removed')
+      )));
+      const refillSource = [sourceLabel, confirmedLabel, this._refillEvidence(latestRefill, { omitReason, omitEvidence })].filter(Boolean).map(text => ` \u00B7 ${text}`).join('');
       const refillLabel = automaticEvent ? this._waterText('Last tank event') : L.lastRefill;
       extraRows += `<div class="row row-long"><span class="row-label">${_vwmIcon('refresh')} ${refillLabel}</span><span class="row-val">${_esc(this._formatReset(data.lastReset) + refillSource)}</span></div>`;
     }
@@ -5038,6 +5346,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const noWaterTracking = !device.water_total_ml &&
       !data.totalMl &&  // No calibration data either
       !device.water_sensor &&
+      data.percentRemaining == null &&
       !(healthReport && healthReport.tracks_water === true);
 
     if (cfg.compact && !this._compactExpanded) {
@@ -5065,17 +5374,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
       const tone = critical ? 'crit' : warning ? 'warn' : 'normal';
       const meter = percent == null ? '' : `<div class="vwm-meter ${tone}" role="progressbar" aria-label="${_esc(L.remaining)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
       const displayTitle=this._authoredConfigKeys?.has('title') && typeof cfg.title==='string' && cfg.title.trim() ? cfg.title : (this._lang==='pl'?(tile?'Woda robota':'Woda w robocie'):this._lang==='it' ? (tile?'Acqua robot':'Acqua del robot') : 'Robot water');
-      const shortValue = data.remainingL == null ? unknown : `${_vwmLitres(data.remainingL, this._litreLocale())} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
+      const hasRelativePct = data.remainingL == null && percent !== null && !data.waterEmpty;
+      const pctLabel = hasRelativePct ? `${this._formatUi().number(percent,{maximumFractionDigits:0})}%` : null;
+      const shortValue = data.remainingL == null ? (pctLabel || unknown) : `${_vwmLitres(data.remainingL, this._litreLocale())} L${percent===null?'':' · '+this._formatUi().number(percent,{maximumFractionDigits:0})+'%'}`;
       if (tile) return `<div class="tab-content vwm-compact vwm-tile"><button type="button" class="vwm-tile-surface" id="vwm-expand" data-r6-open>
-        <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null ? shortTankAdvisory || unknown : shortValue) + (dirtyShort ? ' · ' + dirtyShort : ''))}"><strong>${_esc(displayTitle)}</strong>
-        <span class="vwm-tile-long">${_esc(data.remainingL == null ? shortTankAdvisory || unknown : dirtyShort ? shortValue.split(' · ')[0] + ' · ' + dirtyShort : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
-        <span class="vwm-tile-short">${_esc(shortTankAdvisory || (data.remainingL == null && !data.waterEmpty ? (this._lang === 'pl' ? 'Nieznany' : this._lang === 'it' ? 'Sconosciuto' : 'Unknown') : shortValue))}</span></span></button>
+        <span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-tile-copy" title="${_esc(displayTitle + ' · ' + (data.remainingL == null && !hasRelativePct ? shortTankAdvisory || unknown : shortValue) + (dirtyShort ? ' · ' + dirtyShort : ''))}"><strong>${_esc(displayTitle)}</strong>
+        <span class="vwm-tile-long">${_esc(data.remainingL == null && !hasRelativePct ? shortTankAdvisory || unknown : dirtyShort ? shortValue.split(' · ')[0] + ' · ' + dirtyShort : shortValue + (shortTankAdvisory ? ' · ' + shortTankAdvisory : forecast ? ' · ' + forecastText : ''))}</span>
+        <span class="vwm-tile-short">${_esc(shortTankAdvisory || (data.remainingL == null && !hasRelativePct && !data.waterEmpty ? (this._lang === 'pl' ? 'Nieznany' : this._lang === 'it' ? 'Sconosciuto' : 'Unknown') : shortValue))}</span></span></button>
         <div class="vwm-tile-action">${compactRefill}</div></div>`;
       const name=device.name || device.device_name || device.vacuum_entity || '';
       const subtitle=(data.lastReset?this._formatReset(data.lastReset)+' · ':'')+name;
       const bandSource=data.waterEmpty ? null : this._bandSource(device, data, presentation);
       const confidence=data.waterEmpty ? this._waterText('Tank empty — press Refilled after filling') : bandSource ? bandSource.line : (this._lang==='pl'?'Pewność nieznana':this._lang==='it' ? 'Affidabilità sconosciuta' : 'Confidence unknown');
-      const main=data.remainingL==null?`<span class="vwm-unknown">${_esc(unknown)}</span>`:`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._litreLocale()))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(_vwmLitres(data.totalMl/1000, this._litreLocale())):''} L</span>`;
+      const main=data.remainingL==null?(hasRelativePct?`<span class="vwm-main-value">${_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))}</span><span class="vwm-main-unit">%</span>`:`<span class="vwm-unknown">${_esc(unknown)}</span>`):`<span class="vwm-main-value">${_esc(_vwmLitres(data.remainingL, this._litreLocale()))}</span><span class="vwm-main-unit">${data.totalMl>0?' / '+_esc(_vwmLitres(data.totalMl/1000, this._litreLocale())):''} L</span>`;
       return `<div class="tab-content vwm-compact"><button type="button" class="vwm-compact-surface" id="vwm-expand" data-r6-open>
         <div class="vwm-compact-heading"><span class="vwm-icon ${tone}"><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon></span><span class="vwm-heading-copy"><strong>${_esc(displayTitle)}</strong><small title="${_esc(subtitle)}">${_esc(subtitle)}</small></span>${warning?`<span class="vwm-state-chip ${tone}">${_esc(warning)}</span>`:''}</div>
         <div class="vwm-value-row"><span>${main}</span><small>${_esc(forecastText)}</small></div>${meter}<div class="vwm-confidence"><span>${percent===null?'':_esc(this._formatUi().number(percent,{maximumFractionDigits:0}))+'%'}</span><span data-band-source>${_esc(confidence)}</span></div></button>
@@ -5101,7 +5412,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
         ${noWaterTracking ? '' : `
         <div class="device-body">
           <div class="details">
-            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? `${this._waterText(data.waterEmpty ? 'Tank empty' : 'Unknown')}${data.totalMl > 0 ? ' / '+_vwmLitres(data.totalMl/1000, this._litreLocale())+' L' : ''}` : `${remainingText} / ${_vwmLitres(data.totalMl/1000, this._litreLocale())} L`}</span></div>
+            <div class="row"><span class="row-label">${_vwmIcon('water-percent')} ${L.remaining}</span><span class="row-val">${data.remainingL == null ? (data.percentRemaining != null && !data.waterEmpty ? `${this._formatUi().number(Number(data.percentRemaining), {maximumFractionDigits:0})}%` : `${this._waterText(data.waterEmpty ? 'Tank empty' : 'Unknown')}${data.totalMl > 0 ? ' / '+_vwmLitres(data.totalMl/1000, this._litreLocale())+' L' : ''}`) : `${remainingText} / ${_vwmLitres(data.totalMl/1000, this._litreLocale())} L`}</span></div>
             <div class="row"><span class="row-label">${_vwmIcon('water-outline')} ${L.used}</span><span class="row-val">${usedText}</span></div>
             ${partialUsedRow}
             ${extraRows}
@@ -5356,7 +5667,9 @@ class HAVacuumWaterMonitor extends HTMLElement {
     const tanks = (data.calibrationHistory || []).slice(0, 5);
     if (tanks.length) rows.push(['Last empty tanks', tanks.map(t => this._tankErrorText(t)).join(' · ')]);
     if (data.calibrationPending) rows.push(['Calibration check', 'An unusual tank result waits for the next tank to confirm it']);
-    if (data.intensityUnmapped) rows.push(['Water level', `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]);
+    if (data.intensityUnmapped) rows.push(['Water level', data.stateReason === 'accounting_incomplete'
+      ? `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`
+      : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the estimate continues with a wider range and this tank does not teach calibration. Choose a fixed water level or enter your own rate in Settings.`]);
     if (Number(data.bridgedGaps) > 0) rows.push(['Signal gaps bridged', String(Number(data.bridgedGaps))]);
     const refills = (data.refillHistory || []).slice(0, 5);
     if (refills.length) rows.push(['Recent refills', refills.map(r => {
@@ -5515,10 +5828,14 @@ class HAVacuumWaterMonitor extends HTMLElement {
       'Transfer source': [pl ? 'Źródło przepływu' : it ? 'Origine del trasferimento' : 'Transfer source', pl ? 'Źródło przypisane; identyfikator w zgłoszeniu' : it ? 'Origine assegnata; identificativo nella segnalazione' : 'Source assigned; identifier in report'],
       'Integration adapter': [pl ? 'Połączenie z integracją' : it ? "Connessione dell'integrazione" : 'Integration connection', pl ? 'Adapter rozpoznany; nazwa w zgłoszeniu' : it ? 'Adattatore riconosciuto; nome nella segnalazione' : 'Adapter recognized; name in report'],
       'Mop system': [pl ? 'Rodzaj mopa' : it ? 'Sistema di lavaggio' : 'Mop system', code(data.mopSystem)],
-      // The engine counts nothing for an unmapped level; the balance is incomplete until the next refill.
-      ...(data.intensityUnmapped ? {'Water level': [pl ? 'Poziom wody' : it ? "Livello dell'acqua" : 'Water level', pl
-        ? `\u201E${data.intensityUnmapped}\u201D: ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.`
-        : it ? `«${data.intensityUnmapped}»: per questo livello dell'acqua manca un fattore di conversione, quindi l'acqua rimasta non è nota fino al prossimo rabbocco. Scegli un livello fisso o inserisci il tuo consumo nelle Impostazioni.` : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`]} : {}),
+      // On labelled estimates an unmapped level continues with a wider range instead of halting.
+      ...(data.intensityUnmapped ? {'Water level': [pl ? 'Poziom wody' : it ? "Livello dell'acqua" : 'Water level', data.stateReason === 'accounting_incomplete'
+        ? (pl ? `\u201E${data.intensityUnmapped}\u201D: ten poziom wody nie ma przelicznika, więc pozostała woda jest nieznana do następnego dolania. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.`
+          : it ? `«${data.intensityUnmapped}»: per questo livello dell'acqua manca un fattore di conversione, quindi l'acqua rimasta non è nota fino al prossimo rabbocco. Scegli un livello fisso o inserisci il tuo consumo nelle Impostazioni.`
+          : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the remaining water is unknown until the next refill. Choose a fixed water level or enter your own rate in Settings.`)
+        : (pl ? `\u201E${data.intensityUnmapped}\u201D: ten poziom wody nie ma przelicznika, więc szacunek trwa dalej z szerszym zakresem, a ten zbiornik nie uczy kalibracji. Wybierz stały poziom wody albo wpisz własną stawkę w Ustawieniach.`
+          : it ? `«${data.intensityUnmapped}»: per questo livello dell'acqua manca un fattore di conversione, quindi la stima continua con un intervallo più ampio e questo serbatoio non viene usato per la calibrazione. Scegli un livello fisso o inserisci il tuo consumo nelle Impostazioni.`
+          : `\u201C${data.intensityUnmapped}\u201D: this water level has no conversion factor, so the estimate continues with a wider range and this tank does not teach calibration. Choose a fixed water level or enter your own rate in Settings.`)]} : {}),
     };
     if (specific[label]) return specific[label];
     // Only code-shaped values are hidden. Numbers and bounded interruption evidence stay readable.
@@ -5535,30 +5852,54 @@ class HAVacuumWaterMonitor extends HTMLElement {
 
   _buildDockSection(device, data) {
     const items = [];
+    let alertSensors = 0;
+    let alertSensorsReporting = 0;
+    let mopSensorReporting = false;
+    const pushSensor = (labelIcon, labelText, isProblem, problemValue, problemIcon, isOk) => {
+      alertSensors += 1;
+      if (isProblem || isOk) alertSensorsReporting += 1;
+      const value = isProblem ? problemValue : isOk ? 'No alert from this sensor' : 'Station signal unavailable';
+      const color = isProblem ? '#ef4444' : isOk ? '#22c55e' : '#6b7280';
+      const icon = isProblem ? problemIcon : isOk ? 'check-circle-outline' : 'help-circle-outline';
+      const tone = isProblem ? '' : isOk ? 'ok' : 'unknown';
+      items.push({ label: _vwmIcon(labelIcon) + ' ' + this._waterText(labelText), value, color, icon, tone });
+    };
     if (device.dock_clean_water_sensor) {
-      const problem = data.dockCleanWaterProblem ?? data.dockCleanWaterFull;
-      const value = data.dockCleanWaterState === 'empty' ? 'Empty'
+      const problem = Boolean(data.dockCleanWaterProblem ?? data.dockCleanWaterFull);
+      const problemValue = data.dockCleanWaterState === 'empty' ? 'Empty'
         : data.dockCleanWaterState === 'missing' ? 'Not installed'
-        : problem ? 'Out / not installed' : ['off', 'ok', 'normal', 'installed'].includes(data.dockCleanWaterState) ? 'No alert from this sensor' : 'Station signal unavailable';
-      items.push({ label: _vwmIcon('water') + ' ' + this._waterText('Clean Water Box'), value, color: problem ? '#ef4444' : '#22c55e', icon: problem ? 'alert-outline' : 'check-circle-outline' });
+        : 'Out / not installed';
+      const ok = ['off', 'ok', 'normal', 'installed'].includes(data.dockCleanWaterState);
+      pushSensor('water', 'Clean Water Box', problem, problemValue, 'alert-outline', ok);
     }
     if (device.dock_dirty_water_sensor) {
-      const problem = data.dockDirtyWaterProblem ?? data.dockDirtyWaterFull;
-      const value = data.dockDirtyWaterState === 'full' ? 'Full — empty it'
-        : data.dockDirtyWaterState === 'missing' ? 'Not installed'
-        : problem ? 'Full — empty it' : ['off', 'ok', 'normal', 'installed'].includes(data.dockDirtyWaterState) ? 'No alert from this sensor' : 'Station signal unavailable';
-      items.push({ label: _vwmIcon('pail-outline') + ' ' + this._waterText('Dirty Water Box'), value, color: problem ? '#ef4444' : '#22c55e', icon: problem ? 'alarm-light-outline' : 'check-circle-outline' });
+      const problem = Boolean(data.dockDirtyWaterProblem ?? data.dockDirtyWaterFull);
+      const problemValue = data.dockDirtyWaterState === 'missing' ? 'Not installed' : 'Full — empty it';
+      const ok = ['off', 'ok', 'normal', 'installed'].includes(data.dockDirtyWaterState);
+      pushSensor('pail-outline', 'Dirty Water Box', problem, problemValue, 'alarm-light-outline', ok);
     }
     if (device.water_shortage_sensor) {
-      items.push({ label: _vwmIcon('water-percent') + ' ' + this._waterText('Water Shortage'), value: data.waterShortage ? 'Station reports water shortage' : ['off', 'false', 'normal', 'ok'].includes(this._normaliseModelKey(this._getStateValue(device.water_shortage_sensor))) ? 'No alert from this sensor' : 'Station signal unavailable', color: data.waterShortage ? '#ef4444' : '#22c55e', icon: data.waterShortage ? 'alert-outline' : 'check-circle-outline' });
+      const problem = Boolean(data.waterShortage);
+      const ok = ['off', 'false', 'normal', 'ok', 'no_warning'].includes(this._normaliseModelKey(this._getStateValue(device.water_shortage_sensor)));
+      pushSensor('water-percent', 'Water Shortage', problem, 'Station reports water shortage', 'alert-outline', ok);
     }
     if (device.mop_attached_sensor) {
-      items.push({ label: _vwmIcon('broom') + ' ' + this._waterText('Mop Pad'), value: data.mopAttached ? (data.mopDrying ? 'Drying...' : 'Attached') : 'Detached', color: data.mopAttached ? (data.mopDrying ? '#f59e0b' : '#22c55e') : '#6b7280', icon: data.mopAttached ? (data.mopDrying ? 'weather-windy' : 'check-circle-outline') : 'close-circle-outline' });
+      const rawMop = this._normaliseModelKey(this._getStateValue(device.mop_attached_sensor));
+      mopSensorReporting = Boolean(rawMop) && !['unavailable', 'unknown', 'none', 'null'].includes(rawMop);
+      items.push({
+        label: _vwmIcon('broom') + ' ' + this._waterText('Mop Pad'),
+        value: data.mopAttached ? (data.mopDrying ? 'Drying...' : 'Attached') : 'Detached',
+        color: data.mopAttached ? (data.mopDrying ? '#f59e0b' : '#22c55e') : '#6b7280',
+        icon: data.mopAttached ? (data.mopDrying ? 'weather-windy' : 'check-circle-outline') : 'close-circle-outline',
+        tone: data.mopAttached ? (data.mopDrying ? 'warn' : 'ok') : '',
+      });
     }
     if (items.length === 0) return '';
     const problem = data.waterEmpty || data.waterLow || data.waterShortage || data.dockCleanWaterProblem || data.dockDirtyWaterProblem;
-    return `<details class="section-block dock-status" ${problem ? 'open' : ''}><summary class="section-title">${_vwmIcon('home-outline')} ${this._waterText('Dock Status')} · ${this._waterText(problem ? 'Station needs attention' : 'No station alert')}</summary>
-      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val">${item.icon ? `<span class="dock-status-icon ${item.color === '#22c55e' ? 'ok' : item.color === '#f59e0b' ? 'warn' : ''}" style="color:${item.color}">${_vwmIcon(item.icon)}</span>` : ''} ${this._waterText(item.value)}</span></div>`).join('')}
+    const noSignal = !problem && ((alertSensors > 0 && alertSensorsReporting === 0) || (alertSensors === 0 && !mopSensorReporting));
+    const summaryKey = problem ? 'Station needs attention' : noSignal ? 'Station signal unavailable' : 'No station alert';
+    return `<details class="section-block dock-status" ${problem ? 'open' : ''}><summary class="section-title">${_vwmIcon('home-outline')} ${this._waterText('Dock Status')} · ${this._waterText(summaryKey)}</summary>
+      ${items.map(item => `<div class="dock-row"><span class="row-label">${item.label}</span><span class="dock-val">${item.icon ? `<span class="dock-status-icon ${item.tone || ''}" style="color:${item.color}">${_vwmIcon(item.icon)}</span>` : ''} ${this._waterText(item.value)}</span></div>`).join('')}
     </details>`;
   }
 
@@ -6712,7 +7053,7 @@ class HAVacuumWaterMonitor extends HTMLElement {
   }
 
   _buildCalibrationSharingSection(device, data) {
-    return this._buildSharingIntro(true) + this._buildConfirmedSharing(device);
+    return this._buildCommunitySettingsSection() + this._buildSharingIntro(true) + this._buildConfirmedSharing(device);
   }
 
   _calibrationShareUrl() {
@@ -6949,15 +7290,19 @@ class HAVacuumWaterMonitor extends HTMLElement {
     return choices;
   }
 
-  _refillEvidence(record) {
+  _refillEvidence(record, opts = {}) {
     if (!record || typeof record.full_confirmed !== 'boolean') return this._lang === 'pl' ? 'Starszy wpis — brak informacji o potwierdzeniu' : this._lang === 'it' ? 'Voce più vecchia: conferma non disponibile' : 'Older entry — confirmation unavailable';
     const status = record.full_confirmed ? (this._lang === 'pl' ? 'Pełne potwierdzone' : this._lang === 'it' ? 'Pieno confermato' : 'Full confirmed') : (this._lang === 'pl' ? 'Pełne niepotwierdzone' : this._lang === 'it' ? 'Pieno non confermato' : 'Full unconfirmed');
     const names = this._lang === 'pl'
       ? {lid:'otwarcie pokrywy', clean_tank_removed:'wyjęcie czystego zbiornika', lid_and_clean_tank_removed:'pokrywa i czysty zbiornik', refill_after_empty:'dolanie po alarmie pustego zbiornika', declared_full_refill_practice:'zadeklarowane pełne dolanie', card:'potwierdzenie na karcie', button:'potwierdzenie przyciskiem', service:'potwierdzenie przez usługę'}
       : this._lang === 'it' ? {lid:'coperchio aperto', clean_tank_removed:"serbatoio dell'acqua pulita tolto", lid_and_clean_tank_removed:"coperchio e serbatoio dell'acqua pulita", refill_after_empty:"rabbocco dopo l'allarme di vuoto", declared_full_refill_practice:'abitudine dichiarata di riempire del tutto', card:'confermato sulla scheda', button:'confermato con il pulsante', service:"confermato con l'azione"} : {lid:'lid opened', clean_tank_removed:'clean tank removed', lid_and_clean_tank_removed:'lid and clean tank', refill_after_empty:'refill after empty alarm', declared_full_refill_practice:'declared full refill practice', card:'confirmed on card', button:'confirmed by button', service:'confirmed by service'};
     const label = value => names[value] || value;
-    const evidence = Array.isArray(record.evidence) ? record.evidence.map(label).join(', ') : '';
-    return [status, record.full_reason && label(record.full_reason), evidence].filter(Boolean).join(' · ');
+    const omitEvidence = opts.omitEvidence instanceof Set ? opts.omitEvidence : null;
+    const reason = (!opts.omitReason && record.full_reason) ? record.full_reason : null;
+    const rawEv = Array.isArray(record.evidence) ? [...new Set(record.evidence)] : [];
+    const filteredEv = rawEv.filter(v => !(omitEvidence && omitEvidence.has(v)) && v !== reason);
+    const evidence = filteredEv.map(label).join(', ');
+    return [status, reason && label(reason), evidence].filter(Boolean).join(' · ');
   }
 
   _buildRefillMethodCard(device, data = {}) {
@@ -7719,8 +8064,8 @@ ha-card{display:block;container-type:inline-size}ha-card > .card{background:tran
 .vwm-compact small{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--secondary-text-color,#666)}
 .vwm-compact-heading,.vwm-compact-actions {display:flex; align-items:center; gap:12px}
 .vwm-compact-actions button{min-height:44px}
-.card .dock-status-icon.ok{color:#15803d!important}.card .dock-status-icon.warn{color:#a16207!important}
-:host(.bento-dark) .card .dock-status-icon.ok{color:#22c55e!important}:host(.bento-dark) .card .dock-status-icon.warn{color:#f59e0b!important}
+.card .dock-status-icon.ok{color:#15803d!important}.card .dock-status-icon.warn{color:#a16207!important}.card .dock-status-icon.unknown{color:#4b5563!important}
+:host(.bento-dark) .card .dock-status-icon.ok{color:#22c55e!important}:host(.bento-dark) .card .dock-status-icon.warn{color:#f59e0b!important}:host(.bento-dark) .card .dock-status-icon.unknown{color:#94a3b8!important}
 .card .vwm-compact-actions .refill-btn{background:var(--hat-primary-fill-computed,#2563eb)!important;color:var(--hat-on-primary-computed,#fff)!important;border:0;border-radius:999px;padding:8px 16px;font-weight:600}
 .card .vwm-compact-actions [data-r6-details],.card .vwm-tile-action .refill-btn{background:var(--hat-chip,var(--secondary-background-color,#f3f4f6))!important;color:var(--primary-text-color,#111827)!important;border:0;border-radius:999px;padding:8px 16px;font-weight:500}
 .card .vwm-compact-actions .refill-btn:disabled,.card .vwm-tile-action .refill-btn:disabled{opacity:.6}
@@ -7849,7 +8194,7 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
         ${cardOnly || (cfg.compact && !this._compactExpanded) ? '' : tabNav}
         <div id="vwm-tab-panel" ${cfg.compact && !this._compactExpanded ? 'role="region" aria-label="'+(this._lang==='pl'?'Woda':this._lang==='it' ? 'Acqua' : 'Water')+'"' : 'role="tabpanel" aria-labelledby="vwm-tab-'+this._activeTab+'"'}>${tabContent}</div>
         ${cfg.show_help !== false && !cardOnly && !(cfg.compact && !this._compactExpanded) ? `<details class="tip-banner" id="tip-banner"><summary>${this._waterText('How it works')}</summary>${this._tipHtml()}</details>` : ''}
-        ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildSharingIntro() : ''}
+        ${this._activeTab !== 'settings' && !cardOnly && !(cfg.compact && !this._compactExpanded) ? this._buildCommunityConsentPrompt(cfg, cardOnly) + this._buildSharingIntro() : ''}
 
         ${this._hass?.user?.is_admin && this._config.show_support !== false && !supportDismissed() && !(cfg.compact && !this._compactExpanded) ? ownDonateFooter(this._lang) : ''}
 
@@ -7911,6 +8256,14 @@ ha-card:has(.vwm-tile){height:56px;box-sizing:border-box}.card:has(.vwm-tile){he
     sr.querySelectorAll('[data-sharing-choice]').forEach(button => {
       button.addEventListener('click', () => this._chooseSharingIntro(button.dataset.sharingChoice));
     });
+    sr.querySelectorAll('[data-community-decision]').forEach(button => {
+      button.addEventListener('click', () => this._submitCommunityDecision(button.dataset.communityDecision));
+    });
+    sr.getElementById('vwm-community-delete')?.addEventListener('click', () => this._deleteCommunityData());
+    sr.getElementById('vwm-community-preview')?.addEventListener('toggle', event => {
+      if (event.target.open && !this._communityPreviewJson) this._loadCommunityPreview();
+    });
+    this._recordCommunityOpenOnce(this._config, this._variant() !== 'full');
     sr.querySelector('.support-dismiss')?.addEventListener('click', () => {
       try { localStorage.setItem(SUPPORT_DISMISSED_KEY, '1'); } catch (_) {}
       sr.querySelector('.donate-section[data-source="own-card"]')?.remove();

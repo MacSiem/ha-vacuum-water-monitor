@@ -306,6 +306,13 @@ async def _async_teardown(hass: HomeAssistant) -> None:
             await asyncio.gather(*tasks, return_exceptions=True)
     if unsub := bucket.pop(DATA_TICK_UNSUB, None):
         unsub()
+    pending_community = list(bucket.pop("_community_submit_tasks", set()))
+    for task in pending_community:
+        if not task.done():
+            task.cancel()
+    if pending_community:
+        await asyncio.gather(*pending_community, return_exceptions=True)
+    bucket.pop("_active_storage", None)
     async_clear_issues(hass)
     bucket.pop(DATA_STORAGE, None)
     bucket.pop(DATA_TICKER, None)
@@ -526,11 +533,269 @@ async def _async_notify_first_setup(hass: HomeAssistant, storage: VacuumWaterSto
 
 def _card_view(state: dict[str, Any]) -> dict[str, Any]:
     """A robot's state without the heartbeat's own read times, which no card shows."""
+    view = state
     lock = state.get("dreame_locked_settings")
-    if not isinstance(lock, dict):
-        return state
-    return {**state, "dreame_locked_settings": {
-        key: value for key, value in lock.items() if key not in {"times", "settled_ts"}}}
+    if isinstance(lock, dict):
+        cleaned = {key: value for key, value in lock.items() if key not in {"times", "settled_ts"}}
+        if isinstance(cleaned.get("dock_unavailable"), dict):
+            cleaned["dock_unavailable"] = {
+                key: ({k: v for k, v in item.items() if k != "ts"} if isinstance(item, dict) else item)
+                for key, item in cleaned["dock_unavailable"].items()
+            }
+        view = {**view, "dreame_locked_settings": cleaned}
+    shortcut = state.get("dreame_shortcut")
+    if isinstance(shortcut, dict) and "ts" in shortcut:
+        view = {**view, "dreame_shortcut": {k: v for k, v in shortcut.items() if k != "ts"}}
+    return view
+
+
+async def _async_maybe_submit_community(
+    hass: HomeAssistant,
+    storage: VacuumWaterStorage,
+    changed: dict[str, Any],
+) -> None:
+    """Opportunistically submit opt-in weekly community summaries after a new accepted tank."""
+    bucket = hass.data.setdefault(DOMAIN, {})
+    lock = bucket.get("_community_submit_lock")
+    if lock is None:
+        lock = asyncio.Lock()
+        bucket["_community_submit_lock"] = lock
+    if lock.locked():
+        return
+    cur_task = asyncio.current_task()
+    tasks = bucket.setdefault("_community_submit_tasks", set())
+    if cur_task is not None:
+        tasks.add(cur_task)
+    try:
+        async with lock:
+            try:
+                _active = hass.data.get(DOMAIN, {}).get("_active_storage") if isinstance(getattr(hass, "data", None), dict) else None
+                if _active is not storage:
+                    return
+                internal = await storage.async_get_community_internal()
+                if internal.get("consent_granted") is not True:
+                    return
+                from homeassistant.helpers.aiohttp_client import async_get_clientsession
+                from .community_sharing import (
+                    CONSENT_VERSION,
+                    DEFAULT_JITTER_MAX_SECONDS,
+                    async_submit_summary,
+                    build_community_payload,
+                    ensure_robot_credentials,
+                    should_send_now,
+                    update_cumulative_ledger,
+                )
+                from . import estimation
+                from .sensor_calculations import apply_custom_calibration, build_vacuum_devices
+                from .tick import list_vacuums
+
+                if internal.get("consent_version") != CONSENT_VERSION:
+                    return
+                import time
+                now_ts = time.time()
+
+                def _is_active_storage() -> bool:
+                    active = hass.data.get(DOMAIN, {}).get("_active_storage") if isinstance(getattr(hass, "data", None), dict) else None
+                    return active is storage
+
+                # L7: fold newly closed tanks into monotonic cumulative ledger even during
+                # cooldown or when pre_learning/rejected (zero work when no new tank closed -> K11).
+                ledger_updates: dict[str, dict[str, Any]] = {}
+                for vac, cstate in changed.items():
+                    if not isinstance(cstate, dict):
+                        continue
+                    hist = cstate.get("calibration_history")
+                    if not isinstance(hist, list) or not hist:
+                        continue
+                    existing_rec = (internal.get("robots") or {}).get(vac) or {}
+                    prev_ledger = existing_rec.get("cumulative")
+                    seen_ts = set((prev_ledger or {}).get("seen_tank_ts") or [])
+                    has_new_tank = any(
+                        isinstance(h, dict)
+                        and (h.get("ts") if h.get("ts") is not None else f"not_ts:{h.get('target_ml')}:{h.get('predicted_ml')}:{h.get('error_percent')}:{h.get('reason')}") not in seen_ts
+                        for h in reversed(hist)
+                    )
+                    if has_new_tank:
+                        updated = update_cumulative_ledger(
+                            prev_ledger, cstate, consent_granted_ts=internal.get("consent_granted_ts")
+                        )
+                        if updated != (prev_ledger or update_cumulative_ledger(None, {}, consent_granted_ts=internal.get("consent_granted_ts"))):
+                            ledger_updates[vac] = updated
+                if ledger_updates:
+                    start_gen_ledger = int(internal.get("state_generation") or 0)
+
+                    def _persist_ledgers(st: dict[str, Any]) -> None:
+                        if not _is_active_storage() or st.get("consent_granted") is not True:
+                            return
+                        if int(st.get("state_generation") or 0) != start_gen_ledger:
+                            return
+                        live_robots = st.setdefault("robots", {})
+                        for _vac, _led in ledger_updates.items():
+                            live_rec = dict(live_robots.get(_vac) or {})
+                            live_rec["cumulative"] = _led
+                            live_robots[_vac] = live_rec
+
+                    await storage.async_update_community_internal(_persist_ledgers)
+                    for _vac, _led in ledger_updates.items():
+                        internal.setdefault("robots", {}).setdefault(_vac, {})["cumulative"] = _led
+
+                # K11: check schedule using `changed` BEFORE copying state or building devices.
+                due_vacuums: list[tuple[str, int]] = []
+                for vac, cstate in changed.items():
+                    if not isinstance(cstate, dict):
+                        continue
+                    confirmed_n = int(cstate.get("calibration_samples") or 0)
+                    unconf = cstate.get("unconfirmed_calibration") if isinstance(cstate.get("unconfirmed_calibration"), dict) else {}
+                    unconf_n = int(unconf.get("samples") or 0)
+                    total_n = int(cstate.get("total_accepted_tanks") or 0)
+                    ledger_n = int(((internal.get("robots") or {}).get(vac) or {}).get("cumulative", {}).get("tanks_total") or 0)
+                    hist_n = len(cstate.get("calibration_history") or [])
+                    accepted_count = max(total_n, confirmed_n if confirmed_n > 0 else (unconf_n if unconf_n >= 3 else 0))
+                    event_count = max(accepted_count, ledger_n, hist_n)
+                    if should_send_now(internal, vac, accepted_tank_count=event_count, now_ts=now_ts, app_version=VERSION):
+                        due_vacuums.append((vac, event_count))
+                if not due_vacuums:
+                    return
+                start_generation = int(internal.get("state_generation") or 0)
+                stored = await storage.async_get_state()
+                settings = stored.get("settings") or {}
+                tanks = stored.get("tank_states") or {}
+                devices = {d["vacuum_entity"]: d for d in build_vacuum_devices(settings, tanks, list_vacuums(hass))}
+                session = async_get_clientsession(hass)
+                updated_robots: dict[str, str] = {}
+                stop_changed = False
+                for vac, _due_count in due_vacuums:
+                    tstate = tanks.get(vac) or {}
+                    confirmed_n = int(tstate.get("calibration_samples") or 0)
+                    unconf = tstate.get("unconfirmed_calibration") if isinstance(tstate.get("unconfirmed_calibration"), dict) else {}
+                    unconf_n = int(unconf.get("samples") or 0)
+                    total_n = int(tstate.get("total_accepted_tanks") or 0)
+                    accepted_count = max(total_n, confirmed_n if confirmed_n > 0 else (unconf_n if unconf_n >= 3 else 0))
+                    raw_dev = devices.get(vac)
+                    if not raw_dev:
+                        continue
+                    eff = apply_custom_calibration(raw_dev, settings)
+                    eff, _ = estimation.apply_learned_base_rate_guard(eff, tstate)
+                    creds = dict(ensure_robot_credentials(internal, vac))
+                    sent_cid = creds["contributor_id"]
+                    sent_secret = creds["delete_secret"]
+                    updated_ledger = update_cumulative_ledger(
+                        creds.get("cumulative"), tstate, consent_granted_ts=internal.get("consent_granted_ts")
+                    )
+                    internal["robots"][vac]["cumulative"] = updated_ledger
+                    event_count = max(accepted_count, int(updated_ledger.get("tanks_total") or 0), len(tstate.get("calibration_history") or []))
+                    if not should_send_now(internal, vac, accepted_tank_count=event_count, now_ts=now_ts, app_version=VERSION):
+                        continue
+                    payload = build_community_payload(
+                        eff, tstate, contributor_id=sent_cid, app_version=VERSION,
+                        cumulative_ledger=updated_ledger,
+                        consent_granted_ts=internal.get("consent_granted_ts"),
+                    )
+
+                    async def _still_allowed(_gen=start_generation) -> bool:
+                        if not _is_active_storage():
+                            return False
+                        live = await storage.async_get_community_internal()
+                        return (
+                            _is_active_storage()
+                            and live.get("consent_granted") is True
+                            and live.get("consent_version") == CONSENT_VERSION
+                            and int(live.get("state_generation") or 0) == _gen
+                        )
+
+                    async def _before_post(
+                        _vac=vac, _cid=sent_cid, _sec=sent_secret, _gen=start_generation, _creds=creds
+                    ) -> bool:
+                        if not _is_active_storage():
+                            return False
+                        allowed = False
+
+                        def _persist_creds(st: dict[str, Any]) -> None:
+                            nonlocal allowed
+                            if not _is_active_storage():
+                                return
+                            if st.get("consent_granted") is not True or st.get("consent_version") != CONSENT_VERSION:
+                                return
+                            if int(st.get("state_generation") or 0) != _gen:
+                                return
+                            live_robots = st.setdefault("robots", {})
+                            if _vac in storage._retired_vacuum_ids:
+                                return
+                            existing = live_robots.get(_vac)
+                            if existing is None and any(
+                                isinstance(other, dict) and other.get("contributor_id") == _cid
+                                for key, other in live_robots.items() if key != _vac
+                            ):
+                                return  # The entry was renamed while this task was preparing.
+                            if isinstance(existing, dict) and (
+                                existing.get("contributor_id") != _cid
+                                or existing.get("contribution_blocked") is True
+                            ):
+                                return
+                            live_rec = dict(existing or _creds)
+                            if live_rec.get("contribution_blocked") is True:
+                                return
+                            live_rec["contributor_id"] = _cid
+                            live_rec["delete_secret"] = _sec
+                            live_rec["ever_attempted"] = True
+                            live_rec["contribution_attempted"] = True
+                            live_robots[_vac] = live_rec
+                            allowed = True
+
+                        await storage.async_update_community_internal(_persist_creds)
+                        return allowed
+
+                    res = await async_submit_summary(
+                        session, payload, delete_secret=sent_secret,
+                        internal=internal, vacuum_entity=vac, accepted_tank_count=event_count,
+                        now_ts=now_ts, jitter_max_seconds=DEFAULT_JITTER_MAX_SECONDS,
+                        is_still_allowed=_still_allowed,
+                        before_post=_before_post,
+                    )
+                    if res.get("attempted"):
+                        updated_robots[vac] = sent_cid
+                        if res.get("reason") == "server_stopped" or res.get("sent"):
+                            stop_changed = True
+                if updated_robots or stop_changed:
+                    def _persist(st: dict[str, Any]) -> None:
+                        # J6/K3 race guard: never overwrite withdrawal/delete/reload performed mid-upload.
+                        if not _is_active_storage():
+                            return
+                        if st.get("consent_granted") is not True:
+                            return
+                        if int(st.get("state_generation") or 0) != start_generation:
+                            return
+                        live_robots = st.setdefault("robots", {})
+                        for vac, sent_cid in updated_robots.items():
+                            target = vac
+                            live_rec = live_robots.get(target)
+                            if not isinstance(live_rec, dict) or live_rec.get("contributor_id") != sent_cid:
+                                # A registry rename can finish during POST. Preserve
+                                # its identity and update the renamed record in place.
+                                matches = [key for key, record in live_robots.items()
+                                           if isinstance(record, dict) and record.get("contributor_id") == sent_cid]
+                                if len(matches) != 1:
+                                    continue
+                                target = matches[0]
+                            new_rec = (internal.get("robots") or {}).get(vac)
+                            if isinstance(new_rec, dict):
+                                live_robots[target] = new_rec
+                            sent_p = (internal.get("last_sent_payloads") or {}).get(vac)
+                            if isinstance(sent_p, dict):
+                                st.setdefault("last_sent_payloads", {})[target] = sent_p
+                        if stop_changed:
+                            st["server_stopped"] = internal.get("server_stopped") is True
+                            st["server_stopped_ts"] = float(internal.get("server_stopped_ts") or 0.0)
+                            if internal.get("last_sent_payload") is not None:
+                                st["last_sent_payload"] = internal.get("last_sent_payload")
+                            if internal.get("last_sent_week") is not None:
+                                st["last_sent_week"] = internal.get("last_sent_week")
+                    await storage.async_update_community_internal(_persist)
+            except Exception as err:  # pragma: no cover - never disrupt water accounting
+                _LOGGER.debug("Community sharing tick hook skipped: %s", err)
+    finally:
+        if cur_task is not None:
+            tasks.discard(cur_task)
 
 
 def _async_start_tick(
@@ -561,6 +826,10 @@ def _async_start_tick(
             if moved:
                 hass.bus.async_fire(EVENT_STATE_CHANGED, {"state_changed": True})
             async_schedule_issue_sync(hass, ISSUE_SYNC_TICK_DELAY_SECONDS)
+            submit_task = hass.async_create_task(_async_maybe_submit_community(hass, storage, changed))
+            submit_tasks = bucket.setdefault("_community_submit_tasks", set())
+            submit_tasks.add(submit_task)
+            submit_task.add_done_callback(submit_tasks.discard)
 
     @callback
     def _on_state_change(event: Event) -> None:

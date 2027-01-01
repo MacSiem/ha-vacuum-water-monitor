@@ -374,9 +374,9 @@ class ColdStartFamilyTests(unittest.TestCase):
         generic = profiles.resolve_profile({**self.SIGNALS, "manufacturer": "Roborock", "model": "Saros 30"})
         self.assertEqual(generic["mop_system"], "unknown")
         self.assertNotIn("estimate_family", generic)
-        # The n=0 band stays the cold one whatever the basis.
+        # The n=0 band reflects the basis prior without capping at 40 %.
         self.assertEqual(estimation.residual_band_percent([], estimation.BASIS_UNCERTAINTY_PERCENT["generic_prior"]),
-                         estimation.COLD_BAND_PERCENT)
+                         estimation.BASIS_UNCERTAINTY_PERCENT["generic_prior"])
 
 
 if __name__ == "__main__":

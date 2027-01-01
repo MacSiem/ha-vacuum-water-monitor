@@ -29,6 +29,7 @@ BASIS_UNCERTAINTY_PERCENT: dict[str, int] = {
     "manufacturer_declared": 20,
     "review_measured": 25,
     "family_transfer": 35,
+    "community_aggregate": 35,
     "class_prior": 50,
     "generic_prior": 65,
 }
@@ -114,6 +115,9 @@ def estimate_for_record(record: dict[str, Any]) -> dict[str, Any] | None:
     explicit = record.get("estimate")
     if isinstance(explicit, dict):
         basis = explicit["basis"]
+        uncertainty = explicit.get("uncertainty_percent")
+        if not (isinstance(uncertainty, int) and not isinstance(uncertainty, bool) and 20 <= uncertainty <= 100):
+            uncertainty = BASIS_UNCERTAINTY_PERCENT[basis]
         return {
             "estimate_basis": basis,
             "mop_system": mop_system or "unknown",
@@ -121,7 +125,7 @@ def estimate_for_record(record: dict[str, Any]) -> dict[str, Any] | None:
             "usage_ml_per_m2": dict(explicit["usage_ml_per_m2"]),
             "intensity_factor": dict(explicit.get("intensity_factor") or _INTENSITY_FACTOR),
             "wash_volume_ml": explicit.get("wash_volume_ml"),
-            "uncertainty_percent": BASIS_UNCERTAINTY_PERCENT[basis],
+            "uncertainty_percent": uncertainty,
             "estimate_sources": list(explicit.get("sources") or []),
         }
     system = mop_system if mop_system in CLASS_PRIORS else "unknown"
@@ -157,6 +161,10 @@ def validate_estimate(key: str, estimate: Any) -> str | None:
     wash = estimate.get("wash_volume_ml")
     if wash is not None and not _positive(wash):
         return f"Profile {key!r} estimate has invalid wash_volume_ml"
+    if "uncertainty_percent" in estimate:
+        unc = estimate["uncertainty_percent"]
+        if not isinstance(unc, int) or isinstance(unc, bool) or not 20 <= unc <= 100:
+            return f"Profile {key!r} estimate has invalid uncertainty_percent"
     if estimate.get("rate_signal", "mop_mode") not in {"mop_mode", "mop_intensity", "cleaning_mode"}:
         return f"Profile {key!r} estimate has invalid rate_signal"
     sources = estimate.get("sources")
@@ -280,7 +288,7 @@ def _positive(value: Any) -> bool:
 # from tanks whose mopping phase was detected). The band shown with the level
 # comes from what the estimate really missed at the last full-to-empty tanks of
 # that mode (the prequential error recorded before the tank was learned):
-#   n = 0  the cold-start band (at most 40 %, narrower for a measured basis)
+#   n = 0  the cold-start band from BASIS_UNCERTAINTY_PERCENT (up to 75 %, narrower for a measured basis)
 #   n = 1  max(15 %, 2 x |error|)
 #   n >= 2 p90 of |errors| over the last 8 tanks x an inflation (1.9 .. 1.45)
 # plus a share for water charged while the vacuum/mop phase was not detected.
@@ -333,7 +341,7 @@ def residual_band_percent(residuals: Any, cold_percent: Any = COLD_BAND_PERCENT)
     n = len(values)
     if n == 0:
         cold = float(cold_percent) if _finite(cold_percent) and cold_percent > 0 else COLD_BAND_PERCENT
-        return int(round(min(cold, COLD_BAND_PERCENT)))
+        return int(round(min(cold, MAX_TOTAL_BAND_PERCENT)))
     if n == 1:
         return int(round(min(MAX_BAND_PERCENT, max(ONE_TANK_MIN_BAND_PERCENT, 2 * values[0]))))
     spread = percentile(values, 0.9) * _SMALL_SAMPLE_INFLATION.get(n, _LARGE_SAMPLE_INFLATION)
@@ -350,6 +358,11 @@ def phase_band_percent(undetected_ml: Any, used_ml: Any, share_learned: bool) ->
 
 
 UNCOUNTED_INTERVAL_BAND_PERCENT = 10
+# Engineering assumptions (not physical measurements) for extra uncertainty
+# when a labelled estimate continues through a degraded setting/unmapped water
+# level during the current tank cycle.
+DEGRADED_SETTING_BAND_PERCENT = 15
+TRAY_CLEANING_BAND_PERCENT = 10
 
 
 def crossing_band_percent(spread_ml: Any, used_ml: Any) -> int:
@@ -491,6 +504,16 @@ def migrate_estimator_state(state: dict[str, Any]) -> bool:
         updates["cycle_phase_undetected_ml"] = round(used, 2) if sequential else 0
     if not isinstance(state.get("sequential_wet_share"), list):
         updates["sequential_wet_share"] = []
+    # K6: seed monotonic total_accepted_tanks from existing sample counts on upgrade
+    # so community sharing resumes immediately on the 9th tank instead of waiting 8 more.
+    existing_samples = max(
+        int(state.get("calibration_samples") or 0),
+        int((state.get("unconfirmed_calibration") or {}).get("samples") or 0)
+        if isinstance(state.get("unconfirmed_calibration"), dict)
+        else 0,
+    )
+    if existing_samples > int(state.get("total_accepted_tanks") or 0):
+        updates["total_accepted_tanks"] = existing_samples
     if "setting_legacy_tanks" not in state:
         # Set once, when a tank state first meets 5.17: how many tanks the
         # robot's scale was already learned from. The setting model replaces
@@ -550,7 +573,44 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
     view = estimator_residuals(state)[mode]
     n = len(view["residuals"])
     cold = BASIS_UNCERTAINTY_PERCENT.get(str(basis)) if basis else None
+    calibrated_samples = (
+        int(sequential_window(state).get("samples") or 0)
+        if mode == "sequential"
+        else int(state.get("calibration_samples") or 0)
+    )
+    if n == 0 and calibrated_samples >= 1:
+        cold = min(cold, COLD_BAND_PERCENT) if cold is not None else COLD_BAND_PERCENT
+    assumed_full = is_assumed_full_after_empty(state)
+    unconf_active = (
+        mode == "simultaneous"
+        and not calibrated_samples
+        and active_setting_model(state) is None
+        and state.get("calibration_basis") not in {"robot_pooled", "firmware_carried"}
+        and unconfirmed_factor(state) is not None
+    )
     percent = residual_band_percent(view["residuals"], cold if cold is not None else COLD_BAND_PERCENT)
+    band_source = "refills" if n else "prior"
+    band_n = n
+    band_last_ts = view["last_ts"]
+    band_calibration: str | None = None
+    if unconf_active:
+        unconf_rec = state.get("unconfirmed_calibration") or {}
+        unconf_res = unconf_rec.get("residuals") if isinstance(unconf_rec, dict) else []
+        unconf_res = unconf_res if isinstance(unconf_res, list) else []
+        base_b = residual_band_percent(unconf_res, cold if cold is not None else COLD_BAND_PERCENT)
+        extra_assumed = ASSUMED_FULL_EXTRA_BAND_PERCENT if assumed_full else 0
+        percent = min(MAX_TOTAL_BAND_PERCENT, max(UNCONFIRMED_LEARNED_MIN_BAND_PERCENT, base_b + extra_assumed))
+        band_source = "unconfirmed_repeatability"
+        band_n = len([v for v in unconf_res if _finite(v)])
+        band_last_ts = unconf_rec.get("last_ts") if isinstance(unconf_rec, dict) else None
+        band_calibration = "unconfirmed_repeatability"
+    elif assumed_full:
+        if n == 0 and calibrated_samples == 0:
+            percent = min(MAX_TOTAL_BAND_PERCENT,
+                          max(ASSUMED_FULL_COLD_FLOOR_PERCENT, percent + ASSUMED_FULL_COLD_EXTRA_BAND_PERCENT))
+        else:
+            percent = min(MAX_TOTAL_BAND_PERCENT,
+                          max(UNCONFIRMED_LEARNED_MIN_BAND_PERCENT, percent + ASSUMED_FULL_EXTRA_BAND_PERCENT))
     if n == 0 and time_prior:
         # Charged by active time at a typical pace: wider until a tank is measured.
         percent = max(percent, TIME_PRIOR_UNCERTAINTY_PERCENT)
@@ -562,6 +622,14 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
         # robot's scale from its other combinations (benchmark: 25 % keeps the
         # coverage at least 82 % at every tank number with setting changes).
         percent = max(percent, POOLED_COMBINATION_BAND_PERCENT)
+    firmware_carried = (
+        mode == "simultaneous"
+        and state.get("calibration_basis") == "firmware_carried"
+        and not state.get("calibration_samples")
+    )
+    if firmware_carried:
+        cap = MAX_TOTAL_BAND_PERCENT if not n else max(percent, MAX_BAND_PERCENT)
+        percent = min(cap, max(percent + FIRMWARE_CARRY_EXTRA_BAND_PERCENT, POOLED_COMBINATION_BAND_PERCENT))
     used = state.get("used_ml")
     phase = phase_band_percent(state.get("cycle_phase_undetected_ml"), used,
                                learned_wet_share(state) is not None)
@@ -574,13 +642,19 @@ def estimate_band(state: dict[str, Any], basis: Any, *, time_prior: bool = False
     crossing = crossing_band_percent(state.get("cycle_crossing_spread_ml"), used)
     if state.get("cycle_uncounted_interval"):
         crossing += UNCOUNTED_INTERVAL_BAND_PERCENT
-    total = min(MAX_TOTAL_BAND_PERCENT, percent + phase + crossing) if (phase or crossing) else percent
-    return {"percent": int(total), "n": n, "mode": mode, "last_ts": view["last_ts"],
-            "source": "refills" if n else "prior", "phase_percent": phase,
-            "calibration": "robot_pooled" if pooled else None}
+    degraded = DEGRADED_SETTING_BAND_PERCENT if state.get("cycle_degraded_setting") else 0
+    tray = TRAY_CLEANING_BAND_PERCENT if state.get("cycle_unmeasured_tray_cleaning") else 0
+    extra = phase + crossing + degraded + tray
+    total = min(MAX_TOTAL_BAND_PERCENT, percent + extra) if extra else percent
+    return {"percent": int(total), "n": band_n, "mode": mode, "last_ts": band_last_ts,
+            "source": band_source, "phase_percent": phase,
+            "calibration": "robot_pooled" if pooled else band_calibration}
 
 
 POOLED_COMBINATION_BAND_PERCENT = 25
+# Engineering assumption (not a physical measurement): extra band added when a
+# learned scale is carried across a routine firmware update until the next tank.
+FIRMWARE_CARRY_EXTRA_BAND_PERCENT = 10
 
 
 def pooled_log_factor(entries: Any) -> float | None:
@@ -822,3 +896,499 @@ def setting_log_factor(model: dict[str, Any] | None, features: list[str]) -> tup
             value += effect_prior(feature)
             seen = False
     return min(_LOG_MAX_FACTOR, max(_LOG_MIN_FACTOR, value)), seen
+
+
+def has_learned_calibration(state: dict[str, Any]) -> bool:
+    """True when a robot already learned a correction factor (confirmed, automatic,
+    setting model, or sequential). Used to freeze base rates across catalog updates."""
+    if not isinstance(state, dict):
+        return False
+    if int(state.get("calibration_samples") or 0) > 0:
+        return True
+    if state.get("calibration_basis") in {"robot_pooled", "firmware_carried"} and _positive(state.get("calibration_factor")):
+        return True
+    if unconfirmed_factor(state) is not None:
+        return True
+    if active_setting_model(state) is not None:
+        return True
+    if sequential_factor(state) is not None:
+        return True
+    return False
+
+
+def _legacy_518_base_snapshot(device: dict[str, Any]) -> dict[str, Any]:
+    """The 5.18.0 class/generic prior rates used before catalog web rates existed."""
+    system = device.get("mop_system")
+    system = system if system in CLASS_PRIORS else "unknown"
+    prior = CLASS_PRIORS[system]
+    basis = "class_prior" if system != "unknown" else "generic_prior"
+    return {
+        "usage_ml_per_m2": dict(prior["usage_ml_per_m2"]),
+        "wash_volume_ml": prior["wash_volume_ml"],
+        "intensity_factor": dict(prior["intensity_factor"]),
+        "rate_signal": prior["rate_signal"],
+        "estimate_basis": basis,
+        "uncertainty_percent": BASIS_UNCERTAINTY_PERCENT[basis],
+        "profile_key": device.get("profile_key"),
+    }
+
+
+def _legacy_518_generic_prior_snapshot(device: dict[str, Any]) -> dict[str, Any]:
+    """Exact v5.18.0 generic_prior rates for robots that matched no profile in v5.18.0."""
+    prior = CLASS_PRIORS["unknown"]
+    return {
+        "usage_ml_per_m2": {k: float(v) for k, v in prior["usage_ml_per_m2"].items()},
+        "usage_ml_per_active_minute": {},
+        "wash_volume_ml": float(prior["wash_volume_ml"]),
+        "intensity_factor": dict(prior["intensity_factor"]),
+        "rate_signal": prior["rate_signal"],
+        "estimate_basis": "generic_prior",
+        "uncertainty_percent": BASIS_UNCERTAINTY_PERCENT["generic_prior"],
+        "mop_system": "unknown",
+        "profile_key": device.get("profile_key"),
+    }
+
+
+def apply_learned_base_rate_guard(device: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Preserve a learned robot's base rates across catalog rate updates.
+
+    Returns ``(effective_device, snapshot_created)``. Never touches user rates,
+    physical sensors, or ``consumption_calibration``. Never recalculates twice:
+    once ``state['learned_base_rates']`` is stored, subsequent updates reuse it
+    even if ``profile_key`` changes across catalog updates.
+    """
+    if (
+        not isinstance(device, dict)
+        or not isinstance(state, dict)
+        or device.get("water_volume_sensor")
+        or device.get("consumption_calibration")
+    ):
+        return device, False
+    snapshot = state.get("learned_base_rates")
+    # K1: a deliberate user profile lock change must take effect like in v5.18.0
+    # instead of being blocked by a snapshot from the previous profile.
+    if device.get("profile_locked") or device.get("profile_source") == "locked_override":
+        if isinstance(snapshot, dict) and snapshot.get("profile_key") != device.get("profile_key"):
+            return device, False
+        if not isinstance(snapshot, dict) and state.get("accounting_calibration_context"):
+            return device, False
+    evidence = device.get("accounting_evidence")
+    # K1: when a user configured a custom floor rate (not wash_volume_ml) on a
+    # robot that matched no profile in v5.18.0, preserve the v5.18.0 generic
+    # wash volume (120 ml) across post-5.18 catalog additions.
+    if evidence in {"user_calibration", "explicit_user_configuration"}:
+        if (
+            device.get("matched_via_post_518_catalog") is True
+            and not device.get("_wash_volume_authored")
+            and has_learned_calibration(state)
+        ):
+            guarded = dict(device)
+            if isinstance(snapshot, dict) and "wash_volume_ml" in snapshot:
+                prior_wash = snapshot.get("wash_volume_ml")
+            elif device.get("integration_adapter") == "dreame_vacuum":
+                prior_wash = None
+            else:
+                prior_wash = float(CLASS_PRIORS["unknown"]["wash_volume_ml"])
+            guarded["wash_volume_ml"] = float(prior_wash) if prior_wash is not None else None
+            return guarded, False
+        return device, False
+    if evidence != LABELED_ESTIMATE:
+        return device, False
+    created = False
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("usage_ml_per_m2"), dict):
+        if not has_learned_calibration(state):
+            return device, False
+        if device.get("matched_via_post_518_catalog") is True:
+            # Robot matched no catalog profile in v5.18.0, so its calibration_factor
+            # was learned on generic_prior (7.0 ml/m2, wash 120 ml, band 65%).
+            snapshot = _legacy_518_generic_prior_snapshot(device)
+        elif isinstance(device.get("pre_community_base_rates"), dict):
+            # Preserve the pre-community rate so a robot learned before an approved
+            # community aggregate shipped never shifts its base rate on upgrade.
+            pre = device["pre_community_base_rates"]
+            snapshot = {
+                "usage_ml_per_m2": {k: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+                                    for k, v in (pre.get("usage_ml_per_m2") or {}).items()},
+                "usage_ml_per_active_minute": dict(pre.get("usage_ml_per_active_minute") or {}),
+                "wash_volume_ml": float(pre["wash_volume_ml"]) if isinstance(pre.get("wash_volume_ml"), (int, float)) and not isinstance(pre.get("wash_volume_ml"), bool) else pre.get("wash_volume_ml"),
+                "intensity_factor": dict(pre.get("intensity_factor") or _INTENSITY_FACTOR),
+                "rate_signal": pre.get("rate_signal") or "mop_mode",
+                "estimate_basis": pre.get("estimate_basis"),
+                "uncertainty_percent": pre.get("uncertainty_percent"),
+                "mop_system": pre.get("mop_system"),
+                "profile_key": pre.get("profile_key"),
+            }
+        else:
+            basis = device.get("estimate_basis")
+            # Always preserve the device's current rates on first snapshot so existing
+            # explicit estimates (e.g. owner_device on S8 MaxV Ultra) are never downgraded
+            # to class_prior during an upgrade.
+            snapshot = {
+                "usage_ml_per_m2": {k: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+                                    for k, v in (device.get("usage_ml_per_m2") or {}).items()},
+                "usage_ml_per_active_minute": dict(device.get("usage_ml_per_active_minute") or {}),
+                "wash_volume_ml": float(device["wash_volume_ml"]) if isinstance(device.get("wash_volume_ml"), (int, float)) and not isinstance(device.get("wash_volume_ml"), bool) else device.get("wash_volume_ml"),
+                "intensity_factor": dict(device.get("intensity_factor") or _INTENSITY_FACTOR),
+                "community_setting_rates": dict(device.get("community_setting_rates") or {}),
+                "rate_signal": device.get("rate_signal") or "mop_mode",
+                "estimate_basis": basis,
+                "uncertainty_percent": device.get("uncertainty_percent") or (BASIS_UNCERTAINTY_PERCENT[basis] if basis in BASIS_UNCERTAINTY_PERCENT else None),
+                "mop_system": device.get("mop_system"),
+                "profile_key": device.get("profile_key"),
+            }
+        created = True
+    guarded = dict(device)
+    guarded["usage_ml_per_m2"] = dict(snapshot["usage_ml_per_m2"])
+    guarded["community_setting_rates"] = dict(snapshot.get("community_setting_rates") or {})
+    if isinstance(snapshot.get("usage_ml_per_active_minute"), dict) and snapshot["usage_ml_per_active_minute"]:
+        guarded["usage_ml_per_active_minute"] = dict(snapshot["usage_ml_per_active_minute"])
+    if snapshot.get("wash_volume_ml") is not None:
+        guarded["wash_volume_ml"] = snapshot["wash_volume_ml"]
+    elif "wash_volume_ml" in snapshot:
+        guarded["wash_volume_ml"] = None
+    if isinstance(snapshot.get("intensity_factor"), dict):
+        guarded["intensity_factor"] = dict(snapshot["intensity_factor"])
+    if snapshot.get("rate_signal"):
+        guarded["rate_signal"] = snapshot["rate_signal"]
+    if snapshot.get("estimate_basis") in ESTIMATE_BASES:
+        guarded["estimate_basis"] = snapshot["estimate_basis"]
+    if snapshot.get("uncertainty_percent") is not None:
+        guarded["uncertainty_percent"] = snapshot["uncertainty_percent"]
+    if snapshot.get("mop_system") is not None:
+        guarded["mop_system"] = snapshot["mop_system"]
+    return guarded, created
+
+
+# --- Package G (5.19.0): assumed-full continuation & repeatability learning ---
+#
+# When a dock clears a confirmed exact empty-tank alarm (dock_cleared) without
+# user confirmation, counting continues as an explicit assumption with a wider
+# band. Unconfirmed empty-to-empty cycles stay strictly separate from confirmed
+# user calibration keys and teach a scale after 3 consecutive agreeing cycles
+# within the starting basis plausibility range. Cycles outside that starting
+# range (or shifting by >= OUTLIER_LOG_RATIO after learning) still inside
+# MIN_FACTOR..MAX_FACTOR require 5 consecutive agreeing cycles instead of being
+# blocked forever.
+
+UNCONFIRMED_MIN_AGREEING_CYCLES = 3
+UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES = 5
+UNCONFIRMED_AGREE_LOG_RATIO = math.log(1.25)
+# A single partial refill produces a larger observed factor (less water drawn
+# than nominal capacity); a single unreported mid-cycle top-up produces a
+# smaller observed factor (more water drawn). Hold either single shift until a
+# second consecutive cycle agrees so neither corrupts a learned scale.
+UNCONFIRMED_UPWARD_HOLD_LOG_RATIO = math.log(1.15)
+UNCONFIRMED_SHIFT_HOLD_LOG_RATIO = UNCONFIRMED_UPWARD_HOLD_LOG_RATIO
+UNCONFIRMED_PLAUSIBLE_MARGIN = 1.25
+ASSUMED_FULL_EXTRA_BAND_PERCENT = 15
+ASSUMED_FULL_COLD_EXTRA_BAND_PERCENT = 25
+ASSUMED_FULL_COLD_FLOOR_PERCENT = 55
+UNCONFIRMED_LEARNED_MIN_BAND_PERCENT = 25
+RELATIVE_EMPTY_MIN_USED = 50.0
+
+
+def is_assumed_full_after_empty(state: Any) -> bool:
+    """True when the current cycle assumed full after a cleared exact empty alarm."""
+    return bool(
+        isinstance(state, dict)
+        and state.get("cycle_assumed_full_after_empty") is True
+        and state.get("cycle_full_confirmed") is not True
+        and state.get("last_reset_source") == "dock_cleared"
+    )
+
+
+def unconfirmed_plausible_bounds(basis: Any, uncertainty: Any = None) -> tuple[float, float]:
+    """Plausible factor range relative to the starting basis band.
+
+    Floored at 1.75x so genuinely miscalibrated robots across 0.65x..1.5x (plus
+    normal cycle noise) can still converge even on tighter owner_device bases.
+    """
+    ratio = max(1.75, (1.0 + band_fraction(basis, uncertainty)) * UNCONFIRMED_PLAUSIBLE_MARGIN)
+    return max(MIN_FACTOR, 1.0 / ratio), min(MAX_FACTOR, ratio)
+
+
+def unconfirmed_factor(state: Any) -> float | None:
+    """Learned repeatability factor from unconfirmed empty-to-empty cycles, if ready."""
+    rec = state.get("unconfirmed_calibration") if isinstance(state, dict) else None
+    if not isinstance(rec, dict):
+        return None
+    logs = rec.get("log_factors")
+    if not isinstance(logs, list):
+        return None
+    valid = [float(v) for v in logs if _finite(v)]
+    if len(valid) < UNCONFIRMED_MIN_AGREEING_CYCLES:
+        return None
+    factor = math.exp(median(valid[-CALIBRATION_WINDOW:]))
+    return round(min(MAX_FACTOR, max(MIN_FACTOR, factor)), 4)
+
+
+def _append_agreeing(seq: list[float], log_obs: float) -> list[float]:
+    """Append log_obs and keep the longest agreeing trailing suffix."""
+    cand = [*seq, log_obs]
+    while len(cand) > 1 and max(cand) - min(cand) > UNCONFIRMED_AGREE_LOG_RATIO:
+        cand = cand[1:]
+    return cand
+
+
+def update_unconfirmed_calibration(
+    record: Any,
+    observed_factor: float,
+    *,
+    predicted_ml: float,
+    target_ml: float,
+    basis: Any,
+    uncertainty: Any = None,
+    ts: int = 0,
+) -> tuple[dict[str, Any], bool, str]:
+    """Update isolated repeatability calibration from one empty-to-empty cycle.
+
+    Overshoot above nominal capacity is NOT rejected on its own: consecutive
+    agreeing cycles distinguish a genuinely overestimated rate from a single
+    unreported mid-cycle top-up. Factors outside the starting plausible range
+    (or shifting by >= OUTLIER_LOG_RATIO after learning) still inside
+    MIN_FACTOR..MAX_FACTOR are collected separately and accepted after
+    UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES consecutive agreeing cycles.
+    Never touches user-confirmed calibration keys.
+    Returns (updated_record, accepted, reason).
+    """
+    src = record if isinstance(record, dict) else {}
+    candidates = [float(v) for v in (src.get("candidates") or []) if _finite(v)]
+    oob_candidates = [float(v) for v in (src.get("out_of_band_candidates") or []) if _finite(v)]
+    log_factors = [float(v) for v in (src.get("log_factors") or []) if _finite(v)][-CALIBRATION_WINDOW:]
+    residuals = [float(v) for v in (src.get("residuals") or []) if _finite(v)][-RESIDUAL_WINDOW:]
+    held_high = float(src["held_high"]) if _finite(src.get("held_high")) else None
+    held_low = float(src["held_low"]) if _finite(src.get("held_low")) else None
+    last_ts = int(ts) if ts else src.get("last_ts")
+
+    def _pack(accepted_val: bool, reason_val: str) -> tuple[dict[str, Any], bool, str]:
+        factor_val = round(math.exp(median(log_factors)), 4) if len(log_factors) >= UNCONFIRMED_MIN_AGREEING_CYCLES else None
+        out = {
+            "candidates": [round(v, 6) for v in candidates[-UNCONFIRMED_MIN_AGREEING_CYCLES:]],
+            "out_of_band_candidates": [round(v, 6) for v in oob_candidates[-UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:]],
+            "log_factors": [round(v, 6) for v in log_factors[-CALIBRATION_WINDOW:]],
+            "residuals": [round(v, 2) for v in residuals[-RESIDUAL_WINDOW:]],
+            "held_high": round(held_high, 6) if held_high is not None else None,
+            "held_low": round(held_low, 6) if held_low is not None else None,
+            "last_ts": last_ts,
+            "factor": factor_val,
+            "samples": len(log_factors),
+        }
+        return out, accepted_val, reason_val
+
+    if not _positive(observed_factor) or not MIN_FACTOR <= observed_factor <= MAX_FACTOR:
+        if len(log_factors) >= UNCONFIRMED_MIN_AGREEING_CYCLES and _positive(predicted_ml) and _positive(target_ml):
+            residuals = (residuals + [(predicted_ml - target_ml) / target_ml * 100.0])[-RESIDUAL_WINDOW:]
+        candidates = []
+        oob_candidates = []
+        held_high = None
+        held_low = None
+        return _pack(False, "unconfirmed_repeatability_out_of_band")
+
+    lo_f, hi_f = unconfirmed_plausible_bounds(basis, uncertainty)
+    in_band = lo_f <= observed_factor <= hi_f
+    log_obs = math.log(observed_factor)
+
+    if len(log_factors) < UNCONFIRMED_MIN_AGREEING_CYCLES:
+        if in_band:
+            candidates = _append_agreeing(candidates, log_obs)
+            if len(candidates) >= UNCONFIRMED_MIN_AGREEING_CYCLES:
+                log_factors = list(candidates)[-CALIBRATION_WINDOW:]
+                candidates = []
+                oob_candidates = []
+                return _pack(True, "unconfirmed_repeatability_learned")
+            if oob_candidates:
+                oob_candidates = _append_agreeing(oob_candidates, log_obs)
+                if not any(not (lo_f <= math.exp(v) <= hi_f) for v in oob_candidates):
+                    oob_candidates = []
+                elif len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+                    log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+                    candidates = []
+                    oob_candidates = []
+                    return _pack(True, "unconfirmed_repeatability_learned")
+            return _pack(False, "unconfirmed_repeatability_pending")
+        seed = oob_candidates if oob_candidates else candidates
+        oob_candidates = _append_agreeing(seed, log_obs)
+        candidates = []
+        if len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+            log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+            oob_candidates = []
+            return _pack(True, "unconfirmed_repeatability_learned")
+        return _pack(False, "unconfirmed_repeatability_out_of_band")
+
+    # Already learned: record prequential error even if a shift is held
+    # so the displayed band widens honestly whenever partial refills or top-ups occur.
+    if _positive(predicted_ml) and _positive(target_ml):
+        residuals = (residuals + [(predicted_ml - target_ml) / target_ml * 100.0])[-RESIDUAL_WINDOW:]
+
+    cur_med = median(log_factors)
+    diff = log_obs - cur_med
+
+    def _needs_extra_evidence(v: float) -> bool:
+        return not (lo_f <= math.exp(v) <= hi_f) or abs(v - cur_med) >= OUTLIER_LOG_RATIO
+
+    if abs(diff) >= OUTLIER_LOG_RATIO:
+        seed = (
+            oob_candidates
+            if oob_candidates
+            else ([held_high] if diff > 0 and held_high is not None else ([held_low] if diff < 0 and held_low is not None else []))
+        )
+        oob_candidates = _append_agreeing(seed, log_obs)
+        held_high = None
+        held_low = None
+        if len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+            log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+            oob_candidates = []
+            return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+        return _pack(False, "unconfirmed_repeatability_outlier")
+    if diff > UNCONFIRMED_SHIFT_HOLD_LOG_RATIO:
+        held_low = None
+        if not in_band:
+            seed = oob_candidates if oob_candidates else ([held_high] if held_high is not None else [])
+            oob_candidates = _append_agreeing(seed, log_obs)
+            held_high = None
+            if len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+                log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+                oob_candidates = []
+                return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+            return _pack(False, "unconfirmed_repeatability_out_of_band")
+        if oob_candidates:
+            oob_candidates = _append_agreeing(oob_candidates, log_obs)
+            if not any(_needs_extra_evidence(v) for v in oob_candidates):
+                oob_candidates = []
+            elif len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+                log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+                held_high = None
+                oob_candidates = []
+                return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+            else:
+                held_high = log_obs
+                return _pack(False, "unconfirmed_repeatability_held_partial")
+        if held_high is not None and abs(log_obs - held_high) <= UNCONFIRMED_AGREE_LOG_RATIO:
+            log_factors = (log_factors + [held_high, log_obs])[-CALIBRATION_WINDOW:]
+            held_high = None
+            return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+        held_high = log_obs
+        return _pack(False, "unconfirmed_repeatability_held_partial")
+    if diff < -UNCONFIRMED_SHIFT_HOLD_LOG_RATIO:
+        held_high = None
+        if not in_band:
+            seed = oob_candidates if oob_candidates else ([held_low] if held_low is not None else [])
+            oob_candidates = _append_agreeing(seed, log_obs)
+            held_low = None
+            if len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+                log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+                oob_candidates = []
+                return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+            return _pack(False, "unconfirmed_repeatability_out_of_band")
+        if oob_candidates:
+            oob_candidates = _append_agreeing(oob_candidates, log_obs)
+            if not any(_needs_extra_evidence(v) for v in oob_candidates):
+                oob_candidates = []
+            elif len(oob_candidates) >= UNCONFIRMED_OUT_OF_BAND_MIN_AGREEING_CYCLES:
+                log_factors = list(oob_candidates)[-CALIBRATION_WINDOW:]
+                held_low = None
+                oob_candidates = []
+                return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+            else:
+                held_low = log_obs
+                return _pack(False, "unconfirmed_repeatability_held_topup")
+        if held_low is not None and abs(log_obs - held_low) <= UNCONFIRMED_AGREE_LOG_RATIO:
+            log_factors = (log_factors + [held_low, log_obs])[-CALIBRATION_WINDOW:]
+            held_low = None
+            return _pack(True, "unconfirmed_repeatability_confirmed_shift")
+        held_low = log_obs
+        return _pack(False, "unconfirmed_repeatability_held_topup")
+
+    held_high = None
+    held_low = None
+    oob_candidates = []
+    log_factors = (log_factors + [log_obs])[-CALIBRATION_WINDOW:]
+    return _pack(True, "unconfirmed_repeatability_learned")
+
+
+def relative_empty_target(state: Any) -> float | None:
+    """Dimensionless median empty-to-empty usage for unknown-capacity robots (never guesses ml)."""
+    rec = state.get("relative_empty_calibration") if isinstance(state, dict) else None
+    if not isinstance(rec, dict):
+        return None
+    logs = rec.get("log_targets")
+    if not isinstance(logs, list):
+        return None
+    valid = [float(v) for v in logs if _finite(v)]
+    if len(valid) < UNCONFIRMED_MIN_AGREEING_CYCLES:
+        return None
+    target = math.exp(median(valid[-CALIBRATION_WINDOW:]))
+    return round(target, 2) if _positive(target) else None
+
+
+def relative_empty_band_percent(state: Any, *, assumed_full: bool = False) -> int:
+    """Uncertainty band (%) for dimensionless percentage-only mode."""
+    rec = state.get("relative_empty_calibration") if isinstance(state, dict) else None
+    residuals = rec.get("residuals") if isinstance(rec, dict) and isinstance(rec.get("residuals"), list) else []
+    base = residual_band_percent(residuals, COLD_BAND_PERCENT)
+    extra = ASSUMED_FULL_EXTRA_BAND_PERCENT if assumed_full else 0
+    return int(min(MAX_TOTAL_BAND_PERCENT, max(UNCONFIRMED_LEARNED_MIN_BAND_PERCENT, base + extra)))
+
+
+def update_relative_empty_calibration(
+    record: Any,
+    used_units: float,
+    *,
+    ts: int = 0,
+) -> tuple[dict[str, Any], bool, str]:
+    """Track agreeing empty-to-empty cycle totals to show % without guessing ml capacity."""
+    src = record if isinstance(record, dict) else {}
+    candidates = [float(v) for v in (src.get("candidates") or []) if _finite(v)]
+    log_targets = [float(v) for v in (src.get("log_targets") or []) if _finite(v)][-CALIBRATION_WINDOW:]
+    residuals = [float(v) for v in (src.get("residuals") or []) if _finite(v)][-RESIDUAL_WINDOW:]
+    held_low = float(src["held_low"]) if _finite(src.get("held_low")) else None
+    last_ts = int(ts) if ts else src.get("last_ts")
+
+    def _pack(accepted_val: bool, reason_val: str) -> tuple[dict[str, Any], bool, str]:
+        target_val = round(math.exp(median(log_targets)), 2) if len(log_targets) >= UNCONFIRMED_MIN_AGREEING_CYCLES else None
+        out = {
+            "candidates": [round(v, 6) for v in candidates[-UNCONFIRMED_MIN_AGREEING_CYCLES:]],
+            "log_targets": [round(v, 6) for v in log_targets[-CALIBRATION_WINDOW:]],
+            "residuals": [round(v, 2) for v in residuals[-RESIDUAL_WINDOW:]],
+            "held_low": round(held_low, 6) if held_low is not None else None,
+            "last_ts": last_ts,
+            "target_units": target_val,
+            "samples": len(log_targets),
+        }
+        return out, accepted_val, reason_val
+
+    if not _positive(used_units) or used_units < RELATIVE_EMPTY_MIN_USED:
+        return _pack(False, "relative_empty_too_small")
+
+    log_u = math.log(used_units)
+    if len(log_targets) < UNCONFIRMED_MIN_AGREEING_CYCLES:
+        cand = candidates + [log_u]
+        if max(cand) - min(cand) <= UNCONFIRMED_AGREE_LOG_RATIO:
+            candidates = cand
+        else:
+            candidates = [log_u]
+        if len(candidates) >= UNCONFIRMED_MIN_AGREEING_CYCLES:
+            log_targets = list(candidates)[-CALIBRATION_WINDOW:]
+            candidates = []
+            return _pack(True, "relative_empty_learned")
+        return _pack(False, "relative_empty_pending")
+
+    cur_med = median(log_targets)
+    cur_target = math.exp(cur_med)
+    residuals = (residuals + [(cur_target - used_units) / used_units * 100.0])[-RESIDUAL_WINDOW:]
+    diff = log_u - cur_med
+    if abs(diff) >= OUTLIER_LOG_RATIO:
+        held_low = None
+        return _pack(False, "relative_empty_outlier")
+    # Single partial refill gives SMALLER used_units: hold until confirmed by a second cycle.
+    if diff < -UNCONFIRMED_UPWARD_HOLD_LOG_RATIO:
+        if held_low is not None and abs(log_u - held_low) <= UNCONFIRMED_AGREE_LOG_RATIO:
+            log_targets = (log_targets + [held_low, log_u])[-CALIBRATION_WINDOW:]
+            held_low = None
+            return _pack(True, "relative_empty_confirmed_shift")
+        held_low = log_u
+        return _pack(False, "relative_empty_held_partial")
+
+    held_low = None
+    log_targets = (log_targets + [log_u])[-CALIBRATION_WINDOW:]
+    return _pack(True, "relative_empty_learned")

@@ -25,6 +25,7 @@ from homeassistant.helpers.event import async_call_later
 from . import dirty_tank
 from .const import DOMAIN, signal_vacuum_water_updated
 from .entity import vacuum_display_name
+from .estimation import is_assumed_full_after_empty
 from .sensor_calculations import build_vacuum_devices, estimate_water_state, filter_active_devices, water_level_alert
 from .storage import VacuumWaterStorage, notification_settings
 
@@ -282,8 +283,15 @@ class WaterNotifier:
         before = memory.get(vacuum) if isinstance(memory.get(vacuum), dict) else None
         record = dict(before or {"cycle": None, "reset_ts": None, "sent": []})
         reset_ts = tank_state.get("last_reset_ts") or None
-        confirmed = bool(tank_state.get("initialized") and tank_state.get("refill_full_unconfirmed") is not True
-                         and tank_state.get("cycle_full_confirmed") is not False)
+        assumed_full = is_assumed_full_after_empty(tank_state)
+        confirmed = bool(
+            tank_state.get("initialized")
+            and (
+                (tank_state.get("refill_full_unconfirmed") is not True
+                 and tank_state.get("cycle_full_confirmed") is not False)
+                or assumed_full
+            )
+        )
         cycle = reset_ts if confirmed else None
         if before is not None and reset_ts != record.get("reset_ts"):
             # Any refill makes the HA notification stale.

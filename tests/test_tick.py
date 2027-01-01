@@ -165,12 +165,15 @@ class WaterAccountingTransitionTests(unittest.TestCase):
         self.assertIsNone(state.get("last_calibration_target_ml"))
 
     def test_unmeasured_dock_activities_are_not_invented_charges(self):
-        for status, reservoir in (("tray_cleaning", "dock_clean"), ("refilling_robot_tank", "robot_clean")):
-            with self.subTest(status=status):
-                state = _run("docked", status, {"tracked_reservoir": reservoir}, used_ml=10)
-                self.assertEqual(state["used_ml"], 10)
-                self.assertEqual(state["last_unmeasured_dock_activity"]["reason"], "dock_activity_volume_unmeasured")
-                self.assertTrue(state["accounting_incomplete"])
+        state = _run("docked", "tray_cleaning", {"tracked_reservoir": "dock_clean"}, used_ml=10)
+        self.assertEqual(state["used_ml"], 10)
+        self.assertEqual(state["last_unmeasured_dock_activity"]["reason"], "dock_activity_volume_unmeasured")
+        self.assertTrue(state["accounting_incomplete"])
+        # Stage 2 Package D: for robot_clean, refilling_robot_tank is a refill, not consumption or a pause.
+        refilled = _run("docked", "refilling_robot_tank", {"tracked_reservoir": "robot_clean"}, used_ml=10)
+        self.assertEqual(refilled["used_ml"], 0)
+        self.assertFalse(refilled.get("accounting_incomplete", False))
+        self.assertEqual(refilled["last_dock_transfer"]["action"], "refill")
 
     def test_explicit_wet_distance_binding_excludes_dry_gaps_and_resets(self):
         device = {"vacuum_entity": "vacuum.test", "mop_mode_entity": "select.mode",
@@ -940,12 +943,26 @@ class WaterAccountingTransitionTests(unittest.TestCase):
         self.assertEqual(empty["water_anchor_source"], "dock_clean_water")
         self.assertEqual(empty["water_anchor_kind"], "empty")
 
-    def test_matter_machine_readable_water_tank_empty_error_is_an_anchor(self):
+    def test_ambiguous_water_error_does_not_infer_dock_tank(self):
+        hass = _Hass({"vacuum.test": _State("error"), "sensor.water_error": _State("water_tank_empty")})
+        device = {"vacuum_entity": "vacuum.test", "water_error_sensor": "sensor.water_error", "tracked_capacity_ml": 4000}
+        state, _ = tick.tick_device(hass, device, {"used_ml": 1000, "initialized": True}, now_ts=2_000_000)
+        self.assertFalse(state.get("dock_clean_tank_observed", False))
+        self.assertFalse(state.get("water_empty_active", False))
+
+    def test_wash_refund_keeps_successful_retry_telemetry(self):
+        state = {"last_reset_ts": 1, "cycle_dock_telemetry": {"reset_ts": 1, "wash_count_failed": 1,
+                 "wash_count_completed": 1, "assumed_wash_ml": 120}}
+        tick._append_calibration_history(state, 3000, 1000, 1000, 1, True, None, wash_refund=120)
+        record = state["calibration_history"][0]
+        self.assertEqual((record["wash_count_failed"], record["wash_count_completed"], record["assumed_wash_ml"]), (1, 1, 120))
+
+    def test_machine_readable_clean_water_empty_error_is_an_anchor(self):
         state, _dirty = tick.tick_device(
             _Hass(
                 {
                     "vacuum.test": _State("error"),
-                    "sensor.water_error": _State("water_tank_empty"),
+                    "sensor.water_error": _State("clean_water_tank_empty"),
                 }
             ),
             {

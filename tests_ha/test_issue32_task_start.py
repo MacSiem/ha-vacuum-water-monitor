@@ -166,9 +166,16 @@ async def test_x50_settings_lost_long_before_the_task_still_withhold(hass: HomeA
     await _set(hass, "sensor.saubi_cleaned_area", "0")
     await _set(hass, "sensor.saubi_cleaned_area", "2")
     state = await storage.async_get_state()
-    assert not _known(hass, state)
+    # H7 (5.20.0): _setup_x50 configures an explicit Dreame user rate (not a
+    # physical volume sensor), so unavailable controls degrade instead of
+    # erasing the water level: 2 m2 * 10 ml/m2 = 20 ml, learning disabled.
+    assert _known(hass, state)
     tank = state["tank_states"][VACUUM]
-    assert tank["accounting_incomplete"]
+    assert not tank.get("accounting_incomplete")
+    assert tank.get("cycle_degraded_setting") is True
+    assert "observed_setting_unavailable" in (tank.get("cycle_degraded_reasons") or [])
+    assert tank.get("session_accounting_valid") is False
+    assert tank.get("used_ml") == pytest.approx(20.0)
 
 
 # beta.4 diagnostics (issue 32): with CleanGenius on, Dreame also reports the
@@ -232,8 +239,14 @@ async def test_x50_hidden_controls_without_cleangenius_still_withhold(hass: Home
     for area in ("0", "2"):
         await _set(hass, "sensor.saubi_cleaned_area", area)
     tank = await _tank(storage)
-    assert tank["accounting_incomplete"]
-    assert "observed_setting_unavailable" in tank["last_accounting_interruption"]["reasons"]
+    # H7 (5.20.0): _setup_x50 configures an explicit Dreame user rate (not a
+    # physical volume sensor), so unavailable controls degrade instead of
+    # erasing the water level: 2 m2 * 10 ml/m2 = 20 ml, learning disabled.
+    assert not tank.get("accounting_incomplete")
+    assert tank.get("cycle_degraded_setting") is True
+    assert "observed_setting_unavailable" in (tank.get("cycle_degraded_reasons") or [])
+    assert tank.get("session_accounting_valid") is False
+    assert tank.get("used_ml") == pytest.approx(20.0)
 
 
 async def test_x50_hidden_control_that_returns_mid_task_then_drops_withholds(hass: HomeAssistant) -> None:
@@ -249,7 +262,12 @@ async def test_x50_hidden_control_that_returns_mid_task_then_drops_withholds(has
     await _set(hass, "number.saubi_wetness_level", "unavailable")
     await _set(hass, "sensor.saubi_cleaned_area", "2")
     tank = await _tank(storage)
-    assert tank["accounting_incomplete"]
+    # PR #49 (base e21909d) includes wetness_level in _DREAME_MOP_CONTROLS, so
+    # dropping back to unavailable while locked controls are unavailable caches
+    # '16' and marks the current reset unverified rather than pausing.
+    assert not tank.get("accounting_incomplete")
+    assert tank.get("dreame_lock_unverified_reset") == tank["last_reset_ts"]
+    assert tank.get("used_ml") == pytest.approx(20.0)
 
 
 @pytest.mark.parametrize("dock_minutes", [1, 5, 60])

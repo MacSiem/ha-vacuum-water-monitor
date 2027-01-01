@@ -522,6 +522,7 @@ def _water_state_attributes(
         "uncertainty_refills": estimate.get("uncertainty_refills"),
         "physical_accuracy_verified": estimate.get("physical_accuracy_verified", False),
         "water_empty_active": bool(tank_state.get("water_empty_active")),
+        "refill_assumed_full": bool(estimate.get("refill_assumed_full")),
         "clean_tank_advisory": tank_state.get("clean_tank_advisory"),
         "accounting_incomplete": bool(tank_state.get("accounting_incomplete")),
         **setup_guidance(estimate.get("state_reason")),

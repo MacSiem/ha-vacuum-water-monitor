@@ -48,15 +48,22 @@ def _refill_unconfirmed_only(tank_state: dict[str, Any]) -> bool:
     unconfirmed = (tank_state.get("refill_full_unconfirmed") is True
         or (tank_state.get("last_reset_source") in {"lid", "dock_cleared", "tank_reinserted"}
             and tank_state.get("cycle_full_confirmed") is not True))
-    return (unconfirmed and not tank_state.get("water_empty_active")
+    return (unconfirmed and not is_assumed_full_after_empty(tank_state)
+            and not tank_state.get("water_empty_active")
             and not tank_state.get("accounting_incomplete") and not _active_interruption(tank_state))
 
 
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
 try:
+    from .estimation import is_assumed_full_after_empty
     from .refill import anchor_scope_matches
 except ImportError:  # direct-file loading in the pure tests
+    _est_spec = importlib.util.spec_from_file_location("vwm_standalone_estimation", Path(__file__).with_name("estimation.py"))
+    assert _est_spec and _est_spec.loader
+    _est_module = importlib.util.module_from_spec(_est_spec)
+    _est_spec.loader.exec_module(_est_module)
+    is_assumed_full_after_empty = _est_module.is_assumed_full_after_empty
     _refill_spec = importlib.util.spec_from_file_location("vwm_standalone_refill", Path(__file__).with_name("refill.py"))
     assert _refill_spec and _refill_spec.loader
     _refill_module = importlib.util.module_from_spec(_refill_spec)
@@ -197,7 +204,10 @@ def robot_health(
         pass
     elif tracked:
         if estimate.get("total_ml") is None and estimate.get("source") != "physical_event_stream" and not plumbed_supply:
-            add("unknown_capacity", "error", FIX_SET_CAPACITY)
+            if estimate.get("remaining_percent") is not None:
+                add("unknown_capacity_relative", "info", FIX_SET_CAPACITY)
+            else:
+                add("unknown_capacity", "error", FIX_SET_CAPACITY)
         if reason == "mop_signal_unbound":
             add("mop_signal_unbound", "warning", FIX_MAP_SIGNAL)
         if not estimate.get("initialized") and estimate.get("source") == "uninitialized":
@@ -267,6 +277,7 @@ def robot_health(
         "auto_refill_supported": not plumbed_supply and supports_auto_refill(effective),
         "auto_refill": method == "dock_auto",
         "initialized": bool(estimate.get("initialized")),
+        "refill_assumed_full": bool(estimate.get("refill_assumed_full")),
         "tank_empty": bool(tank_state.get("water_empty_active")) and not plumbed_supply,
         "clean_tank_advisory": tank_state.get("clean_tank_advisory"),
         "remaining_percent": estimate.get("remaining_percent"),

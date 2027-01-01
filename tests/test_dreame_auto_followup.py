@@ -65,11 +65,11 @@ def test_unknown_and_vacuum_only_do_not_assert_mopping():
 def test_report_runtime_charges_only_mopping_and_never_refills_from_tank_status():
     device = effective({}, descriptor())
     state = {'used_ml': 0, 'initialized': True, 'last_reset_ts': 0}
-    # Only the mopping interval is charged (5 m² x 7 ml/m² labelled prior);
-    # unknown and sweeping intervals add nothing, and the tank status never refills.
+    # Unknown mode at a setting boundary is bounded by the previous wet rate;
+    # explicit sweeping adds nothing and tank status never triggers a refill.
     for index, (area, mode, tank, used) in enumerate([(0, 'mopping', 'installed', 0),
-            (5, 'mopping', 'low_water', 35), (10, 'unknown', 'not_installed', 35),
-            (15, 'sweeping', 'installed', 35)]):
+            (5, 'mopping', 'low_water', 35), (10, 'unknown', 'not_installed', 70),
+            (15, 'sweeping', 'installed', 70)]):
         hass = _Hass({'vacuum.saubi': _S('cleaning'),
             'sensor.saubi_state': _S('cleaning'),
             'sensor.saubi_cleaned_area': _S(str(area), {'unit_of_measurement':'m²'}),
@@ -81,7 +81,9 @@ def test_report_runtime_charges_only_mopping_and_never_refills_from_tank_status(
         state, _ = tick.tick_device(hass, device, state, now_ts=10000000 + index * 60000)
         assert state['used_ml'] == used
         assert not state.get('last_refill_ts')
-    assert state.get('accounting_incomplete')
+    assert state['cycle_crossing_spread_ml'] == 35
+    assert not state['session_accounting_valid']
+    assert not state.get('accounting_incomplete', False)
 
 def test_live_advisory_transitions_and_legacy_binding_are_non_quantitative():
     desc = descriptor()

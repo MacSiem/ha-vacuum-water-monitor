@@ -54,6 +54,7 @@ def _load_storage():
     const = types.ModuleType("vwmpkg.const")
     const.DEFAULT_CRITICAL_THRESHOLD = 10
     const.DEFAULT_WARNING_THRESHOLD = 25
+    const.DOMAIN = "ha_vacuum_water_monitor"
     const.STORAGE_KEY = "ha_vacuum_water_monitor"
     const.STORAGE_VERSION = 1
     sys.modules["vwmpkg.const"] = const

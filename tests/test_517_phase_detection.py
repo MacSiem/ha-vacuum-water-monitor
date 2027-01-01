@@ -216,7 +216,7 @@ class TickScenarioTests(unittest.TestCase):
 
 class BandTests(unittest.TestCase):
     def test_band_rules_by_number_of_refills(self):
-        self.assertEqual(estimation.residual_band_percent([], 50), 40)
+        self.assertEqual(estimation.residual_band_percent([], 50), 50)
         self.assertEqual(estimation.residual_band_percent([], 20), 20)
         self.assertEqual(estimation.residual_band_percent([3.0], 50), estimation.ONE_TANK_MIN_BAND_PERCENT)
         self.assertEqual(estimation.residual_band_percent([30.0], 50), estimation.MAX_BAND_PERCENT)
@@ -233,7 +233,7 @@ class BandTests(unittest.TestCase):
         band = estimation.estimate_band(state, "class_prior")
         self.assertEqual((band["source"], band["n"], band["mode"], band["last_ts"]), ("refills", 3, "simultaneous", 123))
         cold = estimation.estimate_band({"used_ml": 0}, "class_prior")
-        self.assertEqual((cold["source"], cold["n"], cold["percent"]), ("prior", 0, 40))
+        self.assertEqual((cold["source"], cold["n"], cold["percent"]), ("prior", 0, 50))
 
 
 class MigrationTests(unittest.TestCase):

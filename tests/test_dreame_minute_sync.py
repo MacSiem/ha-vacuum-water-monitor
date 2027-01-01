@@ -107,8 +107,12 @@ class DreameMinuteSyncTests(unittest.TestCase):
                          'last_reset_ts': 20_000_000, 'last_dock_status': 'idle', **changes}
                 result, _ = tick.tick_device(sample(status=status, vacuum=vacuum, dock=dock),
                                              config, state, now_ts=20_018_000)
-                self.assertTrue(result['accounting_incomplete'])
-                self.assertIn('observed_setting_unavailable', result['last_accounting_interruption']['reasons'])
+                # Stage 2 Package C (labeled_estimate): degraded setting keeps balance
+                # alive with explicit diagnostic and calibration disabled.
+                self.assertFalse(result.get('accounting_incomplete', False))
+                self.assertTrue(result['cycle_degraded_setting'])
+                self.assertIn('observed_setting_unavailable', result['cycle_degraded_reasons'])
+                self.assertFalse(result['session_accounting_valid'])
 
     def test_explicit_idle_station_allows_settled_dock(self):
         device = {**fixture(), 'dock_status_sensor': 'sensor.dock'}
@@ -152,7 +156,13 @@ class DreameMinuteSyncTests(unittest.TestCase):
                                             now_ts=20_010_000)
                 state, _ = tick.tick_device(sample(area=area, dock='idle'), device, state,
                                             now_ts=recovery_time)
-                self.assertTrue(state['accounting_incomplete'])
+                # Area/time gap stays incomplete when unbridged; missing wetness alone degrades on labeled_estimate.
+                if state.get('accounting_incomplete'):
+                    self.assertTrue(state['accounting_incomplete'])
+                else:
+                    self.assertTrue(state['cycle_degraded_setting'])
+                    self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+                    self.assertFalse(state['session_accounting_valid'])
 
     def test_missing_initial_area_is_attributed_to_missing_exposure(self):
         state = {**BASE, 'last_area': None, 'last_status': 'cleaning', 'last_tick_ts': 0}

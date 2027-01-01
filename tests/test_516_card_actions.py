@@ -276,5 +276,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
         # The catalog stays out of the card (5.16.0: 954 KB -> 518 KB); 5.17.0 adds
         # the band-source line and its Diagnostics row, and the scenario-matrix fixes
         # (robust card, offline robot) another 2 KB. 5.18.0 adds the Italian
-        # texts (about 100 KB) and the dirty-water tank.
-        self.assertLess(CARD.stat().st_size, 680_000)
+        # texts (about 100 KB) and the dirty-water tank; 5.19.0 adds Package G
+        # assumed-full, repeatability, and relative-% texts (~5 KB); 5.20.0 adds
+        # the opt-in community sharing consent UI in EN/PL/IT (~12 KB).
+        self.assertLess(CARD.stat().st_size, 715_000)

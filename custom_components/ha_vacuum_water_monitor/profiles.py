@@ -113,6 +113,7 @@ def load_catalog(path: Path | str = _CATALOG_PATH) -> dict[str, dict[str, Any]]:
 
     validated: dict[str, dict[str, Any]] = {}
     aliases: set[str] = set()
+    seen_model_ids: dict[str, str] = {}
     for key, record in profiles.items():
         if normalize_identifier(key) != key:
             raise CatalogValidationError(f"Profile key must be normalized: {key!r}")
@@ -128,6 +129,17 @@ def load_catalog(path: Path | str = _CATALOG_PATH) -> dict[str, dict[str, Any]]:
         if aliases.intersection(all_identifiers):
             raise CatalogValidationError(f"Profile {key!r} reuses a catalog identifier")
         aliases.update(all_identifiers)
+        model_ids = record.get("model_ids") or []
+        if not isinstance(model_ids, list):
+            raise CatalogValidationError(f"Profile {key!r} has invalid model_ids")
+        for mid in model_ids:
+            norm_mid = normalize_identifier(mid)
+            if not norm_mid:
+                raise CatalogValidationError(f"Profile {key!r} has invalid model_id {mid!r}")
+            owner = seen_model_ids.get(norm_mid)
+            if owner is not None and owner != key:
+                raise CatalogValidationError(f"Profile {key!r} reuses model_id {mid!r} from {owner!r}")
+            seen_model_ids[norm_mid] = key
 
         reservoirs = record.get("reservoirs_ml")
         if not isinstance(reservoirs, dict) or set(reservoirs) != _RESERVOIRS:
@@ -282,7 +294,217 @@ def canonical_manufacturer(value: Any) -> str:
     return _canonical_manufacturer(normalize_identifier(value), known)
 
 
-def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+# Profiles and identifiers added after v5.18.0. Robots that matched no catalog
+# entry in v5.18.0 learned their calibration_factor on generic_prior (7.0 ml/m2,
+# wash 120 ml, uncertainty 65%). Tagging such matches lets
+# estimation.apply_learned_base_rate_guard freeze the exact v5.18.0 base rates
+# on upgrade instead of shifting ml/uncertainty onto the newly matched profile.
+_POST_518_NEW_PROFILE_KEYS: frozenset[str] = frozenset({
+    "dreame_l40_ultra_ae",
+    "ecovacs_deebot_t30_pro_plus",
+    "ecovacs_deebot_t30s_pro_omni",
+    "ecovacs_deebot_t80s_omni",
+    "ecovacs_deebot_x9_pro_omni",
+    "narwal_flow",
+    "narwal_flow_2",
+    "narwal_freo_20",
+    "narwal_freo_20_edge",
+    "narwal_freo_x10_pro",
+    "narwal_freo_z10_pro",
+    "narwal_freo_z10_ultra",
+    "narwal_freo_z_ultra",
+    "roborock_q8_max",
+})
+_POST_518_ADDED_IDENTIFIERS: dict[str, frozenset[str]] = {
+    "ecovacs_deebot_x2_omni": frozenset({"p7l7iu"}),
+    "ecovacs_deebot_x8_pro_omni": frozenset({"n0vyif"}),
+    "mova_v50_ultra_complete": frozenset({
+        "mova_vacuum_r2582a", "mova_vacuum_r2582c", "mova_vacuum_r2582h", "mova_vacuum_r2582k",
+    }),
+    "roborock_q_revo": frozenset({"a75", "roborock_vacuum_a75"}),
+    "roborock_qrevo_curv": frozenset({"a135", "roborock_vacuum_a135"}),
+    "roborock_qrevo_edge": frozenset({"a197", "roborock_vacuum_a197"}),
+    "roborock_qrevo_master": frozenset({"a117", "roborock_vacuum_a117"}),
+    "roborock_qrevo_pro": frozenset({"a101", "roborock_vacuum_a101"}),
+    "roborock_qrevo_s": frozenset({"a104", "roborock_vacuum_a104"}),
+    "roborock_s8_pro_ultra": frozenset({"a70", "roborock_vacuum_a70"}),
+    "roborock_saros_10": frozenset({"a147", "roborock_vacuum_a147"}),
+    "roborock_saros_z70": frozenset({"a179", "roborock_vacuum_a179"}),
+}
+
+
+_POST_518_ADDED_CAPACITY_KEYS: frozenset[str] = frozenset({
+    "eufy_omni_s2",
+})
+
+
+def _tag_post_518_match(resolved: dict[str, Any], device: dict[str, Any], indexes: dict[str, str]) -> dict[str, Any]:
+    key = resolved.get("profile_key")
+    if not key:
+        return resolved
+    if key in _POST_518_ADDED_CAPACITY_KEYS:
+        resolved["catalog_capacity_added_post_518"] = True
+    if key in _POST_518_NEW_PROFILE_KEYS:
+        resolved["matched_via_post_518_catalog"] = True
+        return resolved
+    added = _POST_518_ADDED_IDENTIFIERS.get(key)
+    if not added:
+        return resolved
+    lookup_values = (
+        device.get("model_id"),
+        device.get("model"),
+        *_identifier_values(device),
+        device.get("entity_id"),
+        device.get("vacuum_entity"),
+    )
+    matched_old = False
+    for raw in lookup_values:
+        norm = normalize_identifier(raw)
+        if not norm:
+            continue
+        if norm.startswith("vacuum_") and norm[7:] in indexes:
+            norm = norm[7:]
+        if indexes.get(norm) == key and norm not in added:
+            matched_old = True
+            break
+    if not matched_old:
+        resolved["matched_via_post_518_catalog"] = True
+    return resolved
+
+
+def _apply_community_approved_rate(
+    device: dict[str, Any],
+    resolved: dict[str, Any],
+    community_rates: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply bundled approved community aggregate rate behind explicit/owner/learned rates (J4)."""
+    table = COMMUNITY_APPROVED_RATES if community_rates is None else community_rates
+    if not isinstance(table, dict) or not table.get("approved"):
+        return resolved
+    if resolved.get("accounting_evidence") != estimation.LABELED_ESTIMATE:
+        return resolved
+    if resolved.get("estimate_basis") not in {"class_prior", "generic_prior"}:
+        return resolved
+    if device.get("water_volume_sensor") or device.get("consumption_calibration"):
+        return resolved
+    try:
+        from . import community_sharing as _cs
+    except ImportError:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("vwm_standalone_cs", Path(__file__).with_name("community_sharing.py"))
+        if not (_spec and _spec.loader):
+            return resolved
+        _cs = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_cs)
+    model_id = resolved.get("profile_key") or device.get("model_id") or "unknown"
+    dock_variant = _cs.resolve_dock_variant(device, resolved)
+    mop_system = resolved.get("mop_system") or "unknown"
+    match = _cs.resolve_hierarchical_rate(
+        table,
+        model_id=str(model_id),
+        dock_variant=str(dock_variant),
+        mop_system=str(mop_system),
+        settings=device.get("settings") if isinstance(device.get("settings"), dict) else None,
+    )
+    if not match:
+        return resolved
+    rate = float(match["usage_ml_per_m2"])
+    out = dict(resolved)
+    orig_map = dict(resolved.get("usage_ml_per_m2") or {})
+    int_map = dict(resolved.get("intensity_factor") or estimation._INTENSITY_FACTOR)
+    rate_signal = str(resolved.get("rate_signal") or "mop_mode")
+    out["pre_community_base_rates"] = {
+        "usage_ml_per_m2": dict(orig_map),
+        "usage_ml_per_active_minute": dict(resolved.get("usage_ml_per_active_minute") or {}),
+        "wash_volume_ml": resolved.get("wash_volume_ml"),
+        "intensity_factor": dict(int_map),
+        "rate_signal": rate_signal,
+        "estimate_basis": resolved.get("estimate_basis"),
+        "uncertainty_percent": resolved.get("uncertainty_percent"),
+        "mop_system": resolved.get("mop_system"),
+        "profile_key": resolved.get("profile_key"),
+    }
+    base_std = float(orig_map.get("standard") or orig_map.get("default") or 0.0)
+    normalized_rate = rate
+    if match.get("level") == "robot_dock_settings" and isinstance(match.get("settings"), dict):
+        s_meta = match["settings"]
+        wl_alias = {"mild": "low", "light": "low", "moderate": "medium", "standard": "medium", "normal": "medium", "intense": "high", "strong": "high", "max": "extreme", "maximum": "extreme"}
+        wl = wl_alias.get(str(s_meta.get("water_level") or ""), str(s_meta.get("water_level") or ""))
+        if rate_signal != "mop_intensity" and wl in int_map:
+            wl_mult = float(int_map[wl])
+            if wl_mult > 0:
+                normalized_rate /= wl_mult
+        rt = str(s_meta.get("route") or "")
+        if base_std > 0 and rt in orig_map and float(orig_map[rt]) > 0:
+            normalized_rate /= float(orig_map[rt]) / base_std
+    elif match.get("level") == "robot_dock_mixed":
+        # The regression intercept is for base_route, not necessarily standard.
+        rt = str(match.get("base_route") or "")
+        if base_std > 0 and rt in orig_map and float(orig_map[rt]) > 0:
+            normalized_rate /= float(orig_map[rt]) / base_std
+    scale = 1.0
+    if base_std > 0 and orig_map:
+        scale = normalized_rate / base_std
+        out["usage_ml_per_m2"] = {
+            k: round(float(v) * scale, 3)
+            for k, v in orig_map.items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        }
+        if "default" not in out["usage_ml_per_m2"]:
+            out["usage_ml_per_m2"]["default"] = round(normalized_rate, 3)
+    else:
+        out["usage_ml_per_m2"] = {"default": round(normalized_rate, 3), "standard": round(normalized_rate, 3)}
+    # M8: apply regression wash_volume_ml directly when approved, else scale prior wash dose.
+    if isinstance(match.get("wash_volume_ml"), (int, float)) and match["wash_volume_ml"] > 0:
+        out["wash_volume_ml"] = round(max(30.0, min(600.0, float(match["wash_volume_ml"]))), 1)
+    elif isinstance(out.get("wash_volume_ml"), (int, float)) and out["wash_volume_ml"] > 0 and scale > 0:
+        out["wash_volume_ml"] = round(max(30.0, min(600.0, float(out["wash_volume_ml"]) * scale)), 1)
+    # M8: apply approved per-setting rates from mixed-tank regression when available (any route prefix + aliases).
+    if isinstance(match.get("setting_rates"), dict) and normalized_rate > 0:
+        wl_alias_m8 = {"mild": "low", "light": "low", "moderate": "medium", "standard": "medium", "normal": "medium", "intense": "high", "strong": "high", "max": "extreme", "maximum": "extreme"}
+        by_route: dict[str, dict[str, float]] = {}
+        for k, v in match["setting_rates"].items():
+            if not isinstance(k, str) or ":" not in k or not isinstance(v, (int, float)) or v <= 0:
+                continue
+            rt_k, wl_raw = k.split(":", 1)
+            wl_k = wl_alias_m8.get(wl_raw, wl_raw)
+            by_route.setdefault(rt_k, {})[wl_k] = float(v)
+        out["community_setting_rates"] = {
+            f"{route}:{level}": value
+            for route, rates in by_route.items() for level, value in rates.items()
+        }
+        pref_route = str(match.get("base_route") or "")
+        chosen_route = None
+        for cand_rt in (pref_route, "standard", "normal"):
+            if cand_rt and cand_rt in by_route:
+                chosen_route = cand_rt
+                break
+        if chosen_route is None and by_route:
+            chosen_route = sorted(by_route)[0]
+        if chosen_route is not None:
+            rt_rates = by_route[chosen_route]
+            base_sr = rt_rates.get("medium") or normalized_rate
+            if base_sr > 0:
+                new_int = dict(int_map)
+                for wl_k, sr_v in rt_rates.items():
+                    new_int[wl_k] = round(max(0.2, min(3.0, float(sr_v) / float(base_sr))), 3)
+                out["intensity_factor"] = new_int
+    out["estimate_basis"] = "community_aggregate"
+    out["uncertainty_percent"] = int(match["uncertainty_percent"])
+    out["community_rate_level"] = match["level"]
+    out["community_robot_count"] = match["robot_count"]
+    out["community_capacity_basis"] = match["capacity_basis"]
+    sources = list(out.get("estimate_sources") or [])
+    sources.append(
+        f"Approved community aggregate ({match['level']}, {match['robot_count']} robots, "
+        f"basis={match['capacity_basis']}, CC BY 4.0)."
+    )
+    out["estimate_sources"] = sources
+    return out
+
+
+def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, Any]] | None = None,
+                    community_rates: dict[str, Any] | None = None) -> dict[str, Any]:
     """Resolve one profile using explicit configuration before registry metadata."""
     device = device if isinstance(device, dict) else {}
     catalog = CATALOG if catalog is None else catalog
@@ -295,7 +517,12 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
         device.get("brand_profile") if device.get("profile_locked") else None,
     ) if device.get("profile_locked") else None
     if locked:
-        return _adapter_estimate_policy(device, _resolved(catalog[locked], locked, "locked_override", "high"))
+        return _adapter_estimate_policy(
+            device,
+            _apply_inferred_dock_signal_reservoir(
+                device, _resolved(catalog[locked], locked, "locked_override", "high"), catalog[locked]
+            ),
+        )
 
     stated = normalize_identifier(device.get("manufacturer"))
     if stated:
@@ -309,6 +536,13 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
         known = {normalize_identifier(record.get("manufacturer")) for record in catalog.values()}
         known.discard("")
         manufacturer = _canonical_manufacturer(stated, known)
+        # dreame_vacuum states "Dreametech" for its sister brands too; the
+        # registry model names the brand ("mova.vacuum.r2582h").
+        brand = re.fullmatch(r"([a-z]+)\.vacuum\.[a-z0-9]+", str(device.get("model") or "").strip().lower())
+        if (brand and manufacturer == "dreame"
+                and device.get("integration_adapter") == "dreame_vacuum" and brand.group(1) == "mova"
+                and "mova" in known):
+            manufacturer = brand.group(1)
         catalog = {k: r for k, r in catalog.items()
                    if manufacturer and normalize_identifier(r.get("manufacturer")) == manufacturer}
     indexes = _catalog_indexes(catalog)
@@ -317,7 +551,19 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
     # Check ordinary model IDs first to retain their established precedence.
     profile_key = _first_profile(indexes, device.get("model_id"))
     if profile_key:
-        return _adapter_estimate_policy(device, _resolved(catalog[profile_key], profile_key, "model_id", "high"))
+        return _apply_community_approved_rate(
+            device,
+            _tag_post_518_match(
+                _adapter_estimate_policy(
+                    device,
+                    _apply_inferred_dock_signal_reservoir(
+                        device, _resolved(catalog[profile_key], profile_key, "model_id", "high"), catalog[profile_key]
+                    ),
+                ),
+                device, indexes,
+            ),
+            community_rates,
+        )
     matches = [key for key, record in catalog.items()
                for observed in record.get("observed_ha_identifiers", [])
                if observed.get("kind") == "registry_composite"
@@ -326,7 +572,19 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
                        for field in ("manufacturer", "integration_adapter", "model", "model_id"))]
     if len(set(matches)) == 1:
         key = matches[0]
-        return _adapter_estimate_policy(device, _resolved(catalog[key], key, "registry_composite", "high"))
+        return _apply_community_approved_rate(
+            device,
+            _tag_post_518_match(
+                _adapter_estimate_policy(
+                    device,
+                    _apply_inferred_dock_signal_reservoir(
+                        device, _resolved(catalog[key], key, "registry_composite", "high"), catalog[key]
+                    ),
+                ),
+                device, indexes,
+            ),
+            community_rates,
+        )
 
     for source, confidence, values in (
         ("model", "high", (device.get("model"),)),
@@ -337,10 +595,22 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
     ):
         profile_key = _first_profile(indexes, *values)
         if profile_key:
-            return _adapter_estimate_policy(device, _resolved(catalog[profile_key], profile_key, source, confidence))
+            return _apply_community_approved_rate(
+                device,
+                _tag_post_518_match(
+                    _adapter_estimate_policy(
+                        device,
+                        _apply_inferred_dock_signal_reservoir(
+                            device, _resolved(catalog[profile_key], profile_key, source, confidence), catalog[profile_key]
+                        ),
+                    ),
+                    device, indexes,
+                ),
+                community_rates,
+            )
     generic = _generic_unknown_model(device)
     if generic is not None:
-        return generic
+        return _apply_community_approved_rate(device, generic, community_rates)
     return {
         "profile_key": None,
         "profile_source": "unknown",
@@ -363,7 +633,7 @@ def resolve_profile(device: dict[str, Any] | None, catalog: dict[str, dict[str, 
 # Signals that show the robot mops (audit J2 R3): only then may an unknown model
 # be charged at the generic prior.
 _MOP_EVIDENCE_ROLES = ("mop_mode_entity", "mop_intensity_entity", "mop_attached_sensor",
-                       "water_box_attached_sensor", "cleaning_mode_entity")
+                       "water_box_attached_sensor", "water_box_detached_sensor", "cleaning_mode_entity")
 _EXPOSURE_ROLES = ("area_sensor", "area_attribute", "duration_sensor", "duration_attribute")
 
 
@@ -429,6 +699,42 @@ def family_mop_system(device: dict[str, Any], catalog: dict[str, dict[str, Any]]
             "profiles": sorted(key for key, _ in best)[:6]}
 
 
+_DOCK_TANK_SIGNALS = (
+    "dock_clean_water_sensor",
+    "clean_water_tank_status_sensor",
+    "dock_dirty_water_sensor",
+    "dirty_water_tank_status_sensor",
+)
+
+
+def _apply_inferred_dock_signal_reservoir(
+    device: dict[str, Any],
+    resolved: dict[str, Any],
+    record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Infer dock_clean tracking from dock signals when a profile declares no reservoir (K1b/M12)."""
+    if resolved.get("tracked_reservoir") is not None:
+        return resolved
+    has_dock_tank_signal = any(_signal(device, role) for role in _DOCK_TANK_SIGNALS)
+    if record is not None and not record.get("allow_inferred_dock_anchor", True):
+        # M12: stations without guaranteed clean-water wash dock never infer dock_clean from bare dock_error.
+        if not has_dock_tank_signal:
+            return resolved
+    elif not (_signal(device, "dock_error_sensor") or has_dock_tank_signal):
+        return resolved
+    resolved.update(
+        tracked_reservoir="dock_clean",
+        tracked_reservoir_inferred=True,
+        water_anchor_reservoir="dock_clean",
+        water_anchor_reservoir_inferred=True,
+        refill_on_clear=True,
+        refill_on_clear_inferred=True,
+    )
+    if record is not None:
+        resolved["inferred_dock_reservoir_post_518"] = True
+    return resolved
+
+
 def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
     """An unknown model in a known integration that mops: the labelled generic prior.
 
@@ -437,10 +743,6 @@ def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
     own rate take precedence; the tank size still has to come from the user.
     """
     if not any(_signal(device, role) for role in _MOP_EVIDENCE_ROLES):
-        return None
-    if device.get("integration_adapter") == "dreame_vacuum":
-        # An unknown Dreame model learns its own rate from the nominal
-        # full-to-empty time of its observed settings; a prior would block it.
         return None
     if not any(_signal(device, role) for role in _EXPOSURE_ROLES) and not _signal(device, "status_sensor") \
             and not device.get("integration_adapter"):
@@ -477,12 +779,9 @@ def _generic_unknown_model(device: dict[str, Any]) -> dict[str, Any] | None:
     }
     if family:
         resolved["estimate_family"] = family
-    if _signal(device, "dock_error_sensor") or _signal(device, "dock_clean_water_sensor"):
-        # A dock that reports its clean-water state: the dock clean tank is tracked,
-        # its empty alarm calibrates and its clearing is a (to-be-confirmed) refill.
-        resolved.update(tracked_reservoir="dock_clean", water_anchor_reservoir="dock_clean",
-                        water_anchor_reservoir_inferred=True, refill_on_clear=True,
-                        refill_on_clear_inferred=True)
+        if family.get("profiles") and all(p in _POST_518_NEW_PROFILE_KEYS for p in family["profiles"]):
+            resolved["matched_via_post_518_catalog"] = True
+    _apply_inferred_dock_signal_reservoir(device, resolved)
     return _adapter_estimate_policy(device, resolved)
 
 
@@ -631,6 +930,31 @@ def legacy_profile_defaults(profile_key: Any) -> dict[str, Any]:
 
 
 CATALOG = load_catalog()
+
+
+def load_community_approved_rates(path: Path | str | None = None) -> dict[str, Any]:
+    """Load bundled approved community rates strictly from local file (fails closed).
+
+    Accepts either ``{"schema_version": 1, "approved": [...]}`` or an aggregator
+    document ``{"schema_version": 1, "aggregates": [...]}``, keeping ONLY entries
+    explicitly marked ``status == "approved"``.
+    """
+    target = Path(path) if path is not None else Path(__file__).with_name("community_approved_rates.json")
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema_version") == 1:
+            if isinstance(data.get("approved"), list):
+                approved = [e for e in data["approved"] if isinstance(e, dict) and e.get("status") == "approved"]
+                return {"schema_version": 1, "licence": data.get("licence") or "CC-BY-4.0", "approved": approved}
+            if isinstance(data.get("aggregates"), list):
+                approved = [e for e in data["aggregates"] if isinstance(e, dict) and e.get("status") == "approved"]
+                return {"schema_version": 1, "licence": data.get("licence") or "CC-BY-4.0", "approved": approved}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"schema_version": 1, "licence": "CC-BY-4.0", "approved": []}
+
+
+COMMUNITY_APPROVED_RATES = load_community_approved_rates()
 
 # Consumption applicability is intentionally separate from capacity/model lookup.
 # These axes are the v1 dataset contract; absent values never mean 'any'.

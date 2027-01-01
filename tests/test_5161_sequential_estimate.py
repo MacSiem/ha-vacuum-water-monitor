@@ -156,7 +156,7 @@ class T90ReportedRunTests(unittest.TestCase):
         self.assertEqual(state["sequential_undetected_runs"], 0)
         estimate = robot.estimate()
         self.assertEqual(estimate["estimate_method"], "sequential_phase_detected")
-        self.assertEqual(estimate["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(estimate["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
         self.assertEqual(estimate["uncertainty_source"], "prior")
         self.assertEqual(estimate["uncertainty_mode"], "sequential")
 
@@ -272,7 +272,7 @@ class SequentialScenarioTests(unittest.TestCase):
                 self.assertEqual(robot.state["used_ml"], 100)
                 self.assertFalse(robot.state.get("cycle_sequential_estimate"))
                 estimate = robot.estimate()
-                self.assertEqual(estimate["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+                self.assertEqual(estimate["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
                 self.assertEqual(estimate["uncertainty_mode"], "simultaneous")
                 self.assertIsNone(estimate["estimate_method"])
 
@@ -356,7 +356,7 @@ class SequentialScenarioTests(unittest.TestCase):
         self.assertTrue(first.state["cycle_sequential_estimate"])
         self.assertFalse(second.state.get("cycle_sequential_estimate"))
         self.assertEqual(first.estimate()["uncertainty_percent"], estimation.MAX_TOTAL_BAND_PERCENT)
-        self.assertEqual(second.estimate()["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(second.estimate()["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
 
     def test_mode_between_runs_and_refill_resets_band(self):
         # A14 / B1: the band stays wide until the next full refill.
@@ -373,7 +373,7 @@ class SequentialScenarioTests(unittest.TestCase):
         refill.apply_refill(robot.state, robot.ts + 1000, "card", rebaseline=False)
         self.assertFalse(robot.state["cycle_sequential_estimate"])
         robot.run([5], start=0)
-        self.assertEqual(robot.estimate()["uncertainty_percent"], estimation.COLD_BAND_PERCENT)
+        self.assertEqual(robot.estimate()["uncertainty_percent"], estimation.BASIS_UNCERTAINTY_PERCENT["class_prior"])
         self.assertIsNone(robot.estimate()["estimate_method"])
 
     def test_refill_during_a_run(self):
@@ -503,12 +503,12 @@ class BalanceInteractionTests(unittest.TestCase):
         self.assertEqual(robot.state["used_ml"], 1600)
         estimate = robot.estimate()
         self.assertEqual(estimate["remaining_percent"], 60)
-        # 40 % + ceil(110 / 1600 x 100 %) = 47 %: 4000 - 1600 x 1.47 = 1648 ml left.
-        self.assertEqual(estimate["uncertainty_percent"], 47)
-        self.assertEqual(estimate["remaining_percent_low"], 41.2)
+        # 50 % + ceil(110 / 1600 x 100 %) = 57 %: 4000 - 1600 x 1.57 = 1488 ml left.
+        self.assertEqual(estimate["uncertainty_percent"], 57)
+        self.assertEqual(estimate["remaining_percent_low"], 37.2)
         simultaneous = sc.estimate_water_state(robot.device, {**robot.state, "cycle_sequential_estimate": False,
                                                               "cycle_phase_undetected_ml": 0}, {})
-        self.assertEqual(simultaneous["uncertainty_percent"], 40)
+        self.assertEqual(simultaneous["uncertainty_percent"], 50)
         self.assertLess(estimate["remaining_percent_low"], simultaneous["remaining_percent_low"])
 
     def test_volume_sensor_wins(self):

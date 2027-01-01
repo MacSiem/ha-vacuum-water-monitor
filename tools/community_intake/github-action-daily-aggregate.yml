@@ -1,0 +1,198 @@
+# Template GitHub Action for vacuum-consumption-data repository (M5).
+# Runs daily, streams paginated pseudonymous records strictly in memory (zero raw
+# files in repo, artifacts, or logs) with a server-generated per-export nonce, aggregates via
+# aggregator.py, and opens a PR with aggregates ONLY. Nothing auto-approves rates.
+name: Daily community aggregate PR
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      review_digest:
+        description: Digest shown by the held export
+        required: false
+        type: string
+      reviewed_groups:
+        description: Comma-separated group IDs reviewed privately
+        required: false
+        type: string
+      recovery_branch:
+        description: Existing immutable bot branch whose PR creation failed
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  aggregate:
+    if: github.event_name != 'workflow_dispatch' || inputs.recovery_branch == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Stream exported pages in memory and compute aggregates (no raw records persisted)
+        id: export
+        env:
+          EXPORT_URL: ${{ secrets.VWM_AGGREGATE_EXPORT_URL }}
+          EXPORT_TOKEN: ${{ secrets.VWM_AGGREGATE_EXPORT_TOKEN }}
+          REVIEW_DIGEST: ${{ inputs.review_digest }}
+          REVIEWED_GROUPS: ${{ inputs.reviewed_groups }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPORT_URL" && test -n "$EXPORT_TOKEN"
+          python3 - "$EXPORT_URL" <<'PY'
+          import hmac, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+          sys.path.insert(0, "tools/community_intake/worker")
+          from review_held import evidence, review_digest, no_redirect_opener, validate_export_url
+          base_url = validate_export_url(sys.argv[1])
+          checkpoint_url = base_url[:-len("/page")] + "/checkpoint"
+          opener = no_redirect_opener()
+          token = os.environ["EXPORT_TOKEN"]
+          headers = {"Authorization": f"Bearer {token}", "User-Agent": "Vacuum-Water-Monitor-Aggregator/5.20.0"}
+          cmd = ["python3", "tools/community_intake/aggregator.py", "--pages-stdin", "-", "data/community_aggregates.json"]
+          if os.path.isfile("data/community_approved_rates.json"):
+              cmd += ["--approved", "data/community_approved_rates.json"]
+          elif os.path.isfile("data/community_aggregates.json"):
+              raise RuntimeError("approved rates required after the first publication")
+          agg = None
+          cursor = None
+          seen = set()
+          bounds = None
+          count = 0
+          pages = []
+          review_revision = None
+          try:
+              while True:
+                  url = base_url if cursor is None else f"{base_url}?cursor={cursor}"
+                  req = urllib.request.Request(url, headers=headers)
+                  for attempt in range(5):
+                      try:
+                          with opener.open(req, timeout=20) as resp:
+                              page = json.loads(resp.read().decode("utf-8"))
+                          break
+                      except urllib.error.HTTPError as err:
+                          if err.code == 429 and attempt < 4:
+                              time.sleep(2 ** attempt)
+                              continue
+                          raise
+                  if not isinstance(page, dict) or not isinstance(page.get("rows"), list) or len(page["rows"]) > 20 or type(page.get("done")) is not bool:
+                      raise ValueError("invalid export page")
+                  page_bounds = (page.get("after_week"), page.get("through_week"))
+                  if any(not isinstance(w, str) or not re.fullmatch(r"[0-9]{4}-W[0-9]{2}", w) for w in page_bounds):
+                      raise ValueError("invalid export bounds")
+                  if bounds is None:
+                      bounds = page_bounds
+                      if bounds[0] >= bounds[1]:
+                          sys.exit(0)
+                      agg = subprocess.Popen(cmd + ["--after-week", bounds[0], "--through-week", bounds[1]], stdin=subprocess.PIPE, text=True)
+                  elif bounds != page_bounds:
+                      raise ValueError("changed export bounds")
+                  rev = page.get("review_revision")
+                  if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{64}", rev):
+                      raise ValueError("invalid review revision")
+                  if review_revision is None:
+                      review_revision = rev
+                  elif review_revision != rev:
+                      raise ValueError("changed review revision")
+                  nxt, commit = page.get("next_cursor"), page.get("checkpoint_token")
+                  if page["done"]:
+                      if nxt is not None or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{58,512}", commit):
+                          raise ValueError("invalid final page")
+                  elif commit is not None or not isinstance(nxt, str) or not re.fullmatch(r"[0-9a-f]{58,512}", nxt) or nxt in seen:
+                      raise ValueError("invalid or repeated cursor")
+                  line = json.dumps(page, separators=(",", ":")) + "\n"
+                  pages.append(line)
+                  agg.stdin.write(line)
+                  count += len(page["rows"])
+                  if page["done"]:
+                      agg.stdin.write('{"complete":true}\n')
+                      break
+                  seen.add(nxt)
+                  cursor = nxt
+              agg.stdin.close()
+              if agg.wait() != 0:
+                  raise RuntimeError("aggregator failed")
+          except BaseException:
+              if agg is not None and agg.poll() is None:
+                  agg.kill()
+                  agg.wait()
+              raise
+          changed = bool(subprocess.check_output(["git", "status", "--porcelain", "--", "data/community_aggregates.json"]).strip())
+          with open("data/community_aggregates.json", encoding="utf-8") as source:
+              candidate = json.load(source)
+          held = candidate.get("held_for_review") or []
+          requested = {g.strip() for g in os.environ.get("REVIEWED_GROUPS", "").split(",") if g.strip()}
+          supplied = os.environ.get("REVIEW_DIGEST", "").strip()
+          if held:
+              groups = {item["group"] for item in held}
+              if not supplied and not requested:
+                  print("Private review required; groups=" + json.dumps(sorted(groups)))
+                  sys.exit(0)
+              if requested != groups:
+                  raise ValueError("reviewed groups differ from held export")
+              review_cmd = cmd + ["--after-week", bounds[0], "--through-week", bounds[1]]
+              for group in sorted(requested):
+                  review_cmd += ["--reviewed-group", group]
+              subprocess.run(review_cmd, input="".join(pages) + '{"complete":true}\n', text=True, check=True)
+              with open("data/community_aggregates.json", encoding="utf-8") as source:
+                  candidate = json.load(source)
+              if candidate.get("held_for_review"):
+                  raise ValueError("groups remain held")
+              with open("data/community_approved_rates.json", "rb") as source:
+                  approved_bytes = source.read()
+              details = evidence(candidate, json.loads(approved_bytes), groups)
+              with open("tools/community_intake/aggregator.py", "rb") as source:
+                  code = source.read()
+              digest = review_digest(token, review_revision, code, approved_bytes, details)
+              if not hmac.compare_digest(supplied, digest):
+                  raise ValueError("review does not match the unchanged held export and candidate")
+          elif supplied or requested:
+              raise ValueError("review supplied for an export without holds")
+          publishable = bool(candidate.get("aggregates") or candidate.get("mixed_tank_estimates") or candidate.get("candidate_updates") or candidate.get("candidate_mixed_updates"))
+          if count and changed and publishable:
+              request = urllib.request.Request(checkpoint_url, data=commit.encode("ascii"), headers=headers, method="POST")
+              with opener.open(request, timeout=20) as response:
+                  if json.loads(response.read()).get("status") != "reserved":
+                      raise ValueError("checkpoint not reserved")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("publish=true\n")
+          PY
+      - name: Open PR if aggregates changed or were created
+        if: steps.export.outputs.publish == 'true'
+        run: |
+          if [ -z "$(git status --porcelain -- data/community_aggregates.json)" ]; then exit 0; fi
+          BRANCH="bot/community-aggregates-$(date -u +%Y%m%d)-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add data/community_aggregates.json
+          git commit -m "Update daily community consumption aggregates"
+          git push origin "$BRANCH"
+          gh pr create --title "Daily community consumption aggregates ($(date -u +%Y-%m-%d))" \
+            --body "Automated aggregate-only update (>= 5 robots per group). No raw records included. Requires manual approval before setting status=approved." \
+            --base main --head "$BRANCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  recover-pr:
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_branch != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resume PR for the existing immutable branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.recovery_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^bot/community-aggregates-[0-9]{8}-[0-9]+$ ]]
+          git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null
+          if gh pr view "$BRANCH" --json number >/dev/null 2>&1; then exit 0; fi
+          gh pr create --title "Daily community consumption aggregates (recovery)" \
+            --body "Recovery of the existing aggregate-only branch; manual approval required." \
+            --base main --head "$BRANCH"

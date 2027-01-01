@@ -80,9 +80,14 @@ class WaterLevelTests(unittest.TestCase):
         for level in ("smart_mode", "custom_water_flow", "custom"):
             with self.subTest(level=level):
                 state = self.ml_for(level)
-                self.assertEqual(state["used_ml"], 0)
+                # Package C contract for labeled_estimate: keep counting with 1.0x fallback,
+                # record the unmapped token, widen uncertainty, and block learning.
+                self.assertAlmostEqual(state["used_ml"], 60.0, places=1)
                 self.assertEqual(state["intensity_unmapped"], level)
-                self.assertTrue(state.get("accounting_incomplete"))
+                self.assertFalse(state.get("accounting_incomplete"))
+                self.assertTrue(state.get("cycle_degraded_setting"))
+                self.assertIn("unmapped_intensity", state.get("cycle_degraded_reasons") or [])
+                self.assertFalse(state.get("session_accounting_valid"))
 
     def test_time_fallback_respects_the_same_water_level_factors_as_area(self):
         device = {**S8, "area_sensor": None,

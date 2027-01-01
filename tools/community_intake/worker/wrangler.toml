@@ -1,0 +1,39 @@
+# Cloudflare Worker intake configuration for Vacuum Water Monitor (VWM 5.20.0).
+# LOCAL TEMPLATE ONLY — DO NOT DEPLOY without explicit owner consent.
+name = "vwm-community-intake"
+main = "src/index.js"
+compatibility_date = "2026-12-31"
+
+# Privacy hardening: never log request bodies, headers, or IP addresses.
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+persist = false
+
+[triggers]
+crons = ["0 3 * * *"]
+
+[observability.traces]
+enabled = false
+
+# 52-week retention is enforced via ISO-week expires_at and daily batch cron purge (purgeExpiredBatch).
+[[d1_databases]]
+binding = "VWM_INTAKE_DB"
+database_name = "vwm-community-intake"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Built-in Cloudflare rate limiting (per-isolate / edge, no IP storage; GA [[ratelimits]] syntax).
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[vars]
+# Flip to "true" to broadcast {"status": "stop"} to all clients immediately.
+KILL_SWITCH = "false"
+MAX_PAYLOAD_BYTES = "49152"
+RETENTION_SECONDS = "31536000"
+# Zero GitHub keys or credentials live in this Worker!

@@ -22,6 +22,7 @@ from .refill import (REFILL_SOURCES, USER_REFILL_DEDUPE_SECONDS, apply_refill, c
 from .const import (
     DEFAULT_CRITICAL_THRESHOLD,
     DEFAULT_WARNING_THRESHOLD,
+    DOMAIN,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
@@ -327,6 +328,13 @@ def _move_vacuum_references(data: dict[str, Any], old: str, new: str) -> None:
             aliases[source] = new
     aliases[old] = new
     aliases.pop(new, None)
+    # M11: preserve community robot identity & cumulative ledger across entity rename.
+    internal_cs = data.get("community_sharing_internal")
+    if isinstance(internal_cs, dict):
+        for map_key in ("robots", "last_sent_payloads"):
+            cs_map = internal_cs.get(map_key)
+            if isinstance(cs_map, dict) and old in cs_map and new not in cs_map:
+                cs_map[new] = cs_map.pop(old)
 
 
 def _public_state(data: dict[str, Any]) -> dict[str, Any]:
@@ -335,6 +343,10 @@ def _public_state(data: dict[str, Any]) -> dict[str, Any]:
     data.pop("registry_identities", None)
     data.pop(ACCESS_UNCONFIGURED_KEY, None)
     data.pop(NOTIFICATION_STATE_KEY, None)
+    from .community_sharing import COMMUNITY_INTERNAL_KEY, public_status as community_public_status
+
+    internal_sharing = data.pop(COMMUNITY_INTERNAL_KEY, None)
+    data["community_sharing"] = community_public_status(internal_sharing)
     ambiguous = data.pop("ambiguous_vacuum_identities", {})
     data["ambiguous_vacuum_ids"] = sorted(ambiguous) if isinstance(ambiguous, dict) else []
     orphans = data.pop("identity_orphan_sources", {})
@@ -441,6 +453,8 @@ def _sanitize_tank_state(state: dict[str, Any]) -> int:
                             record[field] = None
                             repaired += 1
         elif key == "calibration_log_factors":
+            if value is None:
+                continue  # Legacy/rollback state: no stored window, seed from scalar.
             if not isinstance(value, list):
                 state[key] = []
                 repaired += 1
@@ -497,6 +511,8 @@ class VacuumWaterStorage:
         self._undo: dict[str, dict[str, Any]] = {}
         self._dirty_undo: dict[str, dict[str, Any]] = {}
         self.undo_issued = 0
+        if isinstance(getattr(hass, "data", None), dict):
+            hass.data.setdefault(DOMAIN, {})["_active_storage"] = self
 
     async def async_rename_vacuum(self, old: str, new: str) -> bool:
         """Apply an authoritative registry rename as a single Store write."""
@@ -680,6 +696,8 @@ class VacuumWaterStorage:
             raise ValueError("settings patch must be an object")
         if "split_measurements" in patch:
             raise ValueError("Split measurements can only be recorded from a completed cycle")
+        if "community_sharing" in patch or "community_sharing_internal" in patch:
+            raise ValueError("Community sharing consent can only be changed via its dedicated endpoint")
 
         async with self._lock:
             data = await self._ensure_loaded_locked()
@@ -1515,3 +1533,115 @@ class VacuumWaterStorage:
                 cls._deep_merge(target[key], value)
             else:
                 target[key] = deepcopy(value)
+
+    async def async_record_full_panel_open(self) -> dict[str, Any]:
+        """Increment full-panel open counter once per entry (never tile/dashboard/refresh)."""
+        from .community_sharing import COMMUNITY_INTERNAL_KEY, default_internal_state, public_status
+
+        async with self._lock:
+            data = await self._ensure_loaded_locked()
+            prev_internal = deepcopy(data.get(COMMUNITY_INTERNAL_KEY))
+            internal = deepcopy(prev_internal) if isinstance(prev_internal, dict) else default_internal_state()
+            internal["full_panel_opens"] = int(internal.get("full_panel_opens") or 0) + 1
+            data[COMMUNITY_INTERNAL_KEY] = internal
+            try:
+                await self._store.async_save(data)
+            except Exception:
+                if prev_internal is None:
+                    data.pop(COMMUNITY_INTERNAL_KEY, None)
+                else:
+                    data[COMMUNITY_INTERNAL_KEY] = prev_internal
+                raise
+            return public_status(internal)
+
+    async def async_set_community_consent(self, decision: str) -> dict[str, Any]:
+        """Persist explicit admin consent decision (granted | declined | skipped_first)."""
+        from datetime import datetime, timezone
+        from .community_sharing import (
+            COMMUNITY_INTERNAL_KEY,
+            CONSENT_VERSION,
+            default_internal_state,
+            public_status,
+            rotate_robot_credentials,
+            has_contribution_evidence,
+        )
+
+        if decision not in {"granted", "declined", "skipped_first"}:
+            raise ValueError("Invalid community consent decision")
+        async with self._lock:
+            data = await self._ensure_loaded_locked()
+            internal = data.get(COMMUNITY_INTERNAL_KEY)
+            if not isinstance(internal, dict):
+                internal = default_internal_state()
+            was_granted = internal.get("consent_granted") is True
+            renewed = was_granted and internal.get("consent_version") != CONSENT_VERSION
+            if decision == "granted" and renewed:
+                # Preserve deletion capability for old contributions, but do not
+                # carry a prior grant's cumulative ledger into the new grant.
+                retired = {str(r["contributor_id"]): r for r in internal.get("retired_credentials") or []
+                           if isinstance(r, dict) and r.get("contributor_id")}
+                for vac, rec in (internal.get("robots") or {}).items():
+                    if isinstance(rec, dict) and has_contribution_evidence(internal, vac, include_blocked=False):
+                        cid = str(rec.get("contributor_id") or "")
+                        if cid:
+                            retired[cid] = {"contributor_id": cid, "delete_secret": rec.get("delete_secret")}
+                internal["retired_credentials"] = list(retired.values())
+                rotate_robot_credentials(internal)
+            internal["consent_decision"] = decision
+            internal["consent_version"] = CONSENT_VERSION
+            internal["consent_date"] = datetime.now(tz=timezone.utc).date().isoformat()
+            internal["state_generation"] = int(internal.get("state_generation") or 0) + 1
+            if decision == "granted":
+                if not was_granted or renewed or not internal.get("consent_granted_ts"):
+                    import time
+                    internal["consent_granted_ts"] = int(time.time() * 1000)
+                internal["consent_granted"] = True
+            else:
+                internal["consent_granted"] = False
+                # M4: stash any previously sent credentials into retired_credentials
+                # so DELETE can still erase old server records, AND always rotate active
+                # robot credentials so a later re-grant uses a brand-new contributor_id.
+                if was_granted or decision == "declined":
+                    retired_by_id: dict[str, dict[str, Any]] = {}
+                    for entry in list(internal.get("retired_credentials") or []):
+                        if isinstance(entry, dict) and entry.get("contributor_id"):
+                            retired_by_id[str(entry["contributor_id"])] = entry
+                    for vac, rec in (internal.get("robots") or {}).items():
+                        if isinstance(rec, dict) and has_contribution_evidence(internal, vac, include_blocked=False):
+                            cid = str(rec.get("contributor_id") or "")
+                            if cid:
+                                retired_by_id[cid] = {
+                                    "contributor_id": cid,
+                                    "delete_secret": rec.get("delete_secret"),
+                                }
+                    internal["retired_credentials"] = list(retired_by_id.values())
+                    rotate_robot_credentials(internal)
+            data[COMMUNITY_INTERNAL_KEY] = internal
+            await self._store.async_save(data)
+            return public_status(internal)
+
+    async def async_get_community_internal(self) -> dict[str, Any]:
+        """Return a deep copy of internal community sharing state (backend-only)."""
+        from .community_sharing import COMMUNITY_INTERNAL_KEY, default_internal_state
+
+        async with self._lock:
+            data = await self._ensure_loaded_locked()
+            internal = data.get(COMMUNITY_INTERNAL_KEY)
+            if not isinstance(internal, dict):
+                internal = default_internal_state()
+                data[COMMUNITY_INTERNAL_KEY] = internal
+            return deepcopy(internal)
+
+    async def async_update_community_internal(self, updater) -> dict[str, Any]:
+        """Atomically mutate internal community sharing state and save."""
+        from .community_sharing import COMMUNITY_INTERNAL_KEY, default_internal_state, public_status
+
+        async with self._lock:
+            data = await self._ensure_loaded_locked()
+            internal = data.get(COMMUNITY_INTERNAL_KEY)
+            if not isinstance(internal, dict):
+                internal = default_internal_state()
+            updater(internal)
+            data[COMMUNITY_INTERNAL_KEY] = internal
+            await self._store.async_save(data)
+            return public_status(internal)

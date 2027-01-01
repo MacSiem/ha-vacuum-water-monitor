@@ -64,6 +64,124 @@ class RestoredModeSessionTests(unittest.TestCase):
                                         ('washing_the_mop','docked',20,'standard','standard','mop')], step_ms=20_000)
         self.assertFalse(state['session_accounting_valid'])
 
+    def test_new_wash_on_setting_change_is_charged_once(self):
+        # Two changes with no floor exposure; the next sample starts a wash.
+        # Repeated wash state must not count twice, and the mixed run cannot teach.
+        prefix=self.RUN[:5]+[('cleaning','cleaning',20,'standard','standard','mop'),
+                              ('cleaning','cleaning',20,'deep','standard','mop')]
+        wash=('washing_the_mop','docked',20,'deep','standard','mop')
+        finish=('charging','docked',20,'deep','standard','mop')
+        for extra in ([wash,finish,finish], [wash,wash,finish,finish]):
+            with self.subTest(wash_samples=len(extra)-2):
+                state=self._run_steps(prefix+extra, step_ms=20_000)
+                session=state['automatic_sessions'][0]
+                self.assertEqual(state['used_ml'],736)
+                self.assertEqual(session['action_totals']['mop_wash'],450)
+                self.assertEqual(session['exposures']['wash_attempt_count'],3)
+                self.assertFalse(session['accounting_valid'])
+
+    def test_completed_wash_counter_after_setting_change_and_restart(self):
+        import json
+        from test_user_device_removal import storage
+        device=effective({},descriptor())
+        device.update(cleaning_mode_entity='select.cleaning_mode', wash_volume_ml=None,
+                      wash_completed_sensor='sensor.completed')
+        original=tick.resolve_consumption_profile
+        def resolve(ctx,*args,**kwargs):
+            if ctx.get('action')=='mop_wash':
+                return {'scope':'wash_only','method':'action','coefficient':30,'source':'verified_model'}
+            return original(ctx,*args,**kwargs)
+        steps=self.RUN[:5]+[('cleaning','cleaning',20,'standard','standard','mop'),
+                           ('washing_the_mop','docked',20,'deep','standard','mop'),
+                           ('charging','docked',20,'deep','standard','mop'),
+                           ('charging','docked',20,'deep','standard','mop')]
+        for restart in (False,True):
+            with self.subTest(restart=restart), patch.object(tick,'resolve_consumption_profile',side_effect=resolve):
+                state={**BASE,'last_area':0,'last_status':'charging'}
+                for i,(status,vac,area,mode,intensity,clean_mode) in enumerate(steps):
+                    if restart and i==7:
+                        state=json.loads(json.dumps(state))
+                        self.assertEqual(storage._sanitize_tank_state(state),0)
+                    h=hass(status=status,vac=vac,area=str(area),intensity=intensity,extra={
+                        'select.robot_mop_mode':_S(mode),'select.cleaning_mode':_S(clean_mode),
+                        'sensor.completed':_S('1' if i>=7 else '0')})
+                    state=tick.tick_device(h,device,state,now_ts=10_060_000+i*20_000)[0]
+                self.assertEqual(state['used_ml'],316)
+                self.assertEqual(state['automatic_sessions'][0]['action_totals']['mop_wash'],30)
+                self.assertFalse(state['automatic_sessions'][0]['accounting_valid'])
+
+    def test_completed_wash_counter_setting_change_during_wash(self):
+        import json
+        from test_user_device_removal import storage
+        device=effective({},descriptor())
+        device.update(cleaning_mode_entity='select.cleaning_mode', wash_volume_ml=None,
+                      wash_completed_sensor='sensor.completed')
+        original=tick.resolve_consumption_profile
+        def resolve(ctx,*args,**kwargs):
+            if ctx.get('action')=='mop_wash':
+                return {'scope':'wash_only','method':'action','coefficient':30,'source':'verified_model'}
+            return original(ctx,*args,**kwargs)
+        for change_at_completion in (False,True):
+            for restart in (False,True):
+                with self.subTest(change_at_completion=change_at_completion,restart=restart), patch.object(tick,'resolve_consumption_profile',side_effect=resolve):
+                    state={**BASE,'last_area':0,'last_status':'charging'}
+                    steps=self.RUN[:5]+[('cleaning','cleaning',20,'standard','standard','mop'),
+                        ('washing_the_mop','docked',20,'standard','standard','mop'),
+                        ('washing_the_mop','docked',20,'standard' if change_at_completion else 'deep','standard','mop'),
+                        ('charging','docked',20,'deep','standard','mop'),
+                        ('charging','docked',20,'deep','standard','mop')]
+                    for i,(status,vac,area,mode,intensity,clean_mode) in enumerate(steps):
+                        if restart and i==8:
+                            state=json.loads(json.dumps(state))
+                            self.assertEqual(storage._sanitize_tank_state(state),0)
+                        h=hass(status=status,vac=vac,area=str(area),intensity=intensity,extra={
+                            'select.robot_mop_mode':_S(mode),'select.cleaning_mode':_S(clean_mode),
+                            'sensor.completed':_S('1' if i>=8 else '0')})
+                        state=tick.tick_device(h,device,state,now_ts=10_060_000+i*20_000)[0]
+                    self.assertEqual(state['used_ml'],316)
+                    self.assertEqual(state['automatic_sessions'][0]['action_totals']['mop_wash'],30)
+                    self.assertFalse(state['automatic_sessions'][0]['accounting_valid'])
+
+    def test_tracked_wash_keeps_its_start_rate_across_context_changes(self):
+        import json
+        from test_user_device_removal import storage
+        device=effective({},descriptor())
+        device.update(cleaning_mode_entity='select.cleaning_mode', wash_volume_ml=None,
+                      wash_completed_sensor='sensor.completed')
+        original=tick.resolve_consumption_profile
+        for standard,deep in ((30,None),(None,30),(30,60),(60,30)):
+            for change in ('start','during','end'):
+                for restart in (False,True):
+                    def resolve(ctx,*args,**kwargs):
+                        if ctx.get('action')=='mop_wash':
+                            rate={'standard':standard,'deep':deep}.get(ctx['settings']['mop_mode'])
+                            return ({'scope':'wash_only','method':'action','coefficient':rate,'source':'verified_model'}
+                                    if rate is not None else {})
+                        return original(ctx,*args,**kwargs)
+                    with self.subTest(standard=standard,deep=deep,change=change,restart=restart), patch.object(tick,'resolve_consumption_profile',side_effect=resolve):
+                        state={**BASE,'last_area':0,'last_status':'charging'}
+                        steps=self.RUN[:5]+[('cleaning','cleaning',20,'standard','standard','mop'),
+                            ('washing_the_mop','docked',20,'deep' if change=='start' else 'standard','standard','mop'),
+                            ('washing_the_mop','docked',20,'standard' if change=='end' else 'deep','standard','mop'),
+                            ('charging','docked',20,'deep','standard','mop'),
+                            ('charging','docked',20,'deep','standard','mop'),
+                            ('cleaning','cleaning',20,'deep','standard','mop'),
+                            ('washing_the_mop','docked',20,'deep','standard','mop'),
+                            ('charging','docked',20,'deep','standard','mop'),
+                            ('charging','docked',20,'deep','standard','mop')]
+                        for i,(status,vac,area,mode,intensity,clean_mode) in enumerate(steps):
+                            if restart and i==8:
+                                state=json.loads(json.dumps(state))
+                                self.assertEqual(storage._sanitize_tank_state(state),0)
+                            h=hass(status=status,vac=vac,area=str(area),intensity=intensity,extra={
+                                'select.robot_mop_mode':_S(mode),'select.cleaning_mode':_S(clean_mode),
+                                'sensor.completed':_S('2' if i>=12 else ('1' if i>=8 else '0'))})
+                            state=tick.tick_device(h,device,state,now_ts=10_060_000+i*20_000)[0]
+                            if i==9:
+                                self.assertFalse(state['automatic_sessions'][0]['accounting_valid'])
+                        rate=deep if change=='start' else standard
+                        self.assertEqual(state['used_ml'],286+(rate or 0)+(deep or 0))
+
     def test_resuming_under_the_restored_settings_starts_a_separate_session(self):
         state=self._run_steps(self.RUN+[('charging','docked',20,'standard','standard','mop'),
                                         ('cleaning','cleaning',20,'standard','standard','mop'),

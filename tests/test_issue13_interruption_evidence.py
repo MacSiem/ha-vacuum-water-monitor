@@ -10,6 +10,9 @@ refill = importlib.import_module("vwmruntimepkg.refill")
 class InterruptionEvidenceTests(unittest.TestCase):
  def interrupted(self):
   device=effective({'device_options':{'vacuum.robot':{'capacity_ml':3000}}},descriptor('a27'))
+  # Package C keeps labeled_estimate running through missing settings; use a
+  # strict device path so this suite keeps testing paused-balance interruption evidence.
+  device['accounting_evidence']='user_calibration'
   initial=run(device,{**BASE,'last_reset_ts':1000},[dict(status='cleaning',vac='cleaning',area='0'),dict(status='cleaning',vac='cleaning',area='2')])
   # 5.15.0: a setting change with both rates known is charged at the higher
   # rate and keeps the balance. A control that loses its reading mid-run cannot

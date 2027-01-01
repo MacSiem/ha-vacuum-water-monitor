@@ -41,17 +41,28 @@ class DreameObservedSettings(unittest.TestCase):
   self.assertEqual(obs['wetness_level']['value'],'17');self.assertEqual(obs['wetness_level']['max'],32)
   self.assertEqual(obs['smart_mop_washing']['value'],'on');self.assertEqual(obs['auto_rewashing']['value'],'on')
   self.assertEqual(obs['auto_recleaning']['value'],'off')
-  self.assertEqual(changed['used_ml'],state['used_ml']);self.assertTrue(changed['accounting_incomplete'])
+  # Unknown Dreame now receives generic_prior (7 ml/m2): 5.17.0 estimates the
+  # crossing interval instead of blanking the level, and marks the session non-calibrating.
+  self.assertEqual(changed['used_ml'],49.0)
+  self.assertFalse(changed['session_accounting_valid'])
+  self.assertFalse(changed['session_exposure_complete'])
  def test_known_control_unavailable_blocks_learning(self):
   dev=fixture();state=event(dev,{**BASE,'last_area':0},0)
   state=event(dev,state,5,ts=10_060_000)
   changed=event(dev,state,6,wetness='unavailable',ts=10_120_000)
-  self.assertTrue(changed['accounting_incomplete'])
+  # Stage 2 Package C (labeled_estimate): balance continues degraded, blocks calibration.
+  self.assertFalse(changed.get('accounting_incomplete',False))
+  self.assertTrue(changed['cycle_degraded_setting'])
+  self.assertIn('observed_setting_unavailable',changed['cycle_degraded_reasons'])
+  self.assertFalse(changed['session_accounting_valid'])
   self.assertIsNone(changed['last_consumption_context']['observed_settings']['wetness_level']['value'])
  def test_lost_setting_at_rest_is_not_a_learnable_tank(self):
   dev=fixture();state=event(dev,{**BASE,'last_area':0},0)
   changed=event(dev,state,0,wetness='unavailable',ts=10_060_000)
-  self.assertTrue(changed['accounting_incomplete'])
+  self.assertFalse(changed.get('accounting_incomplete',False))
+  self.assertTrue(changed['cycle_degraded_setting'])
+  self.assertIn('observed_setting_unavailable',changed['cycle_degraded_reasons'])
+  self.assertFalse(changed['session_accounting_valid'])
  def test_change_preserves_legacy_calibration_in_separate_bank(self):
   dev=fixture();state=event(dev,{**BASE,'last_area':0},0)
   # This factor was learned under the already-observed current context.
@@ -81,7 +92,10 @@ class DreameObservedSettings(unittest.TestCase):
   state=event(dev,state,5,ts=10_060_000)
   removed=dict(dev);removed.pop('context_wetness_level_entity')
   result=event(removed,state,5,ts=10_120_000)
-  self.assertTrue(result['accounting_incomplete'])
+  self.assertFalse(result.get('accounting_incomplete',False))
+  self.assertTrue(result['cycle_degraded_setting'])
+  self.assertIn('observed_setting_unavailable',result['cycle_degraded_reasons'])
+  self.assertFalse(result['session_accounting_valid'])
   self.assertIsNone(result['last_consumption_context']['observed_settings']['wetness_level']['value'])
  def test_numeric_range_change_separates_the_calibration_context(self):
   dev=fixture();state=event(dev,{**BASE,'last_area':0},0)
@@ -104,5 +118,7 @@ class DreameObservedSettings(unittest.TestCase):
           'select.robot_mode':_S('mopping'),'select.robot_humidity':_S('medium'),
           'number.robot_wetness':_S('16',{'min':1,'max':32}), 'select.robot_route':_S('standard'),
           'select.robot_remop':_S('off'),'select.robot_reclean':_S('off'),'switch.robot_smart':_S('off')}),dev,state,now_ts=10_120_000)
-  self.assertEqual(state['used_ml'],before)
+  # 1 m2 elapsed since the last cleaning tick is counted at generic_prior (7 ml/m2);
+  # returning_to_drain itself never creates a mop_wash event.
+  self.assertEqual(state['used_ml'],before+7.0)
   self.assertFalse(any(e.get('action')=='mop_wash' for e in state.get('consumption_events',[])))

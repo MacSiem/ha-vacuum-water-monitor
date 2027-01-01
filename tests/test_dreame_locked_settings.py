@@ -93,17 +93,32 @@ class LockedSettings(unittest.TestCase):
     def test_no_seed_and_unknown_are_not_locks(self):
         dev = device()
         state = step(dev, {**BASE, 'last_area': 0}, 10_000_000, status='cleaning', vacuum='cleaning', route='unavailable')
-        self.assertTrue(state['accounting_incomplete'])
+        self.assertFalse(state.get('accounting_incomplete', False))
+        self.assertTrue(state['cycle_degraded_setting'])
+        self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+        self.assertFalse(state['session_accounting_valid'])
         state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
         state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning', route='unknown')
-        self.assertTrue(state['accounting_incomplete'])
+        self.assertFalse(state.get('accounting_incomplete', False))
+        self.assertTrue(state['cycle_degraded_setting'])
+        self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+        self.assertFalse(state['session_accounting_valid'])
 
     def test_disconnect_and_rebind_drop_seed(self):
+        # H2: on a labelled estimate, a brief disconnect preserves the locked
+        # seed so a short gap can bridge with degraded quality; strict profiles
+        # and rebinds still drop the seed immediately.
         dev = device()
+        strict = {**dev, 'accounting_evidence': 'explicit_user_configuration',
+                  'consumption_calibration': {'source': 'explicit_user_configuration'}}
+        state = step(strict, {**BASE, 'last_area': 0}, 10_000_000)
+        state = step(strict, state, 10_060_000, vacuum='unavailable')
+        state = step(strict, state, 10_120_000, status='cleaning', vacuum='cleaning', route='unavailable')
+        self.assertIsNone(state['last_consumption_context']['observed_settings']['cleaning_route']['value'])
         state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
         state = step(dev, state, 10_060_000, vacuum='unavailable')
         state = step(dev, state, 10_120_000, status='cleaning', vacuum='cleaning', route='unavailable')
-        self.assertIsNone(state['last_consumption_context']['observed_settings']['cleaning_route']['value'])
+        self.assertEqual(state['last_consumption_context']['observed_settings']['cleaning_route']['value'], 'standard')
         state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
         changed = {**dev, 'context_cleaning_route_entity': 'select.missing'}
         state = step(changed, state, 10_060_000, status='cleaning', vacuum='cleaning')
@@ -166,8 +181,12 @@ class LockedSettings(unittest.TestCase):
         self.assertNotIn('dreame_pending_nominal_sample', state)
 
     def test_area_gap_requires_known_matching_dreame_settings(self):
+        # H2: on a labelled estimate, a brief gap with unavailable/locked
+        # settings still bridges using the continuous area counter and task
+        # settings (marking the cycle degraded). An actual setting change
+        # ('other') never bridges, and strict profiles refuse 'unavailable' too.
         dev = device()
-        for recovery, expected in (('standard', 40), ('other', 20), ('unavailable', 20)):
+        for recovery, expected, degraded in (('standard', 40, False), ('other', 20, False), ('unavailable', 40, True)):
             with self.subTest(recovery=recovery):
                 state = step(dev, {**BASE, 'last_area': 0}, 10_000_000)
                 state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning', area=0)
@@ -177,6 +196,19 @@ class LockedSettings(unittest.TestCase):
                 state = step(dev, state, 10_140_000, status='cleaning', vacuum='cleaning', area=4, route=recovery)
                 self.assertEqual(state['used_ml'], expected)
                 self.assertEqual(state.get('bridged_gaps', 0), 1 if expected == 40 else 0)
+                if degraded:
+                    self.assertTrue(state.get('cycle_degraded_setting'))
+                    self.assertIn('gap_bridged_locked_settings', state.get('cycle_degraded_reasons') or [])
+                    self.assertFalse(state.get('session_accounting_valid'))
+        strict = {**dev, 'accounting_evidence': 'explicit_user_configuration',
+                  'consumption_calibration': {'source': 'explicit_user_configuration'}}
+        state = step(strict, {**BASE, 'last_area': 0}, 10_000_000)
+        state = step(strict, state, 10_060_000, status='cleaning', vacuum='cleaning', area=0)
+        state = step(strict, state, 10_120_000, status='cleaning', vacuum='cleaning', area=2)
+        state = step(strict, state, 10_130_000, status='cleaning', vacuum='cleaning', area='unavailable')
+        state = step(strict, state, 10_140_000, status='cleaning', vacuum='cleaning', area=4, route='unavailable')
+        self.assertEqual(state['used_ml'], 20)
+        self.assertEqual(state.get('bridged_gaps', 0), 0)
 
     def test_area_gap_with_preexisting_unknown_controls_is_not_proof(self):
         dev = device()
@@ -200,7 +232,10 @@ class LockedSettings(unittest.TestCase):
                     ids['select.robot_route'] = replacement
                     state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning', route='unavailable')
                     self.assertIsNone(state['last_consumption_context']['observed_settings']['cleaning_route']['value'])
-                    self.assertTrue(state['accounting_incomplete'])
+                    self.assertFalse(state.get('accounting_incomplete', False))
+                    self.assertTrue(state['cycle_degraded_setting'])
+                    self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+                    self.assertFalse(state['session_accounting_valid'])
 
     def test_process_restart_during_lock_discards_cached_and_pending_evidence(self):
         dev = device()
@@ -214,7 +249,10 @@ class LockedSettings(unittest.TestCase):
             state = step(dev, state, 10_120_000, status='cleaning', vacuum='cleaning', route='unavailable')
             self.assertIsNone(state['last_consumption_context']['observed_settings']['cleaning_route']['value'])
             self.assertNotIn('dreame_pending_nominal_sample', state)
-            self.assertTrue(state['accounting_incomplete'])
+            self.assertFalse(state.get('accounting_incomplete', False))
+            self.assertTrue(state['cycle_degraded_setting'])
+            self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+            self.assertFalse(state['session_accounting_valid'])
         finally:
             tick._DREAME_PROCESS_EPOCH = epoch
 
@@ -253,7 +291,10 @@ class LockedSettings(unittest.TestCase):
                 dev = {**device(), 'integration_adapter': adapter}
                 state = step(dev, {**BASE, 'last_area': 0}, 10_000_000, mode='normal')
                 state = step(dev, state, 10_060_000, status='cleaning', vacuum='cleaning', route='unavailable', mode='normal')
-                self.assertTrue(state['accounting_incomplete'])
+                self.assertFalse(state.get('accounting_incomplete', False))
+                self.assertTrue(state['cycle_degraded_setting'])
+                self.assertIn('observed_setting_unavailable', state['cycle_degraded_reasons'])
+                self.assertFalse(state['session_accounting_valid'])
                 self.assertNotIn('dreame_locked_settings', state)
 
 class LockedNominalLearning(unittest.TestCase):

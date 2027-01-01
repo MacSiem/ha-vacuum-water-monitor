@@ -18,6 +18,7 @@ BASIS_LABELS = {
     "manufacturer_declared": "Manufacturer-declared quantity",
     "review_measured": "Independent review measurement",
     "family_transfer": "Transferred from a closely related model",
+    "community_aggregate": "Aggregated from community-calibrated robots",
     "class_prior": "Typical for this mop system; calibrates automatically",
     "generic_prior": "Generic mopping estimate; calibrates automatically",
 }

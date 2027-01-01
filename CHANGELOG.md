@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.20.0 (2026-12-31)
+
+Update through HACS and restart Home Assistant. Settings, calibration, entities and history are kept. *(There is no separate 5.19.0 release; all 5.19.0 improvements are included here.)*
+
+### New
+- **Optional shared consumption database (off by default).** After a one-time administrator consent in the full panel (asked at the 1st open and, if skipped, once more at the 10th open; never on tiles or dashboard cards), the integration can send an allowlisted aggregated summary at most once a week (only after a new closed tank cycle) under **CC BY 4.0** — without an account or data that identifies you; publicly only aggregated results from at least 5 distinct robot pseudonyms are shown. Older choices or "learn more" do not enable it. Settings provide one-click disable, preview of the last-sent packets for all robots, and **Delete my data from the server**.
+- **Expanded model catalog (135 → 148 profiles, 7 → 34 with verified `model_ids`).** Added 8 Narwal profiles, 4 Ecovacs profiles (`X9 PRO OMNI`, `T80S Omni`, `T30 Pro Plus`, `T30S Pro Omni`), Roborock `Q8 Max`, verified Roborock/Ecovacs/Dreame/MOVA model IDs, and EU-EN capacities for eufy Omni S2 (`2500 / 1800 ml`). Learned robots' base rates are protected across catalog updates so existing estimates and calibration factors do not shift.
+- **Dreame L40 Ultra AE and MOVA V50 Ultra Complete support.** Recognizes Dreame L40 Ultra AE models (4500 ml clean-water tank, 4000 ml dirty-water tank) and MOVA V50 Ultra Complete model identifiers, keeping the existing labelled estimates.
+- **Dreame scheduled and shortcut runs.** Shortcuts started manually or by a schedule are now tracked using the shortcut's own settings instead of pausing the water count.
+
+### Changed
+- **Keep estimating after an automatic refill following an empty alarm.** When the dock clears a confirmed empty-tank alarm, counting continues assuming a full tank, clearly labelled as an assumption with a wider range. Confirming on the card stays optional; lid-only openings without an empty alarm still stay unknown until confirmed.
+- **Autonomous repeatability calibration.** Repeated empty-to-empty cycles without user confirmation can now refine the estimate once three consecutive cycles agree within a plausible range, while keeping them separate from user-confirmed calibration and guarding against single partial refills.
+- **Percentage without guessing ml for unknown capacities.** When a robot's tank size in ml is unknown, three agreeing empty-to-empty cycles allow showing a percentage remaining without inventing a litre or millilitre capacity.
+- **Approximate estimates for unknown mopping robots.** Models not yet in the database — including Dreame robots with mop signals — now receive a clearly labelled approximate estimate out of the box and refine it as you report empty tanks. Robots without mopping signals still receive no estimate.
+- **Honest starting range before first calibration.** Until you confirm your first empty tank after a full refill, the displayed range reflects how uncertain that estimate really is instead of being capped at ±40%. The earlier ±40% cap was too optimistic; already-calibrated robots are unchanged.
+- **Keep estimated balances running through missing settings or unknown water levels.** On estimated profiles, if a setting temporarily drops out or the robot reports an unrecognized water level during mopping, counting continues using the last known value of that run (or a neutral fallback) with a wider range and without teaching calibration from that tank. Custom rates and verified profiles remain strict.
+- **Keep your learned scale across routine firmware updates.** On estimated profiles, routine firmware updates carry forward your robot's learned scale with a wider range until the next calibrated tank on the new firmware.
+- **Dock water transfers and wash-tray cleaning.** Water moved from the dock to the robot's tank no longer resets or double-counts a dock tank. For a tracked robot tank, an automatic transfer is recorded as an unconfirmed refill unless you have declared full-refill practice. Unmeasured tray cleaning widens the displayed range without guessing a volume.
+
+### Fixed
+- **Dreame custom user rates keep level during phase conflicts, gaps and phase boundaries.** Dreame robots with a user-entered rate no longer drop to an unknown water level when the native mopping state conflicts with an unavailable or stale cleaning mode (including CleanGenius); the cycle is marked less certain with a wider range and stays out of clean calibration. Physical volume sensors remain strict.
+- **Dreame CleanGenius, brief telemetry gaps and phase changes.** On Dreame models using labelled estimates (including L40 Ultra AE and X50 Ultra with all settings bound), a sweeping pass no longer turns the water level unknown when the global mode is still set to mopping, brief telemetry drops while controls are locked bridge continuously up to 300 s (widening the range and keeping strict profiles unchanged), area growth across a dry/wet phase change is counted conservatively with a wider range instead of dropping the level, and autonomous empty-to-empty learning now works in CleanGenius runs.
+- **Dreame task-locked controls and idle station states.** CleanGenius hidden controls, task-locked mop controls, unused wash-frequency thresholds and idle station states (such as waiting for a task) no longer pause the water count or reload open dashboard cards while the robot sits at the dock. After a clean unlock with the same setting, the tank can calibrate normally.
+- **Dreame mode switch mid-tank.** If a Dreame robot learning from full-to-empty run time switches cleaning mode mid-tank, earlier usage is kept and remaining floor is estimated by area with a wider range, without double-counting or corrupting calibration.
+- **Dock status when station signals are unavailable.** Unavailable or unknown station sensors now show a neutral question-mark icon with readable contrast in light and dark themes, and the dock summary says *Station signal unavailable* instead of *No station alert* when no station sensor is reporting. A detached mop pad keeps its existing shade.
+- **Last tank event row no longer repeats signals.** When a refill was confirmed by both the lid and clean tank signals, the *Last tank event* row names each signal once instead of repeating it.
+
 ## 5.18.0 (2026-12-22)
 
 Update through HACS and restart Home Assistant. Settings, calibration, entities and history are kept.

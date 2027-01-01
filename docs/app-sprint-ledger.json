@@ -6440,6 +6440,426 @@
       "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
       "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
       "next_step": "Dataset handoff §1: extend and reconcile model/integration inventory."
+    },
+    "dreame_l40_ultra_ae:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "dreame_l40_ultra_ae:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "dreame_l40_ultra_ae:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "dreame_l40_ultra_ae:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "ecovacs_deebot_t30_pro_plus:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "ecovacs_deebot_t30_pro_plus:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "ecovacs_deebot_t30_pro_plus:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "ecovacs_deebot_t30_pro_plus:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "ecovacs_deebot_t30s_pro_omni:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "ecovacs_deebot_t30s_pro_omni:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "ecovacs_deebot_t30s_pro_omni:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "ecovacs_deebot_t30s_pro_omni:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "ecovacs_deebot_t80s_omni:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "ecovacs_deebot_t80s_omni:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "ecovacs_deebot_t80s_omni:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "ecovacs_deebot_t80s_omni:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "ecovacs_deebot_x9_pro_omni:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "ecovacs_deebot_x9_pro_omni:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "ecovacs_deebot_x9_pro_omni:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "ecovacs_deebot_x9_pro_omni:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_flow:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_flow:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_flow:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_flow:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_flow_2:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_flow_2:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_flow_2:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_flow_2:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_20:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_20:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_20:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_20:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_20_edge:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_20_edge:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_20_edge:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_20_edge:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_x10_pro:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_x10_pro:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_x10_pro:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_x10_pro:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_z10_pro:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_z10_pro:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_z10_pro:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_z10_pro:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_z10_ultra:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_z10_ultra:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_z10_ultra:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_z10_ultra:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "narwal_freo_z_ultra:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "narwal_freo_z_ultra:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "narwal_freo_z_ultra:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "narwal_freo_z_ultra:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "roborock_q8_max:mode_action_inventory_complete": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: verify reachable settings/actions and conditional combinations."
+    },
+    "roborock_q8_max:ha_bindings_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §2: freeze versioned same-device roles, units and enums; app session imports verified contracts."
+    },
+    "roborock_q8_max:consumption_model_verified": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3–4: establish measured applicable coefficients and review eligibility."
+    },
+    "roborock_q8_max:independent_validation": {
+      "status": "needs_evidence",
+      "owner": "Dataset session + independent measurement reviewer",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §7: collect independent holdout cycles/devices; report errors and measured domain."
+    },
+    "dreame_l40_ultra_ae:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "ecovacs_deebot_t30_pro_plus:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "ecovacs_deebot_t30s_pro_omni:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "ecovacs_deebot_t80s_omni:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "ecovacs_deebot_x9_pro_omni:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_flow:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_flow_2:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_20:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_20_edge:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_x10_pro:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_z10_pro:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_z10_ultra:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "narwal_freo_z_ultra:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
+    },
+    "roborock_q8_max:missing_applicable_consumption_evidence": {
+      "status": "blocked_dependency",
+      "owner": "Codex dataset session; coordinator handles dataset-v2-followup-2026-09-05.md",
+      "evidence": "docs/consumption-coverage.json; docs/consumption-evidence.json; docs/miot-signal-inventory.json — no qualifying evidence for this gate",
+      "next_step": "Dataset handoff §3: verify quantities, firmware, applicability and primary provenance."
     }
   },
   "execution": {

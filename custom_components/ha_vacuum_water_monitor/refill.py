@@ -49,7 +49,12 @@ REVERT_FIELDS = (
     "used_ml", "cycle_action_totals", "accounting_incomplete", "refill_full_unconfirmed",
     "missing_usage_rate_reason", "initialized", "last_reset_ts", "last_reset_iso", "last_reset_source",
     "cycle_full_confirmed", "cycle_unobserved_refill_possible", "cycle_crossing_spread_ml", "cycle_uncounted_interval",
-    "cycle_sequential_estimate", "cycle_mode_ml", "cycle_phase_undetected_ml", "cycle_full_confirmation_source", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
+    "cycle_degraded_setting", "cycle_degraded_reasons", "cycle_unmeasured_tray_cleaning",
+    "last_dock_transfer", "dock_transfer_active",
+    "task_last_observed_settings", "task_last_intensity_factor", "task_last_rate_usage_per_m2",
+    "cycle_sequential_estimate", "cycle_mode_ml", "cycle_phase_undetected_ml", "cycle_full_confirmation_source",
+    "cycle_setting_buckets", "cycle_setting_ml", "cycle_dock_telemetry",
+    "cycle_assumed_full_after_empty", "water_empty_active", "water_empty_acknowledged", "user_empty_active",
     "last_accounting_interruption",
 )
 
@@ -118,6 +123,7 @@ def apply_refill(
     rebaseline: bool,
     full_practice_confirmed: bool = False,
     evidence: frozenset[str] | set[str] | tuple[str, ...] = (),
+    allow_assumed_full: bool = True,
 ) -> dict[str, Any]:
     """Mark the tracked reservoir full and return the history record.
 
@@ -149,6 +155,17 @@ def apply_refill(
     else:
         state.pop("refill_revert", None)
     empty_active = bool(state.get("water_empty_active"))
+    # G1: an automatic dock-cleared refill right after a confirmed exact empty
+    # alarm continues counting as an explicit assumed-full tank (wider band).
+    # Without a prior exact empty alarm (lid-only, transfer, shortage clear),
+    # the level stays unknown.
+    assumed_full_after_empty = (
+        allow_assumed_full
+        and source == "dock_cleared"
+        and not full_confirmed
+        and empty_active
+        and state.get("water_anchor_kind") == "empty"
+    )
     # A "Tank empty" the user pressed ends with the refill; only a dock error
     # can still be showing afterwards.
     acknowledged = empty_active and source != "dock_cleared" and state.get("water_anchor_source") != "user_empty"
@@ -179,10 +196,17 @@ def apply_refill(
         cycle_unobserved_refill_possible=False,
         cycle_crossing_spread_ml=0,
         cycle_uncounted_interval=False,
+        cycle_degraded_setting=False,
+        cycle_degraded_reasons=[],
+        cycle_unmeasured_tray_cleaning=False,
+        task_last_observed_settings={},
+        task_last_intensity_factor=None,
+        task_last_rate_usage_per_m2=None,
         cycle_sequential_estimate=False,
         cycle_mode_ml={"reset_ts": now_ts},
         cycle_phase_undetected_ml=0,
         cycle_full_confirmation_source=full_reason if full_confirmed else None,
+        cycle_assumed_full_after_empty=assumed_full_after_empty,
         water_empty_active=acknowledged,
         water_empty_acknowledged=acknowledged,
         user_empty_active=False,
@@ -207,6 +231,8 @@ def apply_refill(
         "full_confirmed": full_confirmed,
         "full_reason": full_reason,
     }
+    if assumed_full_after_empty:
+        record["assumed_full_after_empty"] = True
     state["refill_history"] = [record, *(state.get("refill_history") or [])][:REFILL_HISTORY_LIMIT]
     return record
 
@@ -222,12 +248,15 @@ def confirm_by_declared_practice(state: dict[str, Any]) -> bool:
     state.pop("refill_revert", None)
     state["cycle_full_confirmed"] = True
     state["refill_full_unconfirmed"] = False
+    state["cycle_assumed_full_after_empty"] = False
     state["nominal_time_start_pending"] = (state.get("used_ml") == 0
         and not state.get("session_start_ts") and not state.get("accounting_incomplete"))
     state["cycle_full_confirmation_source"] = "declared_full_refill_practice"
     if history and isinstance(history[0], dict):
-        state["refill_history"] = [{**history[0], "full_confirmed": True,
-                                    "full_reason": "declared_full_refill_practice"}, *history[1:]]
+        updated = {**history[0], "full_confirmed": True,
+                   "full_reason": "declared_full_refill_practice"}
+        updated.pop("assumed_full_after_empty", None)
+        state["refill_history"] = [updated, *history[1:]]
     return True
 
 
@@ -297,10 +326,13 @@ def confirm_same_refill(
     state.pop("refill_revert", None)
     state["cycle_full_confirmed"] = True
     state["refill_full_unconfirmed"] = False
+    state["cycle_assumed_full_after_empty"] = False
     # Time learning cannot reconstruct already elapsed exposure retroactively.
     state["nominal_time_start_pending"] = (state.get("used_ml") == 0
         and not state.get("session_start_ts") and not state.get("accounting_incomplete"))
     state["cycle_full_confirmation_source"] = reason
     if latest is not None:
-        state["refill_history"] = [{**latest, "full_confirmed": True, "full_reason": reason}, *history[1:]]
+        updated = {**latest, "full_confirmed": True, "full_reason": reason}
+        updated.pop("assumed_full_after_empty", None)
+        state["refill_history"] = [updated, *history[1:]]
     return True

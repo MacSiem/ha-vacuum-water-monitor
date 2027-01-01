@@ -19,6 +19,37 @@ x=render('en',{cycle_full_confirmed:true,refill_full_unconfirmed:false,cycle_ful
 x=render('pl',{cycle_full_confirmed:true,refill_full_unconfirmed:false,cycle_full_confirmation_source:'card'});assert.match(x,/Ostatnie zdarzenie zbiornika/);assert.match(x,/alarm stacji ustąpił/);assert.match(x,/pełność potwierdzona przez użytkownika/);
 x=render('en',{cycle_full_confirmed:true,cycle_full_confirmation_source:'declared_full_refill_practice'});assert.match(x,/full-refill practice enabled/);
 x=render('en',{last_reset_source:'service',cycle_full_confirmed:true,cycle_full_confirmation_source:'service'});assert.match(x,/automation \/ script/);assert(!x.includes('station alarm cleared'));
+// H6: deduplicate repeated signals in Last tank event row (EN / PL / IT) while keeping _refillEvidence contract intact.
+const s8Rec = {full_confirmed:true,full_reason:'lid_and_clean_tank_removed',evidence:['clean_tank_removed','lid']};
+const countOf = (s, re) => (s.match(re) || []).length;
+for (const [lang, lidRe, tankRe] of [
+  ['en', /lid/gi, /clean tank/gi],
+  ['pl', /pokryw/gi, /czyst.*zbiornik|zbiornik.*czyst/gi],
+  ['it', /coperchio/gi, /serbatoio.*acqua pulita|serbatoio.*pulit/gi],
+]) {
+  const htmlS8 = render(lang, {last_reset_source:'lid',cycle_full_confirmed:true,refill_full_unconfirmed:false,cycle_full_confirmation_source:'lid_and_clean_tank_removed',refill_history:[s8Rec]});
+  const m = htmlS8.match(/class="row row-long"[\s\S]*?<span class="row-val">([\s\S]*?)<\/span>/);
+  assert.ok(m, 'missing Last tank event row for ' + lang);
+  assert.equal(countOf(m[1], lidRe), 1, lang + ' s8 lid dup: ' + m[1]);
+  assert.equal(countOf(m[1], tankRe), 1, lang + ' s8 tank dup: ' + m[1]);
+
+  const htmlLid = render(lang, {last_reset_source:'lid',cycle_full_confirmed:false,refill_full_unconfirmed:true,cycle_full_confirmation_source:null,refill_history:[{full_confirmed:false,evidence:['lid']}]});
+  const ml = htmlLid.match(/class="row row-long"[\s\S]*?<span class="row-val">([\s\S]*?)<\/span>/);
+  assert.equal(countOf(ml[1], lidRe), 1, lang + ' lid-only dup: ' + ml[1]);
+
+  const htmlTank = render(lang, {last_reset_source:'tank_reinserted',cycle_full_confirmed:false,refill_full_unconfirmed:true,cycle_full_confirmation_source:null,refill_history:[{full_confirmed:false,evidence:['clean_tank_removed']}]});
+  const mt = htmlTank.match(/class="row row-long"[\s\S]*?<span class="row-val">([\s\S]*?)<\/span>/);
+  assert.equal(countOf(mt[1], tankRe), 1, lang + ' tank-only dup: ' + mt[1]);
+
+  const htmlCard = render(lang, {last_reset_source:'dock_cleared',cycle_full_confirmed:true,refill_full_unconfirmed:false,cycle_full_confirmation_source:'card',refill_history:[{full_confirmed:true,full_reason:'card',evidence:['dock_cleared','card']}]});
+  const mc = htmlCard.match(/class="row row-long"[\s\S]*?<span class="row-val">([\s\S]*?)<\/span>/);
+  assert.doesNotMatch(mc[1], lang === 'en' ? /confirmed on card/i : lang === 'pl' ? /potwierdzenie na karcie/i : /confermato sulla scheda/i, lang + ' card dup: ' + mc[1]);
+  assert.equal(countOf(mc[1], lang === 'en' ? /station alarm cleared/gi : lang === 'pl' ? /alarm stacji ustąpił/gi : /allarme.*base/gi), 1, lang + ' dock_cleared dup: ' + mc[1]);
+
+  const htmlManual = render(lang, {last_reset_source:'card',cycle_full_confirmed:true,refill_full_unconfirmed:false,cycle_full_confirmation_source:'card',refill_history:[{full_confirmed:true,full_reason:'card',evidence:['card']}]});
+  const mm = htmlManual.match(/class="row row-long"[\s\S]*?<span class="row-val">([\s\S]*?)<\/span>/);
+  assert.doesNotMatch(mm[1], lang === 'en' ? /confirmed on card/i : lang === 'pl' ? /potwierdzenie na karcie/i : /confermato sulla scheda/i, lang + ' manual card dup: ' + mm[1]);
+}
 '''
   result=subprocess.run(['node','-e',script],cwd=ROOT,capture_output=True,text=True,timeout=20)
   self.assertEqual(result.returncode,0,result.stderr)

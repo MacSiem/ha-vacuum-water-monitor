@@ -115,7 +115,14 @@ class RuntimePathTests(unittest.TestCase):
         state = run(device, state, [dict(dock_err="water_empty"), dict(dock_err="ok")])
         self.assertFalse(state["accounting_incomplete"])
         self.assertEqual(state["used_ml"], 0)
-        self.assertIsNone(sc.estimate_water_state(device, state, {})["remaining_ml"])
+        # Package G (5.19.0): dock_cleared after a confirmed exact empty alarm
+        # keeps estimating as an explicit assumed-full tank with a wider band;
+        # it is still NOT marked as user-confirmed.
+        est = sc.estimate_water_state(device, state, {})
+        self.assertFalse(state["cycle_full_confirmed"])
+        self.assertTrue(state["cycle_assumed_full_after_empty"])
+        self.assertTrue(est["refill_assumed_full"])
+        self.assertEqual(est["remaining_ml"], 4000)
         confirmed_device = {**device, "full_refill_practice_confirmed": True}
         state = run(confirmed_device, {**BASE, "used_ml": 3500, "cycle_full_confirmed": True}, [dict(dock_err="water_empty"), dict(dock_err="ok")], ts=20_000_000)
         self.assertFalse(state["accounting_incomplete"])

@@ -24,20 +24,36 @@ def report(dev, state):
 
 
 class RefillUnconfirmedTests(unittest.TestCase):
-    def test_dock_refill_raises_refill_unconfirmed_not_accounting_paused(self):
-        dev = effective({}, descriptor())
+    def test_dock_refill_after_empty_assumes_full_and_lid_only_raises_refill_unconfirmed(self):
+        dev = effective({"refill_settings": {"vacuum.robot": {"lid_entity": LID}}}, descriptor())
         state = run(dev, {**BASE, "used_ml": 3700, "cycle_full_confirmed": True}, DOCK_REFILL)
         est, ids = report(dev, state)
         self.assertEqual(state["last_reset_source"], "dock_cleared")
-        self.assertIsNone(est["remaining_percent"])
-        self.assertIn("refill_unconfirmed", ids)
+        # Package G (5.19.0): dock_cleared after a confirmed exact empty alarm
+        # keeps estimating assuming a full tank with an explicit assumption flag
+        # and wider band; card confirmation stays optional, not blocking.
+        self.assertFalse(state["cycle_full_confirmed"])
+        self.assertTrue(state["cycle_assumed_full_after_empty"])
+        self.assertEqual(est["remaining_percent"], 100)
+        self.assertTrue(est["refill_assumed_full"])
+        self.assertNotIn("refill_unconfirmed", ids)
         self.assertNotIn("accounting_paused", ids)
+        # Lid-only without a prior empty alarm stays unknown and raises refill_unconfirmed Repair.
+        from test_beta_runtime_path import _S
+        lid_state = run(dev, {**BASE, "used_ml": 1500, "cycle_full_confirmed": True},
+                        [dict(extra={LID: _S("off")}), dict(extra={LID: _S("on")}), dict(extra={LID: _S("off")})])
+        lid_est, lid_ids = report(dev, lid_state)
+        self.assertIsNone(lid_est["remaining_percent"])
+        self.assertIn("refill_unconfirmed", lid_ids)
+        self.assertNotIn("accounting_paused", lid_ids)
         self.assertIn("refill_unconfirmed", health.REPAIR_CHECKS)
 
     def test_resolved_interruption_does_not_turn_it_into_accounting_paused(self):
-        dev = effective({}, descriptor())
-        state = run(dev, {**BASE, "used_ml": 3700, "cycle_full_confirmed": True,
-                          "last_accounting_interruption": {"ts": 1, "reasons": ["gap_not_bridged"]}}, DOCK_REFILL)
+        dev = effective({"refill_settings": {"vacuum.robot": {"lid_entity": LID}}}, descriptor())
+        from test_beta_runtime_path import _S
+        state = run(dev, {**BASE, "used_ml": 1500, "cycle_full_confirmed": True,
+                          "last_accounting_interruption": {"ts": 1, "reasons": ["gap_not_bridged"]}},
+                    [dict(extra={LID: _S("off")}), dict(extra={LID: _S("on")}), dict(extra={LID: _S("off")})])
         self.assertGreater(state["last_accounting_interruption"]["resolved_ts"], 0)
         _, ids = report(dev, state)
         self.assertIn("refill_unconfirmed", ids)

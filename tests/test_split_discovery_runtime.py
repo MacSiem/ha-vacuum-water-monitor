@@ -21,7 +21,8 @@ def test_saved_split_rates_reach_discovered_tick_and_do_not_survive_setting_chan
         desc=discovery.discover_descriptors(entries,[{'id':'d','manufacturer':'Roborock',
             'model_id':'synthetic.unlisted','model':'synthetic.unlisted'}],
             {item['entity_id']:{'state':'1','attributes':{}} for item in entries})[0]
-        assert desc['usage_ml_per_m2'] == {} and desc['usage_ml_per_active_minute'] == {}
+        assert desc['usage_ml_per_m2'] == {'default': 7}  # labelled class prior
+        assert desc['usage_ml_per_active_minute'] == {}
         st=storage.VacuumWaterStorage(None)
         await st.async_set_settings({'configured_devices':[{'vacuum_entity':entity,'tracked_reservoir':'dock_clean','calibration_scope':'floor_only'}],
                                     'signal_overrides':{entity:{'wash_completed_sensor':'sensor.completed'}}})
@@ -57,8 +58,13 @@ def test_saved_split_rates_reach_discovered_tick_and_do_not_survive_setting_chan
             values['number.water']=_S('99'); values['sensor.area']=_S('26',{'unit_of_measurement':'m²'})
             values['sensor.status']=_S('docked'); values[entity]=_S('docked')
             changed=tick.tick_device(h,effective(),deepcopy(state),now_ts=240000)[0]
-            assert changed['used_ml']==87.5
+            # Crossing to an unknown setting uses the higher labelled prior,
+            # not the learned rate as if it applied to the new setting.
+            assert changed['used_ml']==94.5
             assert changed['split_resolution']['reason']=='no_compatible_rate'
+            assert changed['last_accounting_evidence']=='labeled_estimate'
+            assert changed['cycle_crossing_spread_ml']==3.5
+            assert not changed['session_accounting_valid']
             values['number.water']=_S('23'); values['sensor.area']=_S('25',{'unit_of_measurement':'m²'})
             values[entity]=_S('cleaning')
             values['sensor.status']=_S('washing_the_mop')

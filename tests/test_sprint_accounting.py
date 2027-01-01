@@ -89,7 +89,7 @@ class SprintAccountingTests(unittest.TestCase):
         self.assertEqual(after['last_accounting_reason'],'accounting_context_changed')
 
     def test_robot_empty_error_cannot_empty_unverified_dock_reservoir(self):
-        h=_Hass({'vacuum.test':_State('docked'),'sensor.error':_State('water_tank_empty')})
+        h=_Hass({'vacuum.test':_State('docked'),'sensor.error':_State('clean_water_tank_empty')})
         s,_=tick.tick_device(h,{'vacuum_entity':'vacuum.test','water_error_sensor':'sensor.error','tracked_capacity_ml':4000,'tracked_reservoir':'dock_clean'},{'initialized':True,'used_ml':1000},now_ts=120000)
         self.assertEqual(s['used_ml'],1000)
         self.assertEqual(s['last_accounting_reason'],'water_anchor_reservoir_unverified')

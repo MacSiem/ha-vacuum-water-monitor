@@ -219,6 +219,9 @@ def build_vacuum_devices(
         # Choices made in Home Assistant (tank size entity, Repairs) are the
         # newest explicit configuration for this robot.
         apply_device_options(primary, settings)
+        primary_state = tank_states.get(primary["vacuum_entity"])
+        if isinstance(primary_state, dict) and primary_state.get("dock_clean_tank_observed") is True:
+            primary["_dock_clean_tank_observed"] = True
         result.append(primary)
     return result
 
@@ -261,35 +264,43 @@ def estimate_water_state(
     # the persisted effective configuration. Resolve the same copy here so an
     # authored rate cannot inherit model-prior accuracy claims.
     effective_device = apply_custom_calibration(device, settings)
+    effective_device = apply_observed_dock_clean(effective_device, tank_state)
+    effective_device, _ = estimation.apply_learned_base_rate_guard(effective_device, tank_state)
 
-    profile = resolve_profile(device)
+    profile = resolve_profile(effective_device)
     applied_physical_profile = (tank_state.get("last_accounting_evidence") == "device_calibration"
                                 and not tank_state.get("last_accounting_reason")
                                 and (tank_state.get("consumption_resolution") or {}).get("source") == "device_calibration")
     user_rate = (effective_device.get("accounting_evidence") in {"user_calibration", "explicit_user_configuration"}
                  or applied_physical_profile)
-    measured_volume = bool(device.get("water_volume_sensor") or tank_state.get("last_accounting_source") == "real_sensor")
+    measured_volume = bool(effective_device.get("water_volume_sensor") or tank_state.get("last_accounting_source") == "real_sensor")
     nominal = tank_state.get("nominal_time_resolution") or {}
     nominal_active = (nominal.get("status") == "active"
                       and tank_state.get("last_accounting_evidence") == "nominal_full_to_empty_time")
-    estimate_basis = None if user_rate or measured_volume or nominal_active else (device.get("estimate_basis") or profile.get("estimate_basis"))
+    estimate_basis = None if user_rate or measured_volume or nominal_active else (
+        effective_device.get("estimate_basis") or profile.get("estimate_basis"))
     band = (estimation.estimate_band(tank_state, estimate_basis, time_prior=bool(tank_state.get("time_prior_active")))
             if estimate_basis else None)
     initialized = bool(tank_state.get("initialized")) or parse_refill_datetime(tank_state) is not None
     total_ml = _water_capacity_ml(device, settings)
+    resolved_capability = effective_device.get("capability") or profile["capability"]
+    if (resolved_capability == "unknown"
+            and profile.get("capability") == "automatic_estimate"
+            and "capability" not in _explicit_fields(effective_device)):
+        resolved_capability = "automatic_estimate"
     metadata = {
         "initialized": initialized,
         "state_reason": None,
-        "capability": device.get("capability") or profile["capability"],
-        "profile_key": device.get("profile_key") or profile["profile_key"],
-        "profile_source": device.get("profile_source") or profile["profile_source"],
-        "profile_confidence": device.get("profile_confidence") or profile["profile_confidence"],
-        "integration_adapter": device.get("integration_adapter"),
-        "signal_contract_version": device.get("signal_contract_version"),
-        "mop_evidence_required": bool(device.get("mop_evidence_required")),
-        "accounting_evidence": tank_state.get("last_accounting_evidence") or device.get("accounting_evidence") or profile["accounting_evidence"],
+        "capability": resolved_capability,
+        "profile_key": effective_device.get("profile_key") or profile["profile_key"],
+        "profile_source": effective_device.get("profile_source") or profile["profile_source"],
+        "profile_confidence": effective_device.get("profile_confidence") or profile["profile_confidence"],
+        "integration_adapter": effective_device.get("integration_adapter"),
+        "signal_contract_version": effective_device.get("signal_contract_version"),
+        "mop_evidence_required": bool(effective_device.get("mop_evidence_required")),
+        "accounting_evidence": tank_state.get("last_accounting_evidence") or effective_device.get("accounting_evidence") or profile["accounting_evidence"],
         "estimate_basis": estimate_basis,
-        "estimate_sources": list(device.get("estimate_sources") or profile.get("estimate_sources") or []) if estimate_basis else [],
+        "estimate_sources": list(effective_device.get("estimate_sources") or profile.get("estimate_sources") or []) if estimate_basis else [],
         "uncertainty_kind": ("refill_residuals" if band["n"] else "prior_band") if band else None,
         # Where the band comes from (5.17.0): the errors of the last full-to-empty
         # tanks of this mode ("refills", with their number and the newest one)
@@ -301,12 +312,12 @@ def estimate_water_state(
         "physical_accuracy_verified": False,
         "nominal_time_resolution": deepcopy(nominal),
         "physical_learning_resolution": deepcopy(tank_state.get("physical_learning_resolution") or {}),
-        "mop_system": device.get("mop_system") or profile.get("mop_system"),
+        "mop_system": effective_device.get("mop_system") or profile.get("mop_system"),
         "estimate_method": _estimate_method(estimate_basis, tank_state, measured_volume),
         "uncertainty_percent": band["percent"] if band else _sequential_band(
             None if user_rate or measured_volume else (
-                device.get("uncertainty_percent")
-                if device.get("uncertainty_percent") is not None
+                effective_device.get("uncertainty_percent")
+                if effective_device.get("uncertainty_percent") is not None
                 else profile.get("uncertainty_percent")), tank_state, measured_volume),
         "calibration_history": list(tank_state.get("calibration_history") or [])[:12],
         "calibration_factor": _number(tank_state.get("calibration_factor"), 1),
@@ -404,12 +415,15 @@ def estimate_water_state(
                 "used_ml": None, "remaining_ml": None, "remaining_percent": None}
 
     # A lid close or cleared alarm establishes no absolute reservoir volume.
-    # Preserve accounting/history, but require a confirmed full baseline before
-    # presenting a remaining level. This also handles pre-upgrade Store records.
+    # G1: after a confirmed exact empty alarm clears (dock_cleared), continue
+    # counting assuming a full tank with an explicit assumption label and a
+    # wider band. Other unconfirmed refills (lid-only, transfer, shortage clear)
+    # and pre-upgrade 5.18 records stay unknown until confirmed.
+    assumed_full = estimation.is_assumed_full_after_empty(tank_state)
     refill_unconfirmed = (tank_state.get("refill_full_unconfirmed") is True or
         (tank_state.get("last_reset_source") in {"lid", "dock_cleared", "tank_reinserted"}
          and tank_state.get("cycle_full_confirmed") is not True))
-    if refill_unconfirmed and not tank_state.get("water_empty_active"):
+    if refill_unconfirmed and not assumed_full and not tank_state.get("water_empty_active"):
         return {**metadata, "source": "unknown", "state_reason": "accounting_incomplete",
                 "total_ml": _format_number(total_ml) if total_ml is not None else None,
                 "used_ml": None, "remaining_ml": None, "remaining_percent": None}
@@ -421,13 +435,56 @@ def estimate_water_state(
 
     used_ml = max(0, _number(tank_state.get("used_ml"), 0))
     if total_ml is None:
+        relative_target = estimation.relative_empty_target(tank_state)
+        if relative_target is None:
+            return {
+                "source": "unknown_capacity",
+                "total_ml": None,
+                "used_ml": _format_number(used_ml),
+                "remaining_ml": None,
+                "remaining_percent": None,
+                **{**metadata, "state_reason": "unknown_capacity"},
+            }
+        rel_band = estimation.relative_empty_band_percent(tank_state, assumed_full=assumed_full)
+        rel_rec = tank_state.get("relative_empty_calibration") or {}
+        rel_res = rel_rec.get("residuals") if isinstance(rel_rec, dict) else []
+        rel_n = len([v for v in rel_res if isinstance(v, (int, float)) and math.isfinite(v)]) if isinstance(rel_res, list) else 0
+        if tank_state.get("water_empty_active") and tank_state.get("water_anchor_kind") == "empty":
+            return {
+                "source": "low_water_anchor",
+                "total_ml": None,
+                "used_ml": _format_number(used_ml),
+                "remaining_ml": None,
+                "remaining_percent": 0,
+                "remaining_percent_low": 0,
+                **{
+                    **metadata,
+                    "state_reason": "water_empty",
+                    "uncertainty_percent": rel_band,
+                    "uncertainty_source": "relative_empty",
+                    "uncertainty_refills": rel_n,
+                    "uncertainty_last_ts": rel_rec.get("last_ts") if isinstance(rel_rec, dict) else None,
+                    "refill_assumed_full": assumed_full,
+                },
+            }
+        percent = _clamp((1.0 - used_ml / relative_target) * 100, 0, 100)
+        percent_low = _clamp((1.0 - used_ml * (1.0 + rel_band / 100.0) / relative_target) * 100, 0, 100)
         return {
-            "source": "unknown_capacity",
+            "source": "relative_empty_estimate",
             "total_ml": None,
             "used_ml": _format_number(used_ml),
             "remaining_ml": None,
-            "remaining_percent": None,
-            **{**metadata, "state_reason": "unknown_capacity"},
+            "remaining_percent": _format_number(round(percent, 1)),
+            "remaining_percent_low": _format_number(round(percent_low, 1)),
+            **{
+                **metadata,
+                "state_reason": "assumed_full_after_empty" if assumed_full else "unknown_capacity_relative",
+                "uncertainty_percent": rel_band,
+                "uncertainty_source": "relative_empty",
+                "uncertainty_refills": rel_n,
+                "uncertainty_last_ts": rel_rec.get("last_ts") if isinstance(rel_rec, dict) else None,
+                "refill_assumed_full": assumed_full,
+            },
         }
 
     if tank_state.get("water_empty_active"):
@@ -453,7 +510,7 @@ def estimate_water_state(
 
     remaining_ml = max(0, total_ml - used_ml)
     percent = _clamp((remaining_ml / total_ml) * 100, 0, 100)
-    return {
+    result = {
         "source": "stored_estimate",
         "total_ml": _format_number(total_ml),
         "used_ml": _format_number(used_ml),
@@ -463,6 +520,11 @@ def estimate_water_state(
             total_ml, used_ml, metadata.get("uncertainty_percent")), 1)),
         **metadata,
     }
+    if assumed_full:
+        result["refill_assumed_full"] = True
+        if result.get("state_reason") is None:
+            result["state_reason"] = "assumed_full_after_empty"
+    return result
 
 
 def _estimate_method(estimate_basis: Any, tank_state: dict[str, Any], measured_volume: bool) -> str | None:
@@ -476,19 +538,32 @@ def _estimate_method(estimate_basis: Any, tank_state: dict[str, Any], measured_v
 
 
 def _sequential_band(percent: Any, tank_state: dict[str, Any], measured_volume: bool) -> Any:
-    """Water of a vacuum-then-mop run whose phase was not detected was charged
-    by an assumption about the phase split: that share of the tank widens the
-    band also on top of your own rate (the split is still unknown)."""
-    if not tank_state.get("cycle_sequential_estimate") or measured_volume:
+    """Widen the displayed band for undetected sequential phases, degraded
+    Dreame settings, or uncertain phase-boundary area growth, including on top
+    of a user-entered rate. Clean user-rate runs keep their original value."""
+    if measured_volume:
         return percent
     base = int(percent) if isinstance(percent, (int, float)) and not isinstance(percent, bool) else 0
-    phase = estimation.phase_band_percent(tank_state.get("cycle_phase_undetected_ml"), tank_state.get("used_ml"),
-                                          estimation.learned_wet_share(tank_state) is not None)
-    if not phase and not isinstance(tank_state.get("cycle_mode_ml"), dict):
-        phase = estimation.SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT
-    if base and phase:
-        return min(estimation.MAX_TOTAL_BAND_PERCENT, base + phase)
-    return min(estimation.MAX_TOTAL_BAND_PERCENT, max(base, phase)) or percent
+    extra = 0
+    if tank_state.get("cycle_sequential_estimate"):
+        phase = estimation.phase_band_percent(
+            tank_state.get("cycle_phase_undetected_ml"),
+            tank_state.get("used_ml"),
+            estimation.learned_wet_share(tank_state) is not None,
+        )
+        if not phase and not isinstance(tank_state.get("cycle_mode_ml"), dict):
+            phase = estimation.SEQUENTIAL_PHASE_UNCERTAINTY_PERCENT
+        extra += phase
+    if tank_state.get("cycle_degraded_setting"):
+        extra += estimation.DEGRADED_SETTING_BAND_PERCENT
+    spread_ml = tank_state.get("cycle_crossing_spread_ml")
+    if isinstance(spread_ml, (int, float)) and not isinstance(spread_ml, bool) and spread_ml > 0:
+        extra += estimation.crossing_band_percent(spread_ml, tank_state.get("used_ml"))
+    if not extra:
+        return percent
+    if base:
+        return min(estimation.MAX_TOTAL_BAND_PERCENT, base + extra)
+    return min(estimation.MAX_TOTAL_BAND_PERCENT, extra) or percent
 
 
 def conservative_remaining_percent(total_ml: float, used_ml: float, uncertainty_percent: Any) -> float:
@@ -556,7 +631,8 @@ def apply_custom_calibration(
     # Discovery descriptors carry the resolver's derived fields. They must be
     # re-derived here, after authored configuration and user calibration are
     # known, instead of being mistaken for authored values.
-    for base, flag in (("water_anchor_reservoir", "water_anchor_reservoir_inferred"),
+    for base, flag in (("tracked_reservoir", "tracked_reservoir_inferred"),
+                       ("water_anchor_reservoir", "water_anchor_reservoir_inferred"),
                        ("refill_on_clear", "refill_on_clear_inferred")):
         if flag in effective and flag not in explicit_before_merge:
             effective.pop(flag, None)
@@ -583,18 +659,30 @@ def apply_custom_calibration(
         "time_accounting_evidence",
         "estimated_m2_per_active_minute",
         "mop_system",
+        "matched_via_post_518_catalog",
+        "catalog_capacity_added_post_518",
+        "inferred_dock_reservoir_post_518",
+        "pre_community_base_rates",
         "tracked_reservoir",
+        "tracked_reservoir_inferred",
         "water_anchor_reservoir",
         "water_anchor_reservoir_inferred",
         "refill_on_clear",
         "refill_on_clear_inferred",
     ):
         if profile.get(key) is not None:
+            if key == "tracked_reservoir_inferred" and "tracked_reservoir" in explicit_before_merge:
+                continue
             if key == "water_anchor_reservoir_inferred" and "water_anchor_reservoir" in authored_contract:
                 continue
             if key == "refill_on_clear_inferred" and "refill_on_clear" in authored_contract:
                 continue
-            effective.setdefault(key, profile[key])
+            if (key == "capability" and profile.get(key) == "automatic_estimate"
+                    and effective.get(key) in (None, "unknown")
+                    and "capability" not in explicit_before_merge):
+                effective[key] = profile[key]
+            else:
+                effective.setdefault(key, profile[key])
     if effective.get("tracked_reservoir") and effective.get("tracked_capacity_ml") is None and profile.get(
             "tracked_reservoir") == effective.get("tracked_reservoir"):
         effective["tracked_capacity_ml"] = profile.get("tracked_capacity_ml")
@@ -603,6 +691,19 @@ def apply_custom_calibration(
     custom_capacity = _positive_optional(
         _custom_for_capacity.get("tracked_capacity_ml", _custom_for_capacity.get("tank_ml"))) if _custom_for_capacity else None
     profile_capacity_value = _positive_optional(profile.get("tracked_capacity_ml"))
+    effective["_capacity_authored"] = bool(
+        "tracked_capacity_ml" in explicit_before_merge
+        or "water_total_ml" in explicit_before_merge
+        or custom_capacity is not None
+    )
+    if effective.get("water_volume_sensor"):
+        effective["capacity_source"] = "sensor"
+    elif effective["_capacity_authored"]:
+        effective["capacity_source"] = "user"
+    elif profile.get("tracked_capacity_ml") is not None:
+        effective["capacity_source"] = "catalog"
+    else:
+        effective["capacity_source"] = "unknown"
     # The card's capacity field is labelled with the tracked reservoir and saves
     # it alongside the value, so a corrected dock-tank size keeps its dock anchor.
     custom_reservoir = _custom_for_capacity.get("tracked_reservoir") if _custom_for_capacity else None
@@ -610,9 +711,17 @@ def apply_custom_calibration(
         custom_capacity is not None and custom_reservoir is not None
         and custom_reservoir == profile.get("tracked_reservoir") == effective.get("tracked_reservoir")
     )
+    direct_small_robot_tank = (
+        "water_total_ml" in explicit_before_merge
+        and profile_capacity_value is None
+        and _positive_optional(effective.get("water_total_ml")) is not None
+        and _positive_optional(effective.get("water_total_ml")) <= 800
+    )
     mismatched = [value for value in (configured_capacity, custom_capacity)
                   if value is not None and value != profile_capacity_value
                   and not (value == custom_capacity and custom_capacity_confirmed)]
+    if direct_small_robot_tank:
+        mismatched.append(_positive_optional(effective.get("water_total_ml")))
     if mismatched:
         # A capacity that differs from the model's is not proven to be the dock
         # tank, so the dock-scoped anchor and automatic refill are not inferred.
@@ -621,6 +730,20 @@ def apply_custom_calibration(
             if effective.get(flag):
                 effective.pop(flag, None)
                 effective.pop(base, None)
+        if effective.get("tracked_reservoir_inferred") and "tracked_reservoir" not in explicit_before_merge:
+            effective.pop("tracked_reservoir_inferred", None)
+            effective.pop("tracked_reservoir", None)
+    if effective.get("dock_variant") == "plumbed":
+        for base, flag in (("water_anchor_reservoir", "water_anchor_reservoir_inferred"),
+                           ("refill_on_clear", "refill_on_clear_inferred")):
+            if effective.get(flag):
+                effective.pop(flag, None)
+                effective.pop(base, None)
+        if effective.get("tracked_reservoir_inferred") and "tracked_reservoir" not in explicit_before_merge:
+            effective.pop("tracked_reservoir_inferred", None)
+            effective.pop("tracked_reservoir", None)
+    if effective.get("_dock_clean_tank_observed") is True:
+        effective = apply_observed_dock_clean(effective)
 
     # The card's capacity field (water_total_ml) names the tracked tank and the
     # sensors read it first, so the engine anchors calibration to the same
@@ -643,6 +766,10 @@ def apply_custom_calibration(
     if isinstance(modern, dict) and isinstance(modern.get(effective.get("vacuum_entity")), (dict, list)):
         effective["consumption_calibration"] = modern[effective["vacuum_entity"]]
     calibration = _merged_custom_calibration(effective, settings)
+    effective["_wash_volume_authored"] = bool(
+        "wash_volume_ml" in _explicit_fields(effective)
+        or "wash_volume_ml" in calibration
+    )
     profile_usage = _with_default_rate(
         _valid_rate_mapping(profile.get("usage_ml_per_m2"))
     )
@@ -663,6 +790,10 @@ def apply_custom_calibration(
         # A measured or authored rate replaces the labelled estimate entirely;
         # merging per key would keep estimate bands the user never measured.
         profile_usage = {}
+    if profile_is_estimate and not (custom_usage or explicit_usage):
+        effective["community_setting_rates"] = dict(profile.get("community_setting_rates") or {})
+    else:
+        effective.pop("community_setting_rates", None)
     merged_usage = {**profile_usage, **custom_usage, **explicit_usage}
     if merged_usage:
         effective["usage_ml_per_m2"] = merged_usage
@@ -845,6 +976,34 @@ def _normalize_device(vacuum_entity: str, item: dict[str, Any]) -> dict[str, Any
     if not device.get("name"):
         device["name"] = device.get("device_name") or device.get("label") or vacuum_entity
     return device
+
+
+def apply_observed_dock_clean(
+    device: dict[str, Any], tank_state: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Promote dock_clean tracking once a clean-water-empty alarm was observed (N2)."""
+    observed = (
+        (isinstance(tank_state, dict) and tank_state.get("dock_clean_tank_observed") is True)
+        or device.get("_dock_clean_tank_observed") is True
+    )
+    if not observed:
+        return device
+    if device.get("dock_variant") == "plumbed" or device.get("tracked_reservoir") is not None:
+        return device
+    if device.get("_capacity_authored"):
+        cap = _positive_optional(device.get("tracked_capacity_ml")) or _positive_optional(device.get("water_total_ml"))
+        if cap is not None and cap <= 800:
+            return device
+    out = dict(device)
+    out["tracked_reservoir"] = "dock_clean"
+    out["tracked_reservoir_inferred"] = True
+    if out.get("water_anchor_reservoir") is None:
+        out["water_anchor_reservoir"] = "dock_clean"
+        out["water_anchor_reservoir_inferred"] = True
+    if out.get("refill_on_clear") is None:
+        out["refill_on_clear"] = True
+        out["refill_on_clear_inferred"] = True
+    return out
 
 
 def _water_capacity_ml(
@@ -1298,6 +1457,7 @@ _PROFILE_DESCRIPTOR_FIELDS = {
     "capability",
     "evidence",
     "tracked_reservoir",
+    "tracked_reservoir_inferred",
     "tracked_capacity_ml",
     "reservoirs_ml",
     "usage_ml_per_m2",

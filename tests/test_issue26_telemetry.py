@@ -140,5 +140,9 @@ def test_flow_level_without_a_published_range_is_not_guessed():
     state=tick.tick_device(_Hass(values),device,{"used_ml":0},now_ts=60000)[0]
     values['sensor.area']=_S('3',{'unit_of_measurement':'m²'})
     state=tick.tick_device(_Hass(values),device,state,now_ts=120000)[0]
-    assert state['used_ml']==0
-    assert state['missing_usage_rate_reason']=='missing_intensity_factor'
+    # Stage 2 Package C: on a labelled estimate, an unmapped flow level keeps
+    # counting with multiplier 1.0, explicit diagnostics and a wider band.
+    assert not state.get('accounting_incomplete', False)
+    assert state['used_ml']>0
+    assert state['intensity_unmapped']=='23'
+    assert state['cycle_degraded_setting'] is True

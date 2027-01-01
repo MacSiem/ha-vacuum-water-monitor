@@ -13,7 +13,7 @@ from .const import DATA_STORAGE, DOMAIN, EVENT_HEAVY_TANK_FIELDS, VERSION
 
 # Names people gave their robots, rooms and helpers are not needed to debug accounting.
 TO_REDACT = {"name", "device_name", "label", "friendly_name", "name_by_user", "target_name", "title",
-             "notify_services"}  # phone names
+             "notify_services", "contributor_id", "delete_secret", "community_sharing_internal"}  # phone names & sharing secrets
 _HISTORY_KEEP = {"automatic_sessions": 10, "refill_history": 10, "calibration_history": 12}
 
 
@@ -40,5 +40,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "robots": await async_reports(hass),
         "discovered": list_vacuums(hass),
         "settings": stored.get("settings") or {},
+        "community_sharing": stored.get("community_sharing") or {},
         "tank_states": {vacuum: _trim_tank(state or {}) for vacuum, state in (stored.get("tank_states") or {}).items()},
     }, TO_REDACT)

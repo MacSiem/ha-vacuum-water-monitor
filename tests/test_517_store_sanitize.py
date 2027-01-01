@@ -41,6 +41,19 @@ class StoreSanitizeTests(unittest.TestCase):
         with self.assertNoLogs(storage._LOGGER, logging.WARNING):
             self.assertEqual(storage._sanitize_loaded(stored), expected)
 
+    def test_legacy_absent_calibration_window_survives_reload(self):
+        # 5.18 restores None from an older context during rollback; it means no
+        # individual window, so the scalar must remain available for seeding.
+        tank = {"calibration_factor": 1.4175, "calibration_samples": 6,
+                "calibration_log_factors": None}
+        with self.assertNoLogs(storage._LOGGER, logging.WARNING):
+            _, state = load({"tank_states": {VAC: tank}})
+        restored = state["tank_states"][VAC]
+        self.assertIsNone(restored["calibration_log_factors"])
+        self.assertEqual(restored["calibration_factor"], 1.4175)
+        self.assertEqual(restored["calibration_samples"], 6)
+        self.assertEqual(len(importlib.import_module("vwmruntimepkg.estimation").seed_log_factors(restored)), 3)
+
     def test_calibration_history_keeps_only_valid_records(self):
         junk = [None, 5, "x", {"ts": "bad", "predicted_ml": 1}, {"ts": 1_700_000_000_001, "error_percent": "NaN",
                                                                     "predicted_ml": float("nan"), "accepted": True}]
